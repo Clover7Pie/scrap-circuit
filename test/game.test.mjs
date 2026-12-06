@@ -684,3 +684,13 @@ test('聊天室：戰鬥中和單人時不顯示', () => {
     assert.doesNotMatch(html[name + '-solo'], /id="chat-form"/, name);
   }
 });
+
+test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../game/index.html', import.meta.url), 'utf8');
+  const log = await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const shown = html.match(/id="game-version">(v\d+\.\d+\.\d+)</)?.[1];
+  const latest = log.match(/^- (v\d+\.\d+\.\d+)：/m)?.[1];
+  assert.ok(shown, '頂部列找不到版本號');
+  assert.equal(shown, latest);
+});
