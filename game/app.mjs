@@ -1,4 +1,4 @@
-import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp } from './catalog.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
@@ -741,3 +741,4 @@ function frame(now) {
 render(true);
 remember();
 requestAnimationFrame(frame);
+

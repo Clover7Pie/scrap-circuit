@@ -1,4 +1,4 @@
-const PREFIX = 'scrap-tower-v1-';
+﻿const PREFIX = 'scrap-tower-v1-';
 const SCRIPT = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
 const PULSE = 700;
 const TIMEOUT = 5200;
@@ -258,3 +258,4 @@ export class GuestRoom {
     this.peer.destroy();
   }
 }
+

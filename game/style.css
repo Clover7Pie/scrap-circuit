@@ -1,4 +1,4 @@
-* { box-sizing: border-box; }
+﻿* { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :root {
   color-scheme: dark;
@@ -204,3 +204,4 @@ dialog::backdrop { background: #101410c4; }
   .route-viewport { min-height: 315px; }
   .route-board { height: 315px; }
 }
+

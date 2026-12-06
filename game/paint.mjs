@@ -1,4 +1,4 @@
-import { CARS, REGIONS, clamp } from './catalog.mjs';
+﻿import { CARS, REGIONS, clamp } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const backgrounds = new Map();
@@ -234,3 +234,4 @@ export function drawGarage(canvas, kind) {
   context.restore();
   drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: CARS[kind].color, hp: 1 }, 2.3);
 }
+

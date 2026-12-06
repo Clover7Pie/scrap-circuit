@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
 import { CARS, makeRoute } from '../game/catalog.mjs';
@@ -172,3 +172,4 @@ test('戰鬥中可以救援，單人倒下則結束', () => {
   solo.step(1 / 60);
   assert.equal(solo.outcome, 'loss');
 });
+

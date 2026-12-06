@@ -1,4 +1,4 @@
-export const COLORS = [
+﻿export const COLORS = [
   ['紅', '#ff716b'], ['藍', '#68b9ff'], ['綠', '#91de8a'],
   ['黃', '#f5cc68'], ['紫', '#c9a2ff'], ['棕', '#ca9674'],
 ];
@@ -118,3 +118,4 @@ export function arenaFor(floor, type) {
       .map(([x, y, w, h]) => ({ x, y, w, h })),
   };
 }
+

@@ -1,4 +1,4 @@
-import { Battle } from './battle.mjs';
+﻿import { Battle } from './battle.mjs';
 import { BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS, STARTERS, WEAPONS, clamp, makeRoute, pick, sample } from './catalog.mjs';
 
 const neutral = () => ({ throttle: 0, turn: 0, aim: null, fire: 0, press: 0 });
@@ -441,3 +441,4 @@ export class Session {
     };
   }
 }
+

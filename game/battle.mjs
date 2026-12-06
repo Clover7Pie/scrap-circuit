@@ -1,4 +1,4 @@
-import { arenaFor, CARS, WEAPONS, BOSSES, clamp } from './catalog.mjs';
+﻿import { arenaFor, CARS, WEAPONS, BOSSES, clamp } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
@@ -355,3 +355,4 @@ export class Battle {
     };
   }
 }
+

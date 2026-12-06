@@ -1,4 +1,4 @@
-import { BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, NODES, REGIONS, SLOTS, STARTERS, WEAPONS } from './catalog.mjs';
+﻿import { BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, NODES, REGIONS, SLOTS, STARTERS, WEAPONS } from './catalog.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -316,3 +316,4 @@ export function quickWheel(config) {
   return '<span>快捷<br>訊息</span>' + config.quick.map((message, index) =>
     btn('quick-msg', escape(message || DEFAULT_MESSAGES[index]), '', `style="grid-area:${areas[index]}" data-index="${index}"`)).join('');
 }
+
