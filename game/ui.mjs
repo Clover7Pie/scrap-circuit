@@ -468,8 +468,10 @@ export function settings(config, binding, activeRun) {
     return btn('bind', `${label} <kbd>${binding === name ? '按下按鍵' : keyLabel(index === null ? keys[key] : keys.slots[index])}</kbd>`, '', `data-key="${name}"`);
   };
   return `<div class="settings-body">
-    <label for="volume">音量　<output id="volume-label">${Math.round(config.volume * 100)}%</output>
+    <label for="volume">音效音量　<output id="volume-label">${Math.round(config.volume * 100)}%</output>
       <input id="volume" type="range" min="0" max="100" value="${Math.round(config.volume * 100)}"></label>
+    <label for="bgm-volume">配樂音量　<output id="bgm-volume-label">${Math.round(config.bgmVolume * 100)}%</output>
+      <input id="bgm-volume" type="range" min="0" max="100" value="${Math.round(config.bgmVolume * 100)}"></label>
     <div class="button-row">${btn('mode', '鍵盤操作', config.mode === 'keys' ? 'active' : '', 'data-key="keys"')}
     ${btn('mode', '滑鼠操作', config.mode === 'mouse' ? 'active' : '', 'data-key="mouse"')}${btn('reset-keys', '還原預設按鍵', 'ghost')}</div>
     <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}

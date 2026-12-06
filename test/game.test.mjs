@@ -10,7 +10,7 @@ const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
 const ownShots = view => view.battle.shots.filter(shot => shot.mode !== 'enemy');
 const uiFor = () => ({
-  config: { mode: 'keys', volume: .3, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
+  config: { mode: 'keys', volume: .3, bgmVolume: .2, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
   selected: null, ammoOpen: false, eraser: false,
 });
 const autoToggle = (html, id) => html.match(new RegExp(`data-act="auto-fire" data-id="${id}"[^>]*aria-pressed="(true|false)"`))?.[1];
@@ -566,13 +566,21 @@ test('快捷訊息輪盤：以按下位置為中心顯示四則訊息，加亮�
 
 test('設定頁說明快捷訊息的新操作：方向鍵、中鍵或 F 鍵輪盤', () => {
   for (const mode of ['keys', 'mouse']) {
-    const config = { mode, volume: .3, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) };
+    const config = { ...uiFor().config, mode };
     const html = settings(config, null, false);
     assert.match(html, /方向鍵/);
     assert.match(html, /中鍵/);
     assert.match(html, /F/);
     assert.doesNotMatch(html, /再按左鍵傳送/);
   }
+});
+
+test('設定頁可分別調整音效與配樂，配樂可設成 0', () => {
+  const config = { ...uiFor().config, bgmVolume: 0 };
+  const html = settings(config, null, false);
+  assert.match(html, /<label for="volume">音效音量[^<]*<output[^>]*>30%<\/output>/);
+  assert.match(html, /<label for="bgm-volume">配樂音量[^<]*<output[^>]*>0%<\/output>/);
+  assert.match(html, /<input id="bgm-volume" type="range" min="0" max="100" value="0">/);
 });
 
 test('自動開火：無限彈藥武器預設開啟，不按鍵也朝前後排各自的方向射擊', () => {

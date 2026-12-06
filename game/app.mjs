@@ -2,6 +2,7 @@
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
+import { createMusic } from './music.mjs';
 import { $, ammoDialog, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, inviteCode, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
@@ -59,6 +60,7 @@ function readSettings() {
   const config = {
     mode: stored.mode === 'mouse' ? 'mouse' : 'keys',
     volume: Number.isFinite(stored.volume) ? clamp(stored.volume, 0, 1) : .32,
+    bgmVolume: Number.isFinite(stored.bgmVolume) ? clamp(stored.bgmVolume, 0, 1) : .2,
     quick: DEFAULT_MESSAGES.map((message, i) => typeof stored.quick?.[i] === 'string' ? stored.quick[i].slice(0, 10) : message),
     keys: structuredClone(DEFAULT_KEYS),
   };
@@ -71,6 +73,9 @@ function readSettings() {
 }
 
 const { config, profile } = readSettings();
+const music = createMusic($('#bgm'), config.bgmVolume);
+window.addEventListener('click', music.resume, true);
+window.addEventListener('keydown', music.resume, true);
 const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, ammoOpen: false, eraser: false, chatDraft: '',
   cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null };
 let cheatHtml = '';
@@ -242,6 +247,7 @@ function setScenePosition(oldPhase, cachedScroll) {
 
 function render(force = false) {
   if (!state?.self) return;
+  music.update(state);
   const changed = displayedPhase !== state.phase;
   if (!force && !changed && displayedRevision === state.revision && selectedRoom === room) {
     renderPause();
@@ -737,6 +743,12 @@ document.addEventListener('input', event => {
   if (event.target.id === 'volume') {
     config.volume = Number(event.target.value) / 100;
     $('#volume-label').value = Math.round(config.volume * 100) + '%';
+    remember();
+  }
+  if (event.target.id === 'bgm-volume') {
+    config.bgmVolume = Number(event.target.value) / 100;
+    $('#bgm-volume-label').value = event.target.value + '%';
+    music.setVolume(config.bgmVolume);
     remember();
   }
   if (event.target.dataset.quick !== undefined) {
