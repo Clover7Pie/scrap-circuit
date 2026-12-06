@@ -1,0 +1,743 @@
+import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp } from './catalog.mjs';
+import { paintArena, drawGarage } from './paint.mjs';
+import { Session } from './session.mjs';
+import { GuestRoom, HostRoom, roomCode } from './network.mjs';
+import { $, battleHUD, campaign, escape, healthPanel, lobby, nodePoint, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
+
+const STORE = 'scrap.tower.profile.v1';
+const root = $('#app');
+const dialog = $('#settings');
+const quickMenu = $('#quick-menu');
+const validKey = key => typeof key === 'string' && /^[A-Za-z][A-Za-z0-9]{0,20}$/.test(key);
+const keyStrings = (stored, defaults) => Array.from(defaults, (key, index) => validKey(stored?.[index]) ? stored[index] : key);
+const names = ['焊光', '棘輪', '灰隼', '鐵杉', '砂狸', '冷橋'];
+const randomName = () => names[Math.floor(Math.random() * names.length)] + '-' + (10 + Math.floor(Math.random() * 90));
+
+function readSettings() {
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* Start with defaults. */ }
+  const config = {
+    mode: stored.mode === 'mouse' ? 'mouse' : 'keys',
+    volume: Number.isFinite(stored.volume) ? clamp(stored.volume, 0, 1) : .32,
+    quick: DEFAULT_MESSAGES.map((message, i) => typeof stored.quick?.[i] === 'string' ? stored.quick[i].slice(0, 10) : message),
+    keys: structuredClone(DEFAULT_KEYS),
+  };
+  config.keys.mouse.slots = keyStrings(stored.keys?.mouse?.slots, DEFAULT_KEYS.mouse.slots);
+  config.keys.keys.slots = keyStrings(stored.keys?.keys?.slots, DEFAULT_KEYS.keys.slots);
+  for (const action of ['forward', 'left', 'reverse', 'right']) {
+    if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
+  }
+  return { config, profile: stored.profile || { name: randomName(), car: 'dart', starter: 'rivet', slot: 1 } };
+}
+
+const { config, profile } = readSettings();
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, eraser: false };
+let session = new Session(profile);
+let state = session.view('host');
+let host = null;
+let guest = null;
+let room = '';
+let flow = 0;
+let hud = 0;
+let displayedRevision = null;
+let displayedPhase = null;
+let selectedRoom = '';
+let lastPhaseNotice = '';
+let phaseClock = 0;
+let waitingLink = false;
+let binding = null;
+let toastTimeout;
+let audioContext;
+let lastCountdown = 0;
+let lastShotTime = 0;
+let lastMessage = 0;
+let confirmAbandon = false;
+
+const down = new Set();
+const buttons = new Set();
+let pointer = null;
+let pointerPress = 0;
+let routePointer = null;
+let routeDraft = null;
+let suppressedClick = 0;
+let lastCursorSend = 0;
+let mapOffset = null;
+let mapFloor = 0;
+let endWaitDisplay = '';
+let hostClock;
+let lastErase = 0;
+
+function remember() {
+  try { localStorage.setItem(STORE, JSON.stringify({ ...config, profile })); } catch { /* Storage can be disabled. */ }
+}
+
+function notify(message) {
+  const toast = $('#toast');
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => { toast.hidden = true; }, 3100);
+}
+
+function sound(frequency, duration, volume = .17, form = 'triangle') {
+  if (!config.volume || typeof AudioContext === 'undefined') return;
+  try {
+    audioContext ||= new AudioContext();
+    if (audioContext.state === 'suspended') return;
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.type = form;
+    oscillator.frequency.value = frequency;
+    gain.gain.value = config.volume * volume;
+    gain.gain.exponentialRampToValueAtTime(.001, audioContext.currentTime + duration);
+    oscillator.connect(gain).connect(audioContext.destination);
+    oscillator.start();
+    oscillator.stop(audioContext.currentTime + duration);
+  } catch { /* The game also works without audio. */ }
+}
+
+function unlockAudio() {
+  if (!config.volume || typeof AudioContext === 'undefined') return;
+  try {
+    audioContext ||= new AudioContext();
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+  } catch { /* Browser policy can disable audio. */ }
+}
+
+function updateView() {
+  if (session) state = session.view('host');
+}
+
+function send(message, redraw = true) {
+  if (session) {
+    session.dispatch('host', message);
+    if (redraw) { updateView(); render(); }
+  } else if (guest) guest.send(message);
+}
+
+function updateProfile(patch) {
+  Object.assign(profile, patch);
+  remember();
+  send({ type: 'profile', profile });
+}
+
+function leave(message = '') {
+  flow++;
+  host?.close();
+  guest?.close();
+  hostClock?.terminate();
+  hostClock = null;
+  host = null;
+  guest = null;
+  room = '';
+  waitingLink = false;
+  ui.connecting = false;
+  ui.selected = null;
+  mapOffset = null;
+  mapFloor = 0;
+  session = new Session(profile);
+  lastMessage = 0;
+  displayFrame(true);
+  if (message) notify(message);
+}
+
+function setScenePosition(oldPhase, cachedScroll) {
+  if (state.phase !== 'map') return;
+  const viewport = $('#route-viewport');
+  if (oldPhase === 'map' && cachedScroll !== undefined) viewport.scrollLeft = cachedScroll;
+  else if (mapOffset !== null && state.layer === mapFloor) viewport.scrollLeft = mapOffset;
+  else {
+    const point = nodePoint(state.current);
+    viewport.scrollLeft = point.x * $('#route-board').clientWidth - viewport.clientWidth * .35;
+  }
+}
+
+function render(force = false) {
+  if (!state?.self) return;
+  const changed = displayedPhase !== state.phase;
+  if (!force && !changed && displayedRevision === state.revision && selectedRoom === room) {
+    renderPause();
+    return;
+  }
+  const oldPhase = displayedPhase;
+  const scroll = $('#route-viewport')?.scrollLeft;
+  if (scroll !== undefined) { mapOffset = scroll; mapFloor = state.layer; }
+  const focus = document.activeElement;
+  const focusedId = root.contains(focus) ? focus.id : '';
+  const draft = $('#chat-input')?.value;
+  const chatScroll = $('.chat-log')?.scrollTop;
+  const editingName = focusedId === 'pilot-name' ? focus.value : null;
+  const editSelection = focusedId && typeof focus.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd] : null;
+  if (changed) {
+    pointer = null;
+    ui.selected = null;
+    routePointer = null;
+    routeDraft = null;
+    phaseClock = performance.now();
+    lastShotTime = -1;
+    buttons.clear();
+    if (state.phase !== 'lobby' && state.phase !== 'battle') down.clear();
+  }
+  root.innerHTML = state.phase === 'lobby' ? lobby(state, room, ui) : campaign(state, room, ui);
+  $('#top-middle').innerHTML = state.phase === 'lobby' ?
+    `<button type="button" data-act="mode" data-key="keys" class="${config.mode === 'keys' ? 'active' : ''}">鍵盤操作</button><button type="button" data-act="mode" data-key="mouse" class="${config.mode === 'mouse' ? 'active' : ''}">滑鼠操作</button><button type="button" data-act="settings">修改按鍵</button>` : '';
+  $('#top-quick').hidden = state.phase === 'lobby' || state.phase === 'end' || !room;
+  document.body.dataset.phase = state.phase;
+  displayedPhase = state.phase;
+  displayedRevision = state.revision;
+  selectedRoom = room;
+  if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car);
+  setScenePosition(oldPhase, scroll);
+  if (state.phase === 'map') renderRoute(state, routeDraft && { color: state.self.color, points: routeDraft });
+  if ($('#chat-input') && draft) $('#chat-input').value = draft;
+  const log = $('.chat-log');
+  if (log) log.scrollTop = state.messages.length ? log.scrollHeight : chatScroll || 0;
+  const nextFocus = focusedId ? document.getElementById(focusedId) : null;
+  if (nextFocus && !nextFocus.disabled && !changed) {
+    if (editingName !== null) nextFocus.value = editingName;
+    nextFocus.focus({ preventScroll: true });
+    if (editSelection) nextFocus.setSelectionRange(...editSelection);
+  }
+  if (state.phase !== lastPhaseNotice) {
+    lastPhaseNotice = state.phase;
+    if (state.phase === 'end') sound(state.outcome === 'win' ? 659 : 130, .47, .24);
+  }
+  const latest = state.messages.at(-1);
+  if (latest && latest.id !== lastMessage) {
+    if (state.phase !== 'lobby' && !latest.system) notify(latest.from + '　' + latest.text);
+    lastMessage = latest.id;
+  }
+  renderPause();
+  updateHUD();
+}
+
+function renderPause() {
+  const layer = $('#pause-layer');
+  const paused = state.paused || waitingLink;
+  layer.hidden = !paused;
+  if (!paused) { endWaitDisplay = ''; return; }
+  if (waitingLink) {
+    if (endWaitDisplay === 'reconnecting') return;
+    endWaitDisplay = 'reconnecting';
+    layer.innerHTML = '<section class="panel"><div class="panel-title"><h2>正嘗試重新連線</h2></div><div class="panel-body"><p>正在使用原邀請碼 ' + room + ' 恢復連線。</p><button type="button" class="ghost" data-act="leave">返回車庫</button></div></section>';
+    return;
+  }
+  const absent = state.players.filter(player => !player.connected);
+  const connected = state.players.filter(player => player.connected);
+  const yes = connected.filter(player => state.exitVotes[player.id] === true).length;
+  const no = connected.filter(player => state.exitVotes[player.id] === false).length;
+  const mine = state.exitVotes[state.self.id];
+  const stamp = absent.map(player => player.id).join(',') + '/' + yes + '/' + no + '/' + mine;
+  if (stamp === endWaitDisplay) return;
+  endWaitDisplay = stamp;
+  layer.innerHTML = `<section class="panel" aria-label="斷線投票"><div class="panel-title"><h2>是否結束等待？</h2></div><div class="panel-body">
+    <p>${absent.map(player => escape(player.name)).join('、')}已斷線，可用原邀請碼 ${room} 重連。</p>
+    <p class="hint">仍在線的玩家須全員同意。${yes} / ${connected.length} 人同意${no ? ' · ' + no + ' 人選擇等待' : ''}。</p>
+    <div class="button-row"><button type="button" class="primary" data-act="exit-wait" data-answer="yes" ${mine === true ? 'disabled' : ''}>結束等待</button>
+    <button type="button" data-act="exit-wait" data-answer="no" ${mine === false ? 'disabled' : ''}>繼續等待</button></div>
+    </div></section>`;
+}
+
+function displayFrame(force = false) {
+  updateView();
+  render(force);
+  renderCursors(state);
+}
+
+function updateHUD() {
+  if (state.phase !== 'battle' || !state.battle) return;
+  const bars = $('#crew-hp');
+  if (bars) bars.innerHTML = healthPanel(state);
+  const arms = $('#battle-hud');
+  if (arms) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
+}
+
+function receive(view) {
+  if (!view?.self) return;
+  state = view;
+  render();
+}
+
+async function copyCode(code = room) {
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    notify('已複製邀請碼');
+  } catch {
+    const field = document.createElement('textarea');
+    field.value = code;
+    field.style.position = 'fixed';
+    field.style.opacity = '0';
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand('copy');
+    field.remove();
+    notify(copied ? '已複製邀請碼' : '邀請碼 ' + code);
+  }
+}
+
+async function createRoom() {
+  if (ui.connecting || room) return;
+  const attempt = ++flow;
+  const code = roomCode();
+  ui.connecting = true;
+  render(true);
+  try {
+    const owned = new Session(profile, ui.roomSize);
+    const link = await HostRoom.open(code, owned);
+    if (attempt !== flow) { link.close(); return; }
+    host = link;
+    session = owned;
+    room = code;
+    startHostClock();
+    ui.connecting = false;
+    displayFrame(true);
+    await copyCode();
+  } catch (error) {
+    if (attempt !== flow) return;
+    ui.connecting = false;
+    displayFrame(true);
+    notify(error.message);
+  }
+}
+
+async function joinRoom(code) {
+  if (ui.connecting || room) return;
+  if (!/^[A-Z0-9]{6}$/.test(code)) { notify('請輸入 6 碼邀請碼。'); return; }
+  const attempt = ++flow;
+  ui.connecting = true;
+  render(true);
+  try {
+    const link = await GuestRoom.open(code, profile, {
+      state(view) { if (attempt === flow && room) receive(view); else if (attempt === flow) state = view; },
+      waiting(value) {
+        if (attempt !== flow) return;
+        waitingLink = value;
+        renderPause();
+      },
+      ended(text) { if (attempt === flow) leave(text); },
+    });
+    if (attempt !== flow) { link.close(); return; }
+    guest = link;
+    session = null;
+    room = code;
+    ui.connecting = false;
+    ui.inviteEntry = '';
+    lastMessage = 0;
+    render(true);
+  } catch (error) {
+    if (attempt !== flow) return;
+    ui.connecting = false;
+    displayFrame(true);
+    notify(error.message);
+  }
+}
+
+function changeMode(mode) {
+  if (mode !== 'keys' && mode !== 'mouse') return;
+  config.mode = mode;
+  binding = null;
+  down.clear();
+  buttons.clear();
+  remember();
+  render(true);
+  if (dialog.open) renderSettings();
+}
+
+function renderSettings() {
+  $('#settings-body').innerHTML = settings(config, binding, !['lobby', 'end'].includes(state.phase));
+}
+
+function openSettings() {
+  if (dialog.open) { dialog.close(); return; }
+  binding = null;
+  confirmAbandon = false;
+  quickMenu.hidden = true;
+  down.clear();
+  buttons.clear();
+  pointerPress = 0;
+  renderSettings();
+  dialog.showModal();
+}
+
+function quick(index) {
+  if (index < 0 || index > 3 || !room) return;
+  const text = config.quick[index] || DEFAULT_MESSAGES[index];
+  send({ type: 'quick', text });
+  quickMenu.hidden = true;
+  down.delete('KeyF');
+}
+
+function actions(button) {
+  switch (button.dataset.act) {
+    case 'settings': return openSettings();
+    case 'close-settings': return dialog.close();
+    case 'mode': return changeMode(button.dataset.key);
+    case 'bind': binding = button.dataset.key; return renderSettings();
+    case 'reset-keys':
+      config.keys[config.mode] = structuredClone(DEFAULT_KEYS[config.mode]);
+      binding = null;
+      remember();
+      renderSettings();
+      return render(true);
+    case 'abandon':
+      if (!confirmAbandon) { confirmAbandon = true; button.textContent = '確認放棄這一趟'; return; }
+      dialog.close();
+      if (guest) return leave('已離開隊伍。');
+      return send({ type: 'exit' });
+    case 'return': if (guest) return leave(); return send({ type: 'exit' });
+    case 'leave': return leave();
+    case 'car': return updateProfile({ car: button.dataset.key });
+    case 'starter': return updateProfile({ starter: button.dataset.key });
+    case 'start-slot': return updateProfile({ slot: Number(button.dataset.index) });
+    case 'color': return updateProfile({ color: button.dataset.color });
+    case 'solo': return send({ type: 'ready' });
+    case 'host': return createRoom();
+    case 'copy': return copyCode();
+    case 'ready': sound(385, .09); return send({ type: 'ready' });
+    case 'node': if (performance.now() > suppressedClick) return send({ type: 'chooseNode', id: button.dataset.id }); return;
+    case 'gift': return send({ type: 'gift', id: Number(button.dataset.index) });
+    case 'gift-item': return send({ type: 'giftItem', group: Number(button.dataset.group), index: Number(button.dataset.index) });
+    case 'treasure': return send({ type: 'treasure', id: Number(button.dataset.index) });
+    case 'reward': return send({ type: 'reward', key: button.dataset.key });
+    case 'camp': return send({ type: 'camp', action: button.dataset.key, slot: Number(button.dataset.index) });
+    case 'bag-item':
+      ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
+      return render(true);
+    case 'run-slot': {
+      const slot = Number(button.dataset.index);
+      const item = state.self.slots[slot];
+      if (ui.selected && item?.id !== ui.selected) {
+        send({ type: 'equip', id: ui.selected, slot });
+        ui.selected = null;
+      } else ui.selected = ui.selected === item?.id ? null : item?.id;
+      return render(true);
+    }
+    case 'unequip':
+      ui.selected = null;
+      return send({ type: 'unequip', slot: Number(button.dataset.index) });
+    case 'brush': ui.eraser = false; return render(true);
+    case 'eraser': ui.eraser = true; return render(true);
+    case 'clear-marks': return send({ type: 'clearMarks' });
+    case 'quick-msg': return quick(Number(button.dataset.index));
+    case 'exit-wait': return send({ type: 'exitWait', yes: button.dataset.answer === 'yes' });
+  }
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-act]');
+  if (button && !button.disabled) actions(button);
+});
+$('#top-settings').addEventListener('click', openSettings);
+$('#top-quick').addEventListener('click', () => {
+  quickMenu.innerHTML = quickWheel(config);
+  quickMenu.hidden = !quickMenu.hidden;
+});
+dialog.addEventListener('close', () => { binding = null; confirmAbandon = false; });
+
+document.addEventListener('submit', event => {
+  if (event.target.id === 'join-form') {
+    event.preventDefault();
+    joinRoom($('#invite-code').value.trim().toUpperCase());
+  } else if (event.target.id === 'chat-form') {
+    event.preventDefault();
+    const input = $('#chat-input');
+    const text = input.value.trim();
+    if (text) { input.value = ''; send({ type: 'chat', text }); }
+  }
+});
+
+document.addEventListener('input', event => {
+  if (event.target.id === 'pilot-name') {
+    const name = event.target.value.trim().slice(0, 16);
+    if (name) updateProfile({ name });
+  }
+  if (event.target.id === 'invite-code') ui.inviteEntry = event.target.value.toUpperCase();
+  if (event.target.id === 'room-size') ui.roomSize = Number(event.target.value);
+  if (event.target.id === 'volume') {
+    config.volume = Number(event.target.value) / 100;
+    $('#volume-label').value = Math.round(config.volume * 100) + '%';
+    remember();
+  }
+  if (event.target.dataset.quick !== undefined) {
+    config.quick[Number(event.target.dataset.quick)] = event.target.value.slice(0, 10);
+    remember();
+  }
+});
+
+function attemptsBind(event) {
+  if (!dialog.open || !binding || event.code === 'Escape') return false;
+  event.preventDefault();
+  const set = config.keys[config.mode];
+  const token = event.code;
+  const assignments = [...Object.entries(set).filter(([key]) => key !== 'slots'), ...set.slots.map((code, index) => ['slot:' + index, code])];
+  const reserved = /^(Arrow(Up|Down|Left|Right)|Digit[1-6]|KeyF)$/.test(token);
+  if (!validKey(token) || reserved || assignments.some(([name, code]) => name !== binding && code === token)) {
+    notify('這個按鍵已使用或保留給快捷訊息。');
+    return true;
+  }
+  if (binding.startsWith('slot:')) set.slots[Number(binding.slice(5))] = token;
+  else set[binding] = token;
+  binding = null;
+  remember();
+  renderSettings();
+  render(true);
+  return true;
+}
+
+function typing(target) {
+  return target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+}
+
+window.addEventListener('keydown', event => {
+  if (attemptsBind(event)) return;
+  if (event.code === 'Escape' && !dialog.open) { event.preventDefault(); openSettings(); return; }
+  if (typing(event.target) || dialog.open || state.paused || waitingLink) return;
+  unlockAudio();
+  if (room && state.phase !== 'lobby' && state.phase !== 'end') {
+    const arrow = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'].indexOf(event.code);
+    if (arrow >= 0 && config.mode === 'keys') {
+      if (!event.repeat) quick(arrow);
+      event.preventDefault();
+      return;
+    }
+    if (/^Digit[1-6]$/.test(event.code)) {
+      if (!event.repeat) send({ type: 'quick', text: event.code.slice(-1) });
+      event.preventDefault();
+      return;
+    }
+    if (event.code === 'KeyF' && config.mode === 'mouse') {
+      if (!event.repeat) {
+        quickMenu.innerHTML = quickWheel(config);
+        quickMenu.hidden = false;
+        down.add(event.code);
+      }
+      event.preventDefault();
+      return;
+    }
+  }
+  const keys = config.keys[config.mode];
+  const slot = keys.slots.indexOf(event.code);
+  if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right].includes(event.code)) {
+    if (state.battle) event.preventDefault();
+    if (!down.has(event.code) && slot !== -1) pointerPress |= 1 << slot;
+    down.add(event.code);
+  }
+});
+
+window.addEventListener('keyup', event => {
+  down.delete(event.code);
+  if (event.code === 'KeyF' && config.mode === 'mouse') quickMenu.hidden = true;
+});
+
+window.addEventListener('blur', () => {
+  down.clear();
+  buttons.clear();
+  pointerPress = 0;
+  routePointer = null;
+  routeDraft = null;
+});
+
+function arenaPoint(event, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  const x = (event.clientX - rect.left - (rect.width - canvas.width * scale) / 2) / scale;
+  const y = (event.clientY - rect.top - (rect.height - canvas.height * scale) / 2) / scale;
+  return { x: clamp(x, 0, canvas.width), y: clamp(y, 0, canvas.height) };
+}
+
+function boardPoint(event, board) {
+  const rect = board.getBoundingClientRect();
+  const round = value => Math.round(clamp(value, 0, 1) * 10000) / 10000;
+  return [round((event.clientX - rect.left) / rect.width), round((event.clientY - rect.top) / rect.height)];
+}
+
+root.addEventListener('pointerdown', event => {
+  unlockAudio();
+  const canvas = event.target.closest('#arena');
+  if (canvas && config.mode === 'mouse' && !dialog.open) {
+    event.preventDefault();
+    buttons.add(event.button);
+    pointer = arenaPoint(event, canvas);
+    return;
+  }
+  const board = event.target.closest('#route-board');
+  if (!board || state.paused) return;
+  const viewport = $('#route-viewport');
+  if (event.button === 0) {
+    routePointer = { x: event.clientX, scroll: viewport.scrollLeft, id: event.pointerId, pan: false };
+  } else if (event.button === 2) {
+    event.preventDefault();
+    const [x, y] = boardPoint(event, board);
+    routePointer = { drawing: true, id: event.pointerId };
+    if (ui.eraser) send({ type: 'erase', x, y });
+    else routeDraft = [[x, y]];
+  }
+});
+
+root.addEventListener('contextmenu', event => {
+  if (event.target.closest('#arena, #route-board')) event.preventDefault();
+});
+
+window.addEventListener('pointermove', event => {
+  const canvas = event.target.closest?.('#arena');
+  if (canvas) pointer = arenaPoint(event, canvas);
+  const viewport = $('#route-viewport');
+  if (routePointer && viewport) {
+    if (routePointer.drawing) {
+      const board = $('#route-board');
+      const [x, y] = boardPoint(event, board);
+      if (ui.eraser && performance.now() - lastErase > 45) {
+        lastErase = performance.now();
+        send({ type: 'erase', x, y });
+      }
+      else if (routeDraft && routeDraft.length < 135 && Math.hypot(x - routeDraft.at(-1)[0], y - routeDraft.at(-1)[1]) > .003) {
+        routeDraft.push([x, y]);
+        renderRoute(state, { color: state.self.color, points: routeDraft });
+      }
+    } else {
+      const shift = event.clientX - routePointer.x;
+      if (routePointer.pan || Math.abs(shift) > 6) {
+        if (!routePointer.pan) viewport.setPointerCapture(event.pointerId);
+        routePointer.pan = true;
+        viewport.classList.add('dragging');
+        viewport.scrollLeft = routePointer.scroll - shift;
+      }
+    }
+  }
+  if (room && performance.now() - lastCursorSend >= 48) {
+    const board = state.phase === 'map' ? $('#route-board') : state.phase === 'treasure' ? $('.selection-panel') : null;
+    if (!board) return;
+    const [x, y] = board.contains(event.target) ? boardPoint(event, board) : [null, null];
+    send({ type: 'cursor', x, y }, false);
+    lastCursorSend = performance.now();
+  }
+});
+
+window.addEventListener('pointerup', event => {
+  buttons.delete(event.button);
+  if (!routePointer || routePointer.id !== event.pointerId) return;
+  if (routePointer.pan) suppressedClick = performance.now() + 140;
+  $('#route-viewport')?.classList.remove('dragging');
+  const points = routeDraft;
+  routeDraft = null;
+  routePointer = null;
+  if (points?.length > 1) send({ type: 'mark', points });
+});
+
+window.addEventListener('pointercancel', () => {
+  buttons.clear();
+  routePointer = null;
+  routeDraft = null;
+  $('#route-viewport')?.classList.remove('dragging');
+});
+
+root.addEventListener('dragstart', event => {
+  const source = event.target.closest('[data-item][draggable]');
+  if (source) event.dataTransfer.setData('text/plain', source.dataset.item);
+});
+root.addEventListener('dragover', event => {
+  if (event.target.closest('[data-act="run-slot"]') && state.phase === 'map') event.preventDefault();
+});
+root.addEventListener('drop', event => {
+  const target = event.target.closest('[data-act="run-slot"]');
+  if (!target || state.phase !== 'map') return;
+  event.preventDefault();
+  send({ type: 'equip', id: Number(event.dataTransfer.getData('text/plain')), slot: Number(target.dataset.index) });
+});
+
+function localInput() {
+  const keys = config.keys[config.mode];
+  const mouse = config.mode === 'mouse';
+  const frozen = dialog.open || !quickMenu.hidden || state.paused || waitingLink;
+  const own = state.battle?.cars.find(car => car.id === state.self.id);
+  const aim = mouse && pointer && own ? Math.atan2(pointer.y - own.y, pointer.x - own.x) : null;
+  const fire = keys.slots.reduce((mask, key, index) => down.has(key) ? mask | 1 << index : mask, 0);
+  const input = {
+    type: 'input', aim: frozen ? null : aim,
+    throttle: frozen ? 0 : mouse ? Number(buttons.has(0)) - Number(buttons.has(2)) : Number(down.has(keys.forward)) - Number(down.has(keys.reverse)),
+    turn: frozen || mouse ? 0 : Number(down.has(keys.right)) - Number(down.has(keys.left)),
+    fire: frozen ? 0 : fire, press: frozen ? 0 : pointerPress,
+  };
+  pointerPress = 0;
+  return input;
+}
+
+function overlay() {
+  const node = $('#countdown');
+  if (!node) return;
+  const lobbyCount = Math.ceil(Math.max(0, state.countdown));
+  const battleCount = state.phase === 'battle' && state.battle?.started > 0 ? Math.max(1, Math.ceil(state.battle.started)) : 0;
+  const count = lobbyCount || battleCount;
+  const go = !count && state.phase === 'battle' && performance.now() - phaseClock > 1150 && performance.now() - phaseClock < 1840 && state.battle.time < 1.98;
+  node.hidden = !count && !go;
+  if (!node.hidden) node.firstElementChild.textContent = go ? '出發' : count;
+  if (lobbyCount !== lastCountdown) {
+    if (lobbyCount) sound(440, .105, .26, 'square');
+    else if (lastCountdown) sound(735, .28, .3, 'triangle');
+    lastCountdown = lobbyCount;
+  }
+}
+
+let frameTime = performance.now();
+let netTime = frameTime;
+let localStep = 0;
+const stepOwner = dt => {
+  localStep += dt;
+  while (localStep >= 1 / 60) {
+    session.step(1 / 60, !room && dialog.open);
+    localStep -= 1 / 60;
+  }
+};
+
+function startHostClock() {
+  if (typeof Worker === 'undefined') return;
+  hostClock = new Worker(new URL('./clock.mjs', import.meta.url), { type: 'module' });
+  hostClock.onmessage = () => {
+    if (!document.hidden || !host || !session) return;
+    const now = performance.now();
+    const dt = Math.min(.12, Math.max(0, (now - frameTime) / 1000));
+    frameTime = now;
+    if (state.battle) send(localInput(), false);
+    stepOwner(dt);
+    updateView();
+    if (now - netTime > 42) {
+      netTime = now;
+      host.sendViews();
+    }
+  };
+}
+
+function frame(now) {
+  const dt = Math.min(.075, Math.max(0, (now - frameTime) / 1000));
+  frameTime = now;
+  const net = now - netTime > 42;
+  if (state.battle && (session || net)) send(localInput(), false);
+  if (session) {
+    stepOwner(dt);
+    updateView();
+    render();
+    if (net) host?.sendViews();
+  }
+  if (net) {
+    netTime = now;
+    renderCursors(state);
+  }
+  if (hud < now && state.battle) { hud = now + 105; updateHUD(); }
+  if (state.battle && state.self) {
+    const canvas = $('#arena');
+    if (canvas) {
+      paintArena(canvas, state.battle, state.self.id, config.mode === 'mouse' ? pointer : null);
+      overlay();
+      if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
+        lastShotTime = state.battle.time;
+        sound(112 + Math.random() * 42, .075, .07, 'triangle');
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+render(true);
+remember();
+requestAnimationFrame(frame);

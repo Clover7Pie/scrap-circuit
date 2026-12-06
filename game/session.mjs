@@ -1,0 +1,443 @@
+import { Battle } from './battle.mjs';
+import { BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS, STARTERS, WEAPONS, clamp, makeRoute, pick, sample } from './catalog.mjs';
+
+const neutral = () => ({ throttle: 0, turn: 0, aim: null, fire: 0, press: 0 });
+const validColor = color => COLORS.some(([, value]) => value === color);
+const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
+const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
+const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
+const treasurePool = ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', 'flare', 'rotor', 'shield'];
+const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
+
+export class Session {
+  constructor(profile, capacity = 1, random = Math.random) {
+    this.random = random;
+    this.capacity = capacity;
+    this.phase = 'lobby';
+    this.players = [];
+    this.messages = [];
+    this.marks = [];
+    this.cursor = {};
+    this.votes = {};
+    this.exitVotes = {};
+    this.layer = 0;
+    this.revision = 0;
+    this.serial = 0;
+    this.countdown = 0;
+    this.refillCarry = 0;
+    this.lobbyBattle = new Battle([], 1, 'test', 0, random);
+    this.join('host', profile);
+  }
+
+  get active() { return this.players.filter(player => player.connected); }
+  get paused() { return this.phase !== 'lobby' && this.phase !== 'end' && this.players.some(player => !player.connected); }
+  get sim() { return this.phase === 'lobby' ? this.lobbyBattle : this.phase === 'battle' ? this.battle : null; }
+  touch() { this.revision++; }
+
+  join(id, profile = {}) {
+    const previous = this.players.find(player => player.id === id);
+    if (previous) {
+      if (previous.connected) return false;
+      previous.connected = true;
+      this.votes = {};
+      this.exitVotes = {};
+      this.touch();
+      return true;
+    }
+    if (this.phase !== 'lobby' || this.players.length >= this.capacity) return false;
+    const car = Object.hasOwn(CARS, profile.car) ? profile.car : 'dart';
+    const starter = STARTERS.includes(profile.starter) ? profile.starter : 'rivet';
+    const slot = isSlot(profile.slot) ? profile.slot : 1;
+    const player = {
+      id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
+      color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
+      connected: true, ready: false, hp: CARS[car].hp, bonusHp: 0, gear: [], curses: [],
+      starterItem: this.item(starter), slots: Array(6).fill(null), bag: [], reserve: {}, options: [], done: false,
+      intel: false, blessing: null,
+    };
+    if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
+    player.slots[slot] = player.starterItem;
+    this.players.push(player);
+    this.lobbyBattle.syncTest(this.players);
+    this.touch();
+    return true;
+  }
+
+  disconnect(id) {
+    const player = this.players.find(entry => entry.id === id);
+    if (!player?.connected || id === 'host') return;
+    this.votes = {};
+    this.exitVotes = {};
+    delete this.cursor[id];
+    if (this.phase === 'lobby' || this.phase === 'end') {
+      this.players = this.players.filter(entry => entry.id !== id);
+      this.countdown = 0;
+      this.lobbyBattle.syncTest(this.players);
+    } else {
+      player.connected = false;
+      for (const entry of this.players) this.sim?.setInput(entry.id, neutral());
+    }
+    this.touch();
+  }
+
+  item(key) {
+    return { id: ++this.serial, key, level: 1, ammo: WEAPONS[key].ammo ?? null };
+  }
+
+  resetLobby() {
+    this.phase = 'lobby';
+    this.players = this.active;
+    this.countdown = 0;
+    this.votes = {};
+    this.exitVotes = {};
+    this.cursor = {};
+    this.marks = [];
+    for (const player of this.players) {
+      Object.assign(player, {
+        ready: false, hp: CARS[player.car].hp, bonusHp: 0, gear: [], curses: [],
+        bag: [], reserve: {}, options: [], done: false, intel: false, blessing: null,
+        giftGroups: null, pendingGift: null,
+      });
+      player.starterItem = this.item(player.starter);
+      player.slots = Array(6).fill(null);
+      player.slots[player.slot] = player.starterItem;
+    }
+    this.lobbyBattle = new Battle(this.players, 1, 'test', 0, this.random);
+    this.touch();
+  }
+
+  start() {
+    this.route = makeRoute(this.random);
+    this.nodes = new Map(this.route.flat().map(node => [node.id, node]));
+    this.boss = Math.floor(this.random() * BOSSES.length);
+    this.bossRevealed = false;
+    this.current = this.route[0][0];
+    this.enter(this.current);
+  }
+
+  enter(node) {
+    this.current = node;
+    this.layer = node.floor;
+    this.votes = {};
+    this.cursor = {};
+    this.marks = [];
+    this.phase = node.type;
+    for (const player of this.active) {
+      player.done = false;
+      player.options = [];
+      player.pendingGift = null;
+      player.giftGroups = null;
+    }
+    if (node.type === 'traveler') {
+      for (const player of this.active) player.options = sample(GIFTS.map((_, index) => index), 3, this.random);
+    } else if (node.type === 'treasure') {
+      this.treasures = sample(treasurePool, this.active.length + 2, this.random).map((key, index) => ({ id: index, key, claimant: null }));
+    } else if (node.type === 'camp') {
+      if (node.floor === 14) this.bossRevealed = true;
+      for (const player of this.active) player.options = ['repair', 'ammo', 'upgrade'];
+    } else {
+      this.phase = 'battle';
+      this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random);
+    }
+    this.touch();
+  }
+
+  step(dt, locallyPaused = false) {
+    if (this.phase === 'lobby') {
+      this.lobbyBattle.step(dt);
+      if (this.countdown > 0) {
+        this.countdown -= dt;
+        if (this.countdown <= 0) this.start();
+      }
+      this.refillCarry += dt;
+      if (this.refillCarry > 2) {
+        this.refillCarry = 0;
+        for (const car of this.lobbyBattle.cars.filter(entry => entry.team === 0)) {
+          for (const gun of car.guns.filter(item => item?.ammo === 0)) gun.ammo = WEAPONS[gun.key].ammo;
+        }
+      }
+    } else if (this.phase === 'battle' && !this.paused && !locallyPaused) {
+      this.battle.step(dt);
+      if (this.battle.result) this.finishBattle();
+    }
+  }
+
+  finishBattle() {
+    if (this.battle.result === 'loss' || this.current.type === 'boss') {
+      this.phase = 'end';
+      this.outcome = this.battle.result;
+    } else {
+      this.phase = 'reward';
+      for (const player of this.active) {
+        const car = this.battle.cars.find(entry => entry.id === player.id);
+        const heal = 3 + (player.gear.includes('coil') ? 8 : 0);
+        player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * .18)) + heal);
+        player.slots.forEach((item, index) => { if (item) item.ammo = car.guns[index].ammo; });
+        player.reserve = car.reserve;
+        player.done = false;
+        player.options = this.rollReward(this.current.type === 'elite');
+      }
+    }
+    this.touch();
+  }
+
+  rollReward(elite = false) {
+    const weapon = pick(elite ? Object.keys(WEAPONS).filter(key => !STARTERS.includes(key)) : Object.keys(WEAPONS), this.random);
+    const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
+    return [weapon, gear, 'ammo'];
+  }
+
+  grant(player, key) {
+    if (Object.hasOwn(WEAPONS, key)) {
+      player.bag.push(this.item(key));
+    } else if (Object.hasOwn(GEAR, key)) {
+      player.gear.push(key);
+      if (key === 'plate' || key === 'shell') this.moreHealth(player, key === 'plate' ? 24 : 42);
+    } else if (key === 'ammo') {
+      this.supply(player, 2);
+    }
+  }
+
+  supply(player, quantity) {
+    const weapons = ['flare', 'rotor', 'shield'];
+    const owned = [...new Set([...player.slots.filter(Boolean), ...player.bag].map(item => item.key).filter(key => WEAPONS[key].ammo))];
+    const supplyOrder = [...sample(owned, owned.length, this.random), ...sample(weapons.filter(key => !owned.includes(key)), weapons.length, this.random)];
+    for (const key of supplyOrder.slice(0, quantity)) {
+      const item = [...player.slots, ...player.bag].filter(entry => entry?.key === key).sort((a, b) => a.ammo - b.ammo)[0];
+      const amount = Math.ceil(WEAPONS[key].ammo * .55);
+      const loaded = item ? Math.min(amount, WEAPONS[key].ammo - item.ammo) : 0;
+      if (item) item.ammo += loaded;
+      if (loaded < amount) player.reserve[key] = (player.reserve[key] || 0) + amount - loaded;
+    }
+  }
+
+  moreHealth(player, amount) {
+    player.bonusHp += amount;
+    player.hp += amount;
+  }
+
+  complete(player) {
+    player.done = true;
+    player.options = [];
+    player.pendingGift = null;
+    if (this.active.every(entry => entry.done) && !this.paused) {
+      this.phase = 'map';
+      this.cursor = {};
+    }
+    this.touch();
+  }
+
+  chooseGift(player, selected) {
+    if (player.done || !player.options.includes(selected)) return;
+    const high = Object.keys(GEAR).filter(key => GEAR[key].rarity === '高等');
+    const low = Object.keys(GEAR).filter(key => GEAR[key].rarity === '低等');
+    if (selected === 0 || selected === 1 || selected === 6) {
+      const groups = selected === 0 ? [this.rollReward(), this.rollReward(true)] : [selected === 1 ? high : low];
+      if (selected === 1) player.curses.push(pick(Object.keys(CURSES), this.random));
+      player.giftGroups = groups;
+      player.pendingGift = 'item';
+      return this.touch();
+    }
+    if (selected === 2) this.grant(player, pick(high, this.random));
+    if (selected === 3) this.moreHealth(player, 20);
+    if (selected === 4) player.slots.find(Boolean).level++;
+    if (selected === 5) {
+      player.intel = true;
+      player.blessing = pick(Object.keys(BLESSINGS), this.random);
+      this.log(player, '得到了 ' + BLESSINGS[player.blessing].name, true);
+    }
+    if (selected === 7) this.supply(player, 2);
+    this.complete(player);
+  }
+
+  reserveTreasure(player, id) {
+    if (player.done) return;
+    const reward = this.treasures.find(item => item.id === id && !item.claimant);
+    if (!reward) return;
+    reward.claimant = player.id;
+    this.grant(player, reward.key);
+    this.log(player, '取得 ' + rewardLabel(reward.key), true);
+    this.complete(player);
+  }
+
+  campAction(player, action, slot) {
+    if (player.done || !player.options.includes(action)) return;
+    if (action === 'repair') {
+      const max = CARS[player.car].hp + player.bonusHp;
+      player.hp = Math.min(max, player.hp + Math.ceil(max * .4));
+    }
+    if (action === 'ammo') {
+      for (const item of [...player.slots.filter(Boolean), ...player.bag]) {
+        if (WEAPONS[item.key].ammo) item.ammo = WEAPONS[item.key].ammo;
+      }
+      this.supply(player, 2);
+    }
+    if (action === 'upgrade') {
+      if (!isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= 5) return;
+      player.slots[slot].level++;
+    }
+    this.complete(player);
+  }
+
+  equip(player, id, slot) {
+    if (!isSlot(slot)) return;
+    const bagIndex = player.bag.findIndex(item => item.id === id);
+    const equippedIndex = player.slots.findIndex(item => item?.id === id);
+    const item = bagIndex >= 0 ? player.bag[bagIndex] : player.slots[equippedIndex];
+    if (!item) return;
+    if (bagIndex >= 0) {
+      player.bag.splice(bagIndex, 1);
+      if (player.slots[slot]) player.bag.push(player.slots[slot]);
+    } else {
+      player.slots[equippedIndex] = player.slots[slot];
+    }
+    player.slots[slot] = item;
+    this.touch();
+  }
+
+  dropDisconnected() {
+    const missing = this.players.filter(player => !player.connected);
+    for (const player of missing) {
+      this.battle?.remove(player.id);
+      if (this.phase === 'treasure' && !player.done) {
+        const spare = this.treasures.findLastIndex(item => !item.claimant);
+        if (spare >= 0) this.treasures.splice(spare, 1);
+      }
+    }
+    this.players = this.active;
+    this.exitVotes = {};
+    this.touch();
+    if (['treasure', 'traveler', 'camp', 'reward'].includes(this.phase) && this.active.every(player => player.done)) {
+      this.phase = 'map';
+      this.touch();
+    }
+  }
+
+  log(player, text, system = false) {
+    if (!text) return;
+    this.messages.push({ id: ++this.serial, from: player.name, color: player.color, text, system });
+    this.messages = this.messages.slice(-28);
+    this.touch();
+  }
+
+  dispatch(id, message) {
+    const player = this.players.find(entry => entry.id === id && entry.connected);
+    if (!player || !message || typeof message !== 'object') return;
+
+    if (message.type === 'exit') {
+      if (id === 'host' && this.phase !== 'lobby') this.resetLobby();
+      return;
+    }
+    if (message.type === 'exitWait') {
+      if (this.paused && typeof message.yes === 'boolean') {
+        this.exitVotes[id] = message.yes;
+        if (this.active.every(entry => this.exitVotes[entry.id] === true)) this.dropDisconnected();
+        else this.touch();
+      }
+      return;
+    }
+    if (message.type === 'chat' || message.type === 'quick') {
+      const text = shortText(message.text, message.type === 'quick' ? 10 : 120);
+      if (text && !this.paused) this.log(player, text);
+      return;
+    }
+    if (this.paused) return;
+    if (message.type === 'input') {
+      this.sim?.setInput(id, {
+        throttle: Math.sign(safeNumber(message.throttle, -1, 1)), turn: Math.sign(safeNumber(message.turn, -1, 1)),
+        aim: Number.isFinite(message.aim) ? safeNumber(message.aim, -Math.PI, Math.PI) : null,
+        fire: Number.isInteger(message.fire) ? message.fire & 63 : 0, press: Number.isInteger(message.press) ? message.press & 63 : 0,
+      });
+      return;
+    }
+    if (message.type === 'cursor') {
+      if (this.phase === 'map' || this.phase === 'treasure') {
+        this.cursor[id] = typeof message.x === 'number' && typeof message.y === 'number' ?
+          { x: safeNumber(message.x, 0, 1), y: safeNumber(message.y, 0, 1) } : null;
+      }
+      return;
+    }
+    if (this.phase === 'lobby') {
+      if (message.type === 'profile' && !player.ready && message.profile && typeof message.profile === 'object') {
+        const profile = message.profile;
+        if (Object.hasOwn(CARS, profile.car)) player.car = profile.car;
+        if (STARTERS.includes(profile.starter) && player.starter !== profile.starter) {
+          player.starter = profile.starter;
+          player.starterItem = this.item(profile.starter);
+        }
+        if (isSlot(profile.slot)) player.slot = profile.slot;
+        if (shortText(profile.name, 16)) player.name = shortText(profile.name, 16);
+        if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
+        player.slots.fill(null);
+        player.slots[player.slot] = player.starterItem;
+        player.hp = CARS[player.car].hp;
+        this.lobbyBattle.syncTest(this.players);
+        this.touch();
+      }
+      if (message.type === 'ready' && !player.ready) {
+        player.ready = true;
+        if (this.players.length === this.capacity && this.players.every(entry => entry.ready)) {
+          if (this.capacity === 1) this.start();
+          else this.countdown = 3;
+        }
+        this.touch();
+      }
+      return;
+    }
+    if (this.phase === 'map') {
+      if (message.type === 'chooseNode' && this.current.links.includes(message.id)) {
+        this.votes[id] = message.id;
+        if (this.active.every(entry => this.votes[entry.id] === message.id)) this.enter(this.nodes.get(message.id));
+        else this.touch();
+      }
+      if (message.type === 'equip') this.equip(player, message.id, message.slot);
+      if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] && player.slots.filter(Boolean).length > 1) {
+        player.bag.push(player.slots[message.slot]);
+        player.slots[message.slot] = null;
+        this.touch();
+      }
+      if (message.type === 'mark' && Array.isArray(message.points) && message.points.length > 1 && message.points.length <= 260) {
+        const points = message.points.filter(point => Array.isArray(point) && point.length === 2)
+          .map(([x, y]) => [safeNumber(x, 0, 1), safeNumber(y, 0, 1)]);
+        if (points.length > 1) this.marks = [...this.marks, { author: id, color: player.color, points }].slice(-60);
+        this.touch();
+      }
+      if (message.type === 'erase') {
+        const x = safeNumber(message.x, 0, 1);
+        const y = safeNumber(message.y, 0, 1);
+        const remaining = this.marks.filter(mark => mark.author !== id ||
+          !mark.points.some(([px, py]) => Math.hypot((px - x) * 2, py - y) < .037));
+        if (remaining.length !== this.marks.length) { this.marks = remaining; this.touch(); }
+      }
+      if (message.type === 'clearMarks') {
+        this.marks = this.marks.filter(mark => mark.author !== id);
+        this.touch();
+      }
+      return;
+    }
+    if (this.phase === 'treasure' && message.type === 'treasure') this.reserveTreasure(player, message.id);
+    if (this.phase === 'camp' && message.type === 'camp') this.campAction(player, message.action, message.slot);
+    if (this.phase === 'traveler' && message.type === 'gift' && !player.pendingGift) this.chooseGift(player, message.id);
+    if (this.phase === 'traveler' && message.type === 'giftItem' && player.pendingGift === 'item' && !player.done) {
+      const key = player.giftGroups[message.group]?.[message.index];
+      if (key) { this.grant(player, key); this.complete(player); }
+    }
+    if (this.phase === 'reward' && message.type === 'reward' && !player.done && player.options.includes(message.key)) {
+      this.grant(player, message.key);
+      this.complete(player);
+    }
+  }
+
+  view(id) {
+    const self = this.players.find(player => player.id === id);
+    return {
+      phase: this.phase, revision: this.revision, layer: this.layer, capacity: this.capacity, countdown: this.countdown,
+      players: this.players.map(({ id, name, color, ready, connected, done, car }) => ({ id, name, color, ready, connected, done, car })),
+      self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
+      cursor: this.cursor, marks: this.marks,
+      route: this.route, current: this.current, treasures: this.phase === 'treasure' ? this.treasures : undefined,
+      battle: this.sim?.view(), outcome: this.outcome,
+      boss: this.bossRevealed || self?.intel ? BOSSES[this.boss] : undefined,
+    };
+  }
+}

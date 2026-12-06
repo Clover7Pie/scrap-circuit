@@ -1,0 +1,318 @@
+import { BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, NODES, REGIONS, SLOTS, STARTERS, WEAPONS } from './catalog.mjs';
+
+export const $ = (selector, root = document) => root.querySelector(selector);
+export const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const btn = (action, label, classes = '', attributes = '') =>
+  `<button type="button" class="${classes}" data-act="${action}" ${attributes}>${label}</button>`;
+
+const disabled = value => value ? ' disabled' : '';
+const dot = color => `<span class="dot" style="--dot:${color}"></span>`;
+export const keyLabel = code => code?.replace(/^Key/, '').replace(/^Numpad/, 'Num ').replace(/^Digit/, '').replace('Arrow', '') || '—';
+
+function arena() {
+  return '<div class="arena-wrap"><canvas id="arena" class="arena" width="920" height="540" tabindex="0" aria-label="戰車戰場"></canvas><div id="countdown" class="countdown" hidden><strong></strong></div></div>';
+}
+function panel(title, body, css = '', aside = '') {
+  return `<section class="panel ${css}"><div class="panel-title"><h2>${title}</h2>${aside}</div>${body}</section>`;
+}
+
+function chat(state) {
+  return `<section class="chat"><h3>聊天室</h3><div class="chat-log" aria-live="polite">${state.messages.map(message =>
+    `<p><strong style="color:${message.color}">${escape(message.from)}</strong> ${escape(message.text)}</p>`).join('')}</div>
+    <form class="chat-form" id="chat-form"><input id="chat-input" maxlength="120" autocomplete="off" placeholder="輸入訊息" aria-label="聊天室訊息"><button type="submit">送出</button></form></section>`;
+}
+
+function crewList(state) {
+  return `<div class="player-list">${state.players.map((player, index) => `<div class="player-row">${dot(player.color)}
+    <strong style="color:${player.color}">${escape(player.name)}${index === 0 ? ' ♜' : ''}</strong>
+    <small>${!player.connected ? '離線' : player.ready ? '準備' : '未準備'}</small></div>`).join('')}</div>`;
+}
+
+function carSection(p, locks) {
+  const car = CARS[p.car];
+  const stat = (label, value, max) => `<div class="stat"><label>${label}</label><div class="track" aria-hidden="true"><span style="width:${value / max * 100}%"></span></div><output>${value}</output></div>`;
+  return panel('戰車選擇', `<div class="panel-body">
+    <div class="vehicle-art"><div class="vehicle-name"><strong>${car.name}</strong><small>${car.spec}</small></div>
+    <canvas id="vehicle-drawing" width="216" height="150" aria-hidden="true"></canvas></div>
+    <div class="car-list">${Object.entries(CARS).map(([key, car]) => btn('car', `${car.name}<small>${car.role}</small>`, key === p.car ? 'active' : '', `data-key="${key}"${disabled(locks)}`)).join('')}</div>
+    <div class="stats">${stat('生命', car.hp, 157)}${stat('極速', car.speed, 260)}${stat('起步', car.accel, 720)}${stat('轉向', car.steer, 4.2)}</div>
+    </div>`, 'vehicle-panel', '<span>車身性能</span>');
+}
+
+function slotButtons(p, keys, phase, selected, locks = false) {
+  return `<div class="slots">${p.slots.map((item, index) => btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
+    `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small><strong>${item ? WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') : '空位'}</strong>`,
+    'slot' + (item ? '' : ' slot-empty') + (item && (item.id === selected || phase === 'lobby') ? ' active' : ''),
+    `data-index="${index}" ${item && phase === 'map' ? 'draggable="true" data-item="' + item.id + '"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`)).join('')}</div>`;
+}
+
+function loadSection(p, keys, locked) {
+  return panel('起始武器', `<div class="panel-body">
+    <div class="weapon-list">${STARTERS.map(key => btn('starter', `<strong>${WEAPONS[key].name}</strong><small>${key === 'rivet' ? '連射' : key === 'scatter' ? '散射' : '近距離'}</small>`, key === p.starter ? 'active' : '', `data-key="${key}"${disabled(locked)}`)).join('')}</div>
+    <div class="weapon-spec">${WEAPONS[p.starter].desc}</div>
+    <div class="slot-heading"><h3>武器裝備格</h3><span>起始裝備 1 件</span></div>
+    ${slotButtons(p, keys, 'lobby', null, locked)}
+    </div>`, 'load-panel', '<span>任選一格</span>');
+}
+
+function roomSection(state, room, ui) {
+  const p = state.self;
+  if (!room) return panel('進入攻塔', `<div class="panel-body">
+      ${btn('solo', '單人開始遊戲　→', 'primary', disabled(ui.connecting))}
+      <hr class="rule">
+      <div class="subgrid"><label for="room-size">房間人數</label><select id="room-size"><option value="2"${ui.roomSize === 2 ? ' selected' : ''}>2 人</option><option value="3"${ui.roomSize === 3 ? ' selected' : ''}>3 人</option><option value="4"${ui.roomSize === 4 ? ' selected' : ''}>4 人</option></select></div>
+      ${btn('host', ui.connecting ? '正在連線…' : '建立房間', '', disabled(ui.connecting))}
+      <form id="join-form" class="join-row"><input id="invite-code" type="text" minlength="6" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off" placeholder="6 碼邀請碼" aria-label="邀請碼" value="${escape(ui.inviteEntry)}" required>
+      <button type="submit"${disabled(ui.connecting)}>加入房間</button></form>
+    </div>`, 'room-panel', '<span>1–4 人合作</span>');
+  const remaining = state.capacity - state.players.length;
+  return panel('合作房間', `<div class="panel-body">
+    <div class="invite"><strong>${room}</strong>${btn('copy', '複製', 'ghost')}</div>
+    <div class="color-row" aria-label="玩家顏色">${COLORS.map(([label, color]) => {
+      const taken = state.players.some(player => player.id !== p.id && player.color === color);
+      return btn('color', taken ? '⊘' : color === p.color ? '✓' : '', 'color-button' + (color === p.color ? ' active' : ''), `data-color="${color}" style="--dot:${color}" aria-label="${label}" title="${label}"${disabled(taken || p.ready)}`);
+    }).join('')}</div>
+    <div class="hint">${remaining > 0 ? '等待 ' + remaining + ' 位玩家加入。' : '全員準備後，3 秒後開始。'}</div>
+    ${btn('ready', p.ready ? '已準備' : '準備開始', 'primary', disabled(p.ready))}
+    ${btn('leave', '退出房間', 'ghost')}
+    </div>`, 'room-panel', `<span>${state.players.length} / ${state.capacity}</span>`);
+}
+
+export function lobby(state, room, ui) {
+  const p = state.self;
+  const keys = ui.config.keys[ui.config.mode].slots;
+  return `<section class="heading lobby-heading">
+      <div><h1>廢鐵戰鬥車</h1>
+      <div class="ident"><label for="pilot-name">遊戲 ID</label><input id="pilot-name" maxlength="16" autocomplete="off" value="${escape(p.name)}"${disabled(p.ready)}></div>
+      ${room ? crewList(state) : ''}</div>
+    </section>
+    <div class="lobby-grid">${carSection(p, p.ready)}${loadSection(p, keys, p.ready)}${roomSection(state, room, ui)}
+    ${panel('即時試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
+      <div class="practice-meta"><span>◆ 左側為玩家出發區　◎ 兩座標靶可重生</span><span>${controlHint(ui.config)}</span></div>`,
+      'practice-panel', '<span>操作測試</span>')}
+    </div>`;
+}
+
+function controlHint(config) {
+  const mode = config.mode;
+  const keys = config.keys[mode];
+  return mode === 'keys' ? `移動 <kbd>${keyLabel(keys.forward)} ${keyLabel(keys.left)} ${keyLabel(keys.reverse)} ${keyLabel(keys.right)}</kbd>　武器 <kbd>${keyLabel(keys.slots[0])}–${keyLabel(keys.slots[5])}</kbd>` :
+    '游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器';
+}
+
+function runSide(state, config, selected) {
+  const p = state.self;
+  const allowed = state.phase === 'map';
+  const car = state.battle?.cars.find(entity => entity.id === p.id);
+  const slot = p.slots.findIndex(item => item?.id === selected);
+  const equipped = panel('武器裝備區', `<div class="panel-body">
+    ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected)}
+    ${allowed ? '<p class="hint">先選武器再選裝備格，也可以拖放。</p>' : ''}
+    ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(p.slots.filter(Boolean).length <= 1)}`) : ''}
+    </div>`);
+  const bag = panel('背包', `<div class="panel-body">
+    ${p.bag.length ? p.bag.map(item => btn('bag-item', `<strong>${WEAPONS[item.key].name}</strong><small>LV ${item.level}${item.ammo === null ? '' : ' · ' + item.ammo + ' 發'}</small>`,
+      'bag-item' + (item.id === selected ? ' active' : ''), `data-item="${item.id}" ${allowed ? 'draggable="true"' : 'disabled'} title="${WEAPONS[item.key].desc}"`)).join('') : '<p class="hint">背包是空的。</p>'}
+    ${p.gear.length ? '<p class="hint">設備　' + p.gear.map(key => GEAR[key].name).join('、') + '</p>' : ''}
+    </div>`);
+  const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car)}</div>`);
+  return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status) + '</aside>';
+}
+
+export function healthPanel(state, own) {
+  return state.phase === 'battle' ? state.battle?.cars.filter(car => car.team === 0).map(car => hpCard(car.name, car.color, car.hp, car.maxHp, car.hp === 0 ? '救援 ' + Math.floor(car.revive * 100) + '%' : '')).join('') || '' :
+    hpCard(state.self.name, state.self.color, own?.hp ?? state.self.hp, own?.maxHp ?? CARS[state.self.car].hp + state.self.bonusHp, '');
+}
+function hpCard(name, color, hp, maxHp, status) {
+  return `<div class="crew-hp"><div class="subgrid"><strong style="color:${color}">${escape(name)}</strong><small>${status || Math.ceil(hp) + ' / ' + maxHp}</small></div>
+  <div class="track"><span style="width:${Math.max(0, Math.min(100, hp / maxHp * 100))}%;background:${color}"></span></div></div>`;
+}
+
+export function nodePoint(node) {
+  return { x: (48 + (node.floor - 1) * 92) / 1380, y: [.29, .53, .77][node.lane] };
+}
+
+function mapScreen(state, ui) {
+  const nodes = state.route.flat().map(node => {
+    const point = nodePoint(node);
+    const info = NODES[node.type];
+    const enabled = state.current.links.includes(node.id);
+    const current = state.current.id === node.id;
+    const selected = state.players.filter(player => state.votes[player.id] === node.id);
+    return btn('node', `<b>${info.symbol}</b><small>${info.name}</small>${selected.length ? '<span class="checks">' + selected.map(player => `<span title="${escape(player.name)}" style="color:${player.color}">✓</span>`).join('') + '</span>' : ''}`,
+      'route-node ' + node.type + (enabled ? ' available' : current ? ' current' : node.floor < state.layer ? ' occupied' : ''),
+      `data-id="${node.id}" style="left:${point.x * 100}%;top:${point.y * 100}%" aria-label="第 ${node.floor} 層 ${info.name}"${disabled(!enabled || state.paused)}`);
+  }).join('');
+  return panel('攻塔路線', `<div class="route-toolbar">
+      <span class="hint">${state.capacity > 1 ? '全員選擇同一節點才會前進。' : '選擇相連的下一個節點。'}　拖曳查看路線</span>
+      <div class="button-row">${btn('brush', '畫筆', ui.eraser ? '' : 'active')}${btn('eraser', '橡皮擦', ui.eraser ? 'active' : '')}${btn('clear-marks', '清除我的標記', 'ghost')}</div>
+    </div>
+    <div id="route-viewport" class="route-viewport"><div id="route-board" class="route-board">
+    <canvas id="route-lines" class="route-lines" width="1380" height="372"></canvas>
+    ${state.route.map(layer => `<span class="floor-mark" style="left:${nodePoint(layer[0]).x * 100}%">${String(layer[0].floor).padStart(2, '0')}</span>`).join('')}
+    ${nodes}<canvas id="marks" class="marks" width="1380" height="372"></canvas><div class="cursor-layer"></div></div></div>
+    <div class="node-legend">${Object.values(NODES).map(info => `<span>${info.symbol} ${info.name}</span>`).join('')}</div>
+    ${state.boss ? '<div class="route-intel">' + bossIntel(state) + '</div>' : ''}`,
+    '', '<span>第一大關 · 15 層</span>');
+}
+
+function rewardDetails(key) {
+  return WEAPONS[key] || GEAR[key] || { name: '彈藥補給', desc: '補充重型武器彈藥。未取得相應武器時會先存放。', rarity: '補給' };
+}
+function choice(action, name, text, attribute, label = '', unavailable = false) {
+  return btn(action, `${label ? '<span class="choice-tag">' + label + '</span>' : ''}<strong>${name}</strong><small>${text}</small>`, 'choice', attribute + disabled(unavailable));
+}
+function rewardChoice(key, action, attribute, label, lock) {
+  const item = rewardDetails(key);
+  return choice(action, item.name, item.desc, attribute, label || item.rarity || item.grade, lock);
+}
+
+function bossIntel(state) {
+  return state.boss ? `<div class="intel"><strong>▲ ${state.boss.name}</strong><p>${state.boss.desc}</p>
+  ${state.self.blessing ? '<p>你的祝福　' + BLESSINGS[state.self.blessing].name + ' · ' + BLESSINGS[state.self.blessing].desc + '</p>' : ''}</div>` : '';
+}
+function waiting(state) {
+  if (!state.self.done) return '';
+  const rest = state.players.filter(player => player.connected && !player.done);
+  return `<p class="hint">${rest.length ? '等待 ' + rest.map(player => escape(player.name)).join('、') + ' 完成選擇。' : '選擇完成。'}</p>`;
+}
+
+function selection(state) {
+  const p = state.self;
+  let title = '';
+  let content = '';
+  if (state.phase === 'traveler') {
+    title = '神秘人的援助';
+    content = '<p>「我需要你們幫助我打倒這裡可惡的統治者，我可以給你們一些援助。」</p>';
+    if (!p.done && !p.pendingGift) content += '<div class="choice-grid">' + p.options.map(index =>
+      choice('gift', GIFTS[index].name, GIFTS[index].desc, `data-index="${index}"`, '旅人援助')).join('') + '</div>';
+    if (p.pendingGift === 'item') content += p.giftGroups.map((group, gi) => `<div class="gift-group"><h3>${p.giftGroups.length > 1 ? '第 ' + (gi + 1) + ' 組' : '選一件設備'}</h3>
+      <div class="choice-grid">${group.map((key, idx) => rewardChoice(key, 'gift-item', `data-group="${gi}" data-index="${idx}"`)).join('')}</div></div>`).join('');
+  }
+  if (state.phase === 'treasure') {
+    title = '共用寶箱';
+    content = `<p>每人選一件，先選先得。</p><div class="choice-grid">${state.treasures.map(treasure => {
+      const taken = state.players.find(player => player.id === treasure.claimant);
+      const label = treasure.claimant ? (taken ? '已由 ' + escape(taken.name) + ' 取得' : '已領取') : '';
+      return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant || p.done);
+    }).join('')}</div>`;
+  }
+  if (state.phase === 'camp') {
+    title = '臨時據點';
+    content = bossIntel(state) + '<p>每人可選擇一次整備。</p>';
+    if (!p.done) content += '<div class="choice-grid">' +
+      choice('camp', '維修車體', '恢復 40% 最大生命。', 'data-key="repair"', '維修') +
+      choice('camp', '補給彈藥', '補滿已持有的重型武器。', 'data-key="ammo"', '補給') +
+      p.slots.map((item, index) => item ? choice('camp', '升級 ' + WEAPONS[item.key].name, item.level >= 5 ? '已達升級上限。' : '提升至等級 ' + (item.level + 1) + '。', `data-key="upgrade" data-index="${index}"`, SLOTS[index], item.level >= 5) : '').join('') + '</div>';
+  }
+  if (state.phase === 'reward') {
+    title = state.current.type === 'elite' ? '菁英戰獎勵' : '戰鬥獎勵';
+    content = '<p>每人選擇一項戰利品。</p>' + (p.done ? '' : '<div class="choice-grid">' + p.options.map(key =>
+      rewardChoice(key, 'reward', `data-key="${key}"`)).join('') + '</div>');
+  }
+  return panel(title, `<div id="selection-board" class="selection-content">${content}${waiting(state)}</div>
+    ${state.phase === 'treasure' ? '<div class="cursor-layer"></div>' : ''}`, 'selection-panel');
+}
+
+function battleScreen(state, config) {
+  const region = REGIONS[state.battle?.map.variant ?? 0].name;
+  const title = state.current.type === 'boss' ? state.boss?.name || 'BOSS' : region + ' · ' + NODES[state.current.type].name;
+  return panel(title, `${arena()}<div id="battle-hud" class="battle-hud"></div>
+  <div class="practice-meta"><span>${controlHint(config)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
+}
+
+export function battleHUD(state, keys) {
+  const own = state.battle?.cars.find(car => car.id === state.self.id);
+  if (!own) return '';
+  return own.guns.map((gun, index) => `<div class="slot${gun ? '' : ' slot-empty'}">
+    <small><kbd>${keyLabel(keys[index])}</kbd> ${SLOTS[index]}</small>
+    <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
+    ${gun ? `<small>${gun.ammo === null ? '∞' : gun.ammo}${gun.cd > 0 ? '　等候 ' + gun.cd.toFixed(1) + 's' : '　就緒'}</small>` : ''}
+    </div>`).join('');
+}
+
+export function campaign(state, room, ui) {
+  if (state.phase === 'end') {
+    const win = state.outcome === 'win';
+    return `<div class="end-screen panel"><div class="panel-body"><p class="eyebrow">第一大關 · 第 ${state.layer} 層</p>
+      <h2>${win ? '第一大關通關' : '攻塔結束'}</h2><p class="muted">${win ? '已擊敗' + (state.boss?.name || ' BOSS') + '。' : '隊伍在第 ' + state.layer + ' 層倒下。'}</p>
+      ${btn('return', '返回車庫', 'primary')}</div></div>`;
+  }
+  const contents = state.phase === 'map' ? mapScreen(state, ui) : state.phase === 'battle' ? battleScreen(state, ui.config) : selection(state);
+  return `<div class="heading run-heading"><div><p class="eyebrow">第一大關</p><h1>廢鐵塔</h1></div>
+    <div class="run-status"><strong>${String(state.layer).padStart(2, '0')} / 15</strong><span>${room ? '合作 ' + room : '單人攻塔'}</span></div></div>
+    <div class="run-grid"><div>${contents}</div>${runSide(state, ui.config, ui.selected)}</div>`;
+}
+
+export function renderRoute(state, draft = null) {
+  const lines = $('#route-lines');
+  if (!lines) return;
+  const context = lines.getContext('2d');
+  const lookup = new Map(state.route.flat().map(node => [node.id, node]));
+  const { width, height } = lines;
+  context.clearRect(0, 0, width, height);
+  for (const node of lookup.values()) for (const id of node.links) {
+    const a = nodePoint(node);
+    const b = nodePoint(lookup.get(id));
+    const start = a.x * width;
+    const end = b.x * width;
+    context.strokeStyle = node.id === state.current.id ? '#b8cc7d' : '#798477';
+    context.globalAlpha = node.id === state.current.id ? .9 : .5;
+    context.lineWidth = node.id === state.current.id ? 3 : 1.75;
+    context.beginPath();
+    context.moveTo(start, a.y * height);
+    context.bezierCurveTo(start + 28, a.y * height, end - 28, b.y * height, end, b.y * height);
+    context.stroke();
+  }
+  const marks = $('#marks');
+  const overlay = marks.getContext('2d');
+  overlay.clearRect(0, 0, width, height);
+  for (const mark of draft ? [...state.marks, draft] : state.marks) {
+    overlay.strokeStyle = mark.color;
+    overlay.lineWidth = 2.7;
+    overlay.lineCap = 'round';
+    overlay.globalAlpha = .87;
+    overlay.beginPath();
+    mark.points.forEach(([x, y], index) => {
+      if (index) overlay.lineTo(x * width, y * height);
+      else overlay.moveTo(x * width, y * height);
+    });
+    overlay.stroke();
+  }
+}
+
+export function renderCursors(state) {
+  const layer = $('.cursor-layer');
+  if (!layer) return;
+  layer.innerHTML = state.players.filter(player => player.id !== state.self.id && player.connected && state.cursor[player.id]).map(player => {
+    const cursor = state.cursor[player.id];
+    return `<div class="remote-cursor" style="left:${cursor.x * 100}%;top:${cursor.y * 100}%;--dot:${player.color}"><span>➤</span> ${escape(player.name)}</div>`;
+  }).join('');
+}
+
+const moveActions = [['forward', '前進'], ['left', '左轉'], ['reverse', '倒車'], ['right', '右轉']];
+export function settings(config, binding, activeRun) {
+  const keys = config.keys[config.mode];
+  const bind = ([key, label], index = null) => {
+    const name = index === null ? key : 'slot:' + index;
+    return btn('bind', `${label} <kbd>${binding === name ? '按下按鍵' : keyLabel(index === null ? keys[key] : keys.slots[index])}</kbd>`, '', `data-key="${name}"`);
+  };
+  return `<div class="settings-body">
+    <label for="volume">音量　<output id="volume-label">${Math.round(config.volume * 100)}%</output>
+      <input id="volume" type="range" min="0" max="100" value="${Math.round(config.volume * 100)}"></label>
+    <div class="button-row">${btn('mode', '鍵盤操作', config.mode === 'keys' ? 'active' : '', 'data-key="keys"')}
+    ${btn('mode', '滑鼠操作', config.mode === 'mouse' ? 'active' : '', 'data-key="mouse"')}${btn('reset-keys', '還原預設按鍵', 'ghost')}</div>
+    <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}
+    ${SLOTS.map((label, index) => bind([null, label + '武器格'], index)).join('')}</div>
+    <h3>快捷訊息</h3>
+    <p class="hint">${config.mode === 'keys' ? '方向鍵傳送，自訂訊息最多 10 字。' : '按住 F 選擇方向，再按左鍵傳送。'}　上排數字 1–6 可直接傳送。</p>
+    <div class="binding-grid">${config.quick.map((message, index) => `<label>${['↑', '→', '↓', '←'][index]} <input data-quick="${index}" aria-label="快捷訊息 ${index + 1}" type="text" maxlength="10" value="${escape(message)}"></label>`).join('')}</div>
+    ${activeRun ? btn('abandon', '放棄並返回主畫面', 'danger') : ''}
+  </div>`;
+}
+
+export function quickWheel(config) {
+  const areas = ['top', 'right', 'bottom', 'left'];
+  return '<span>快捷<br>訊息</span>' + config.quick.map((message, index) =>
+    btn('quick-msg', escape(message || DEFAULT_MESSAGES[index]), '', `style="grid-area:${areas[index]}" data-index="${index}"`)).join('');
+}

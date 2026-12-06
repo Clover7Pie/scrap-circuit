@@ -1,0 +1,260 @@
+const PREFIX = 'scrap-tower-v1-';
+const SCRIPT = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
+const PULSE = 700;
+const TIMEOUT = 5200;
+let library;
+
+export function roomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join('');
+}
+
+function loadPeer() {
+  if (window.Peer) return Promise.resolve(window.Peer);
+  if (!library) library = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      script.remove();
+      reject(new Error('目前無法載入 PeerJS，請確認連線後重試。'));
+    };
+    const timeout = setTimeout(fail, 12000);
+    script.src = SCRIPT;
+    script.onload = () => { clearTimeout(timeout); resolve(window.Peer); };
+    script.onerror = () => { clearTimeout(timeout); fail(); };
+    document.head.append(script);
+  }).catch(error => { library = null; throw error; });
+  return library;
+}
+
+const readableError = error => ({
+  'unavailable-id': '邀請碼剛被另一間房間使用，請重新建立。',
+  'peer-unavailable': '找不到這間房間，請確認邀請碼及房主的連線。',
+  'network': '無法連到房間服務，請檢查網路。',
+  'server-error': '連線服務暫時無法使用。',
+  'browser-incompatible': '此瀏覽器無法使用 WebRTC 多人連線。',
+})[error?.type] || '無法建立多人連線，請稍後重試。';
+
+function waitOpen(peer) {
+  return new Promise((resolve, reject) => {
+    const clear = () => { clearTimeout(timeout); peer.off('open', open); peer.off('error', error); };
+    const open = () => { clear(); resolve(); };
+    const error = problem => { clear(); reject(new Error(readableError(problem))); };
+    const timeout = setTimeout(() => error({ type: 'network' }), 10500);
+    peer.on('open', open);
+    peer.on('error', error);
+  });
+}
+
+function sessionToken(code) {
+  const key = 'scrap.tower.seat.' + code;
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (existing && /^[a-f0-9]{32}$/.test(existing)) return existing;
+    const token = makeToken();
+    sessionStorage.setItem(key, token);
+    return token;
+  } catch {
+    return makeToken();
+  }
+}
+
+function makeToken() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export class HostRoom {
+  static async open(code, session) {
+    const Peer = await loadPeer();
+    const peer = new Peer(PREFIX + code);
+    try {
+      await waitOpen(peer);
+      return new HostRoom(peer, session);
+    } catch (error) {
+      peer.destroy();
+      throw error;
+    }
+  }
+
+  constructor(peer, session) {
+    this.peer = peer;
+    this.session = session;
+    this.connections = new Map();
+    this.seats = new Map();
+    this.nextSeat = 0;
+    this.closed = false;
+    peer.on('connection', connection => this.receive(connection));
+    peer.on('disconnected', () => { if (!this.closed && !peer.destroyed) peer.reconnect(); });
+    this.watch = setInterval(() => {
+      for (const [id, link] of this.connections) {
+        if (Date.now() - link.last > TIMEOUT) {
+          this.connections.delete(id);
+          this.session.disconnect(id);
+          link.connection.close();
+        }
+      }
+    }, PULSE);
+  }
+
+  receive(connection) {
+    let id;
+    const helloDeadline = setTimeout(() => { if (!id) connection.close(); }, 6000);
+    connection.on('data', data => {
+      if (!data || typeof data !== 'object') return;
+      if (!id) {
+        if (data.type !== 'hello' || !/^[a-f0-9]{32}$/.test(data.token) || typeof data.profile !== 'object') return;
+        const token = data.token;
+        const seat = this.seats.get(token) || 'p-' + ++this.nextSeat;
+        if (!this.session.join(seat, data.profile || {})) {
+          connection.send({ type: 'reject', text: '房間已滿、戰局已開始，或這個席位仍在線。' });
+          setTimeout(() => connection.close(), 650);
+          return;
+        }
+        id = seat;
+        this.seats.set(token, seat);
+        clearTimeout(helloDeadline);
+        this.connections.set(id, { connection, last: Date.now() });
+        connection.send({ type: 'welcome', id, view: this.session.view(id) });
+        return;
+      }
+      const link = this.connections.get(id);
+      if (link?.connection !== connection) return;
+      link.last = Date.now();
+      if (data.type !== 'heartbeat') this.session.dispatch(id, data);
+    });
+    const close = () => {
+      clearTimeout(helloDeadline);
+      if (!id || this.connections.get(id)?.connection !== connection) return;
+      this.connections.delete(id);
+      if (!this.closed) this.session.disconnect(id);
+    };
+    connection.on('close', close);
+    connection.on('error', close);
+  }
+
+  sendViews() {
+    for (const [token, id] of this.seats) {
+      if (!this.session.players.some(player => player.id === id)) this.seats.delete(token);
+    }
+    for (const [id, link] of this.connections) {
+      if (link.connection.open && link.connection.bufferSize === 0) link.connection.send({ type: 'state', view: this.session.view(id) });
+    }
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.watch);
+    for (const { connection } of this.connections.values()) {
+      if (connection.open) connection.send({ type: 'hostLeft' });
+    }
+    setTimeout(() => this.peer.destroy(), 250);
+  }
+}
+
+export class GuestRoom {
+  static async open(code, profile, callbacks) {
+    const Peer = await loadPeer();
+    const peer = new Peer();
+    try {
+      await waitOpen(peer);
+      const guest = new GuestRoom(peer, code, profile, callbacks);
+      await guest.connect(false);
+      return guest;
+    } catch (error) {
+      peer.destroy();
+      throw error;
+    }
+  }
+
+  constructor(peer, code, profile, callbacks) {
+    this.peer = peer;
+    this.code = code;
+    this.profile = profile;
+    this.callbacks = callbacks;
+    this.token = sessionToken(code);
+    this.closed = false;
+    this.last = 0;
+    this.retrying = false;
+    this.peer.on('disconnected', () => { if (!peer.destroyed && !this.closed) peer.reconnect(); });
+  }
+
+  connect(reconnecting) {
+    return new Promise((resolve, reject) => {
+      const connection = this.peer.connect(PREFIX + this.code, { reliable: true, serialization: 'json' });
+      if (!connection) { reject(new Error('連線服務暫時無法使用。')); return; }
+      let ready = false;
+      const clear = () => { clearTimeout(timer); this.peer.off('error', onError); };
+      const fail = text => {
+        clear();
+        if (!ready) {
+          connection.close();
+          reject(new Error(text));
+        } else if (this.connection === connection) {
+          this.connection = null;
+          this.reconnect();
+        }
+      };
+      const onError = error => fail(readableError(error));
+      const timer = setTimeout(() => fail('房主沒有回應，請確認邀請碼及網路。'), reconnecting ? 3500 : 10500);
+      this.peer.on('error', onError);
+      connection.on('open', () => connection.send({ type: 'hello', token: this.token, profile: this.profile }));
+      connection.on('data', data => {
+        this.last = Date.now();
+        if (data.type === 'reject') { fail(data.text); return; }
+        if (data.type === 'welcome' && !ready) {
+          clear();
+          ready = true;
+          this.connection = connection;
+          this.id = data.id;
+          this.callbacks.state(data.view);
+          if (!this.watch) this.watch = setInterval(() => {
+            if (!this.connection) return;
+            if (Date.now() - this.last > TIMEOUT) {
+              const expired = this.connection;
+              this.connection = null;
+              expired.close();
+              this.reconnect();
+            } else this.send({ type: 'heartbeat' });
+          }, PULSE);
+          resolve();
+        } else if (ready && this.connection === connection && data.type === 'state') {
+          this.callbacks.state(data.view);
+        } else if (data.type === 'hostLeft') {
+          this.close();
+          this.callbacks.ended('房主已退出房間。');
+        }
+      });
+      connection.on('close', () => fail('已與房主斷線。'));
+      connection.on('error', () => fail('無法與房主交換連線資料。'));
+    });
+  }
+
+  send(action) {
+    if (this.connection?.open) this.connection.send(action);
+  }
+
+  async reconnect() {
+    if (this.retrying || this.closed) return;
+    this.retrying = true;
+    this.callbacks.waiting(true);
+    for (let tryIndex = 0; tryIndex < 3 && !this.closed; tryIndex++) {
+      await new Promise(resolve => setTimeout(resolve, 1150 + tryIndex * 350));
+      if (this.closed) return;
+      try {
+        await this.connect(true);
+        this.retrying = false;
+        this.callbacks.waiting(false);
+        return;
+      } catch {
+        // The host may still be waiting for the previous connection to expire.
+      }
+    }
+    this.close();
+    this.callbacks.ended('房主的連線已中斷，無法恢復。');
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.watch);
+    this.peer.destroy();
+  }
+}
