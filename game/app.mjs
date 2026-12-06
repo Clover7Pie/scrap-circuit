@@ -294,16 +294,23 @@ function renderPause() {
   }
   const absent = state.players.filter(player => !player.connected);
   const connected = state.players.filter(player => player.connected);
-  const yes = connected.filter(player => state.exitVotes[player.id] === true).length;
-  const no = connected.filter(player => state.exitVotes[player.id] === false).length;
+  const voted = answer => connected.filter(player => state.exitVotes[player.id] === answer).length;
+  const yes = voted(true);
+  const open = voted('open');
+  const no = voted(false);
   const mine = state.exitVotes[state.self.id];
-  const stamp = absent.map(player => player.id).join(',') + '/' + yes + '/' + no + '/' + mine;
+  const closed = absent.filter(player => !player.open);
+  const taken = absent.filter(player => player.open);
+  const stamp = absent.map(player => player.id + (player.open ? '*' : '')).join(',') + '/' + yes + '/' + open + '/' + no + '/' + mine;
   if (stamp === endWaitDisplay) return;
   endWaitDisplay = stamp;
+  const names = list => list.map(player => escape(player.name)).join('、');
   layer.innerHTML = `<section class="panel" aria-label="斷線投票"><div class="panel-title"><h2>是否結束等待？</h2></div><div class="panel-body">
-    <p>${absent.map(player => escape(player.name)).join('、')}已斷線，可用原邀請碼 ${room} 重連。</p>
-    <p class="hint">仍在線的玩家須全員同意。${yes} / ${connected.length} 人同意${no ? ' · ' + no + ' 人選擇等待' : ''}。</p>
+    ${closed.length ? `<p>${names(closed)}已斷線，可用原邀請碼 ${room} 重連。</p>` : ''}
+    ${taken.length ? `<p>${names(taken)}的席位開放中，任何人用邀請碼 ${room} 加入即可接手。</p>` : ''}
+    <p class="hint">仍在線的玩家須全員同意。結束等待 ${yes} / ${connected.length} 人${closed.length ? ' · 開放席位 ' + open + ' / ' + connected.length + ' 人' : ''}${no ? ' · ' + no + ' 人選擇等待' : ''}。</p>
     <div class="button-row"><button type="button" class="primary" data-act="exit-wait" data-answer="yes" ${mine === true ? 'disabled' : ''}>結束等待</button>
+    ${closed.length ? `<button type="button" data-act="exit-wait" data-answer="open" ${mine === 'open' ? 'disabled' : ''}>開放席位</button>` : ''}
     <button type="button" data-act="exit-wait" data-answer="no" ${mine === false ? 'disabled' : ''}>繼續等待</button></div>
     </div></section>`;
 }
@@ -550,7 +557,7 @@ function actions(button) {
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
     case 'clear-marks': return send({ type: 'clearMarks' });
-    case 'exit-wait': return send({ type: 'exitWait', yes: button.dataset.answer === 'yes' });
+    case 'exit-wait': return send(button.dataset.answer === 'open' ? { type: 'exitWait', open: true } : { type: 'exitWait', yes: button.dataset.answer === 'yes' });
   }
 }
 

@@ -124,14 +124,18 @@ export class HostRoom {
           return;
         }
         const token = data.token;
-        const known = this.seats.get(token);
-        const seat = known || 'p-' + ++this.nextSeat;
-        if (!this.session.join(seat, data.profile || {})) {
+        let known = this.seats.get(token);
+        // 席位已開放：原憑證作廢，原玩家與任何人一樣要重新接手。
+        if (known && this.session.isOpenSeat(known)) known = undefined;
+        const claimed = known ? null : this.session.claim(data.profile || {});
+        const seat = known || claimed || 'p-' + ++this.nextSeat;
+        if (!claimed && !this.session.join(seat, data.profile || {})) {
           connection.send({ type: 'reject', text: joinRefusal(Boolean(known)) });
           setTimeout(() => connection.close(), 650);
           return;
         }
         id = seat;
+        for (const [oldToken, oldSeat] of this.seats) if (oldSeat === seat) this.seats.delete(oldToken);
         this.seats.set(token, seat);
         clearTimeout(helloDeadline);
         this.connections.set(id, { connection, last: Date.now() });

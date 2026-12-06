@@ -89,6 +89,31 @@ export class Session {
     return true;
   }
 
+  isOpenSeat(id) {
+    return this.players.some(player => player.id === id && !player.connected && player.open === true);
+  }
+
+  // 接手一個「已開放」的離線席位：繼承車子與配裝，名字改用新玩家自己的。沒有開放席位時回傳 null。
+  claim(profile = {}) {
+    const player = this.players.find(entry => !entry.connected && entry.open === true);
+    if (!player) return null;
+    player.connected = true;
+    player.open = false;
+    player.name = shortText(profile.name, 16) || '無名車手';
+    const car = this.battle?.cars.find(entry => entry.id === player.id);
+    if (car) car.name = player.name;
+    this.votes = {};
+    this.exitVotes = {};
+    this.touch();
+    return player.id;
+  }
+
+  openSeats() {
+    for (const player of this.players) if (!player.connected) player.open = true;
+    this.exitVotes = {};
+    this.touch();
+  }
+
   disconnect(id) {
     const player = this.players.find(entry => entry.id === id);
     if (!player?.connected || id === 'host') return;
@@ -394,9 +419,13 @@ export class Session {
       return;
     }
     if (message.type === 'exitWait') {
-      if (this.paused && typeof message.yes === 'boolean') {
-        this.exitVotes[id] = message.yes;
+      // 投票選項：yes 結束等待、no 繼續等待、open 開放席位讓別人接手；都要仍在線的玩家全員同意。
+      const vote = message.open === true ? 'open' : message.yes;
+      const seatsToOpen = this.players.some(entry => !entry.connected && !entry.open);
+      if (this.paused && (typeof vote === 'boolean' || vote === 'open' && seatsToOpen)) {
+        this.exitVotes[id] = vote;
         if (this.active.every(entry => this.exitVotes[entry.id] === true)) this.dropDisconnected();
+        else if (this.active.every(entry => this.exitVotes[entry.id] === 'open')) this.openSeats();
         else this.touch();
       }
       return;
@@ -511,7 +540,7 @@ export class Session {
     return {
       phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
       layer: this.layer, capacity: this.capacity, loadLimit: this.loadLimit, countdown: this.countdown,
-      players: this.players.map(({ id, name, color, ready, connected, done, car }) => ({ id, name, color, ready, connected, done, car })),
+      players: this.players.map(({ id, name, color, ready, connected, done, car, open }) => ({ id, name, color, ready, connected, done, car, open: open === true })),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,
       route: this.route, current: this.current, treasures: this.phase === 'treasure' ? this.treasures : undefined,

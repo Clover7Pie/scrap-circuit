@@ -196,6 +196,44 @@ test('掉線清除選路，重連恢復戰鬥，結束等待要剩餘玩家全�
   assert.equal(session.join(ids[2]), false);
 });
 
+test('開放席位：仍在線的玩家全員同意後，新玩家可接手離線席位並繼承配裝', () => {
+  const session = start(3);
+  const ids = session.players.map(player => player.id);
+  for (const id of ids) session.dispatch(id, { type: 'chooseNode', id: session.current.links[0] });
+  assert.equal(session.phase, 'battle');
+  const absent = session.players[2];
+  const gear = absent.slots.map(item => item?.id);
+  session.disconnect(ids[2]);
+  assert.equal(session.claim({ name: '路人' }), null);
+  session.dispatch(ids[0], { type: 'exitWait', open: true });
+  assert.equal(session.players[2].open, undefined);
+  session.dispatch(ids[1], { type: 'exitWait', open: true });
+  assert.equal(session.players[2].open, true);
+  assert.equal(session.paused, true);
+  assert.equal(session.view(ids[0]).players[2].open, true);
+  // 開放後原席位不再接受「已開放」以外的重複投票。
+  session.dispatch(ids[0], { type: 'exitWait', open: true });
+  assert.deepEqual(session.exitVotes, {});
+  assert.equal(session.claim({ name: '路人' }), ids[2]);
+  assert.equal(session.paused, false);
+  assert.equal(session.players[2].name, '路人');
+  assert.equal(session.players[2].open, false);
+  assert.deepEqual(session.players[2].slots.map(item => item?.id), gear);
+  assert.equal(session.battle.cars.find(car => car.id === ids[2]).name, '路人');
+  assert.equal(session.claim({ name: '另一人' }), null);
+});
+
+test('開放席位：有人選擇結束等待或繼續等待時不會開放', () => {
+  const session = start(3);
+  const ids = session.players.map(player => player.id);
+  session.disconnect(ids[2]);
+  session.dispatch(ids[0], { type: 'exitWait', open: true });
+  session.dispatch(ids[1], { type: 'exitWait', yes: false });
+  assert.equal(session.players[2].open, undefined);
+  session.dispatch(ids[1], { type: 'exitWait', open: true });
+  assert.equal(session.players[2].open, true);
+});
+
 test('武器按鍵對應獨立前後欄，轉向與起步倍率均為 3', () => {
   assert.equal(CARS.dart.accel / CARS.ram.accel, 3);
   assert.ok(Math.abs(CARS.dart.steer / CARS.ram.steer - 3) < 1e-9);
@@ -757,8 +795,9 @@ test('加入房間時版本不同會被擋下並說明原因', () => {
   assert.match(versionMismatch('v0.1.2', undefined), /你是 舊版/);
 });
 
-test('加入被房主拒絕時，畫面要顯示房主給的原因，不能被「已與房主斷線」蓋掉', async () => {
-  const { GuestRoom, HostRoom, joinRefusal } = await import('../game/network.mjs');
+// 以記憶體內的假 PeerJS 跑房主與隊友的連線，不需要真的 WebRTC。
+async function withFakeNetwork(run) {
+  const network = await import('../game/network.mjs');
   const saved = ['window', 'document', 'sessionStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   const peers = new Map();
   class Link {
@@ -788,25 +827,49 @@ test('加入被房主拒絕時，畫面要顯示房主給的原因，不能被�
     document: { getElementById: () => ({ textContent: 'v9.9.9' }) },
     sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
   });
+  const rooms = [];
   try {
-    const session = new Session(profile, 2);
-    const host = await HostRoom.open('ABCDEF', session);
-    const callbacks = { state() {}, waiting() {}, ended() {} };
-    const first = await GuestRoom.open('ABCDEF', profile, callbacks);
-    session.dispatch('host', { type: 'ready' });
-    session.dispatch('p-1', { type: 'ready' });
-    session.step(3.1);
-    assert.notEqual(session.phase, 'lobby');
-    // 新分頁 = 新的席位憑證，戰局已開始，只能被拒絕。
-    storage.clear();
-    await assert.rejects(GuestRoom.open('ABCDEF', profile, callbacks), { message: joinRefusal(false) });
-    assert.match(joinRefusal(false), /原本的分頁/);
-    first.close();
-    host.close();
+    await run({ ...network, storage, track: room => { rooms.push(room); return room; } });
   } finally {
+    for (const room of rooms) room.close();
     for (const [key, descriptor] of saved) descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key];
   }
-});
+}
+
+const quiet = { state() {}, waiting() {}, ended() {} };
+
+test('加入被房主拒絕時，畫面要顯示房主給的原因，不能被「已與房主斷線」蓋掉', () => withFakeNetwork(async ({ GuestRoom, HostRoom, joinRefusal, storage, track }) => {
+  const session = new Session(profile, 2);
+  track(await HostRoom.open('ABCDEF', session));
+  track(await GuestRoom.open('ABCDEF', profile, quiet));
+  session.dispatch('host', { type: 'ready' });
+  session.dispatch('p-1', { type: 'ready' });
+  session.step(3.1);
+  assert.notEqual(session.phase, 'lobby');
+  // 新分頁 = 新的席位憑證，戰局已開始，只能被拒絕。
+  storage.clear();
+  await assert.rejects(GuestRoom.open('ABCDEF', profile, quiet), { message: joinRefusal(false) });
+  assert.match(joinRefusal(false), /原本的分頁/);
+}));
+
+test('席位開放後，新分頁的玩家可以接手，原憑證作廢', () => withFakeNetwork(async ({ GuestRoom, HostRoom, storage, track }) => {
+  const session = new Session(profile, 2);
+  const host = track(await HostRoom.open('ABCDEF', session));
+  track(await GuestRoom.open('ABCDEF', { ...profile, name: 'PP' }, quiet));
+  const oldToken = [...host.seats.keys()][0];
+  session.dispatch('host', { type: 'ready' });
+  session.dispatch('p-1', { type: 'ready' });
+  session.step(3.1);
+  session.disconnect('p-1');
+  // 還沒開放：新分頁仍被拒絕。
+  storage.clear();
+  await assert.rejects(GuestRoom.open('ABCDEF', profile, quiet));
+  session.dispatch('host', { type: 'exitWait', open: true });
+  track(await GuestRoom.open('ABCDEF', { ...profile, name: '路人' }, quiet));
+  assert.deepEqual(session.players.map(player => [player.id, player.name, player.connected]), [['host', '車手', true], ['p-1', '路人', true]]);
+  assert.equal(host.seats.size, 1);
+  assert.equal(host.seats.has(oldToken), false);
+}));
 
 test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
   const { readFile } = await import('node:fs/promises');
