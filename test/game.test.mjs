@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
 import { CARS, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
+import { itemTooltip } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 function seeded(seed) {
@@ -91,8 +92,13 @@ test('共用寶箱先到先得，每人限一件，保留兩件', () => {
   session.enter(session.route[7][0]);
   const [host, one, two, three] = session.players.map(player => player.id);
   assert.equal(session.treasures.length, 6);
-  session.dispatch(host, { type: 'cursor', x: .25, y: .65 });
-  assert.deepEqual(session.view(one).cursor[host], { x: .25, y: .65 });
+  const node = session.current.id;
+  session.dispatch(host, { type: 'cursor', surface: 'map', node, x: .25, y: .65 });
+  assert.equal(session.view(one).cursor[host], undefined);
+  session.dispatch(host, { type: 'cursor', surface: 'treasure', node: 'stale', x: .25, y: .65 });
+  assert.equal(session.view(one).cursor[host], undefined);
+  session.dispatch(host, { type: 'cursor', surface: 'treasure', node, x: .25, y: .65 });
+  assert.deepEqual(session.view(one).cursor[host], { surface: 'treasure', x: .25, y: .65 });
   session.dispatch(host, { type: 'treasure', id: 0 });
   session.dispatch(host, { type: 'treasure', id: 4 });
   session.dispatch(one, { type: 'treasure', id: 0 });
@@ -173,3 +179,119 @@ test('戰鬥中可以救援，單人倒下則結束', () => {
   assert.equal(solo.outcome, 'loss');
 });
 
+
+test('通用彈藥包：補到上限、補不滿時留包，戰鬥中不能使用', () => {
+  const session = start();
+  const player = session.players[0];
+  session.supply(player);
+  assert.equal(player.ammoPacks.length, 2);
+  assert.ok(player.ammoPacks.every(pack => pack.rounds === 6));
+  const [first, second] = player.ammoPacks;
+
+  const flare = session.item('flare');
+  flare.ammo = 7;
+  player.bag.push(flare);
+  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: flare.id });
+  assert.equal(flare.ammo, 10);
+  assert.equal(first.rounds, 3);
+  assert.deepEqual(player.ammoPacks.map(pack => pack.id), [first.id, second.id]);
+
+  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: flare.id });
+  assert.equal(flare.ammo, 10);
+  assert.equal(first.rounds, 3);
+
+  const rotor = session.item('rotor');
+  rotor.ammo = 0;
+  player.bag.push(rotor);
+  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: rotor.id });
+  assert.equal(rotor.ammo, 3);
+  assert.deepEqual(player.ammoPacks.map(pack => pack.id), [second.id]);
+
+  const starter = player.slots.find(Boolean);
+  session.dispatch('host', { type: 'useAmmo', pack: second.id, weapon: starter.id });
+  assert.equal(player.ammoPacks.length, 1);
+  assert.equal(second.rounds, 6);
+
+  session.enter(session.route[3][0]);
+  assert.equal(session.phase, 'battle');
+  rotor.ammo = 0;
+  session.dispatch('host', { type: 'useAmmo', pack: second.id, weapon: rotor.id });
+  assert.equal(rotor.ammo, 0);
+  assert.equal(second.rounds, 6);
+});
+
+test('選完的玩家在地圖等待，可先使用彈藥包與選路', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', { ...profile, name: '車手-1' });
+  ['host', 'guest-1'].forEach(id => session.dispatch(id, { type: 'ready' }));
+  session.step(3.1);
+  assert.equal(session.phase, 'traveler');
+  const host = session.players[0];
+  session.dispatch('host', { type: 'gift', id: host.options[0] });
+  if (host.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  assert.equal(host.done, true);
+  assert.equal(session.phase, 'traveler');
+  const view = session.view('host');
+  assert.equal(view.phase, 'map');
+  assert.equal(view.waitingForChoices, true);
+  assert.equal(session.view('guest-1').phase, 'traveler');
+  assert.equal(session.view('guest-1').waitingForChoices, false);
+
+  session.supply(host);
+  const weapon = session.item('rotor');
+  weapon.ammo = 0;
+  host.bag.push(weapon);
+  session.dispatch('host', { type: 'useAmmo', pack: host.ammoPacks[0].id, weapon: weapon.id });
+  assert.equal(weapon.ammo, 6);
+  const next = session.current.links[0];
+  session.dispatch('host', { type: 'chooseNode', id: next });
+  assert.equal(session.votes.host, next);
+  assert.equal(session.phase, 'traveler');
+});
+
+test('提示：武器數值、升級前後比較、設備說明與滿級', () => {
+  const session = start();
+  const player = session.players[0];
+  const rotor = session.item('rotor');
+  rotor.ammo = 5;
+  player.bag.push(rotor);
+  const view = () => session.view('host');
+  const tip = dataset => itemTooltip(view(), { dataset });
+
+  const plain = tip({ tooltip: 'weapon', item: String(rotor.id) });
+  assert.match(plain, /飛輪刃/);
+  assert.match(plain, /<dd>5 \/ 13 發<\/dd>/);
+  assert.doesNotMatch(plain, /upgrade-compare/);
+
+  const compare = tip({ tooltip: 'upgrade', item: String(rotor.id) });
+  assert.match(compare, /upgrade-compare/);
+  assert.match(compare, /<td>38<\/td><td class="improved">48\.64<\/td>/);
+  assert.match(compare, /<td>0\.57 秒<\/td><td>0\.57 秒<\/td>/);
+
+  rotor.level = 5;
+  assert.doesNotMatch(tip({ tooltip: 'upgrade', item: String(rotor.id) }), /upgrade-compare/);
+
+  assert.match(tip({ tooltip: 'gear', key: 'coil' }), /回收線圈/);
+  assert.equal(tip({ tooltip: 'gear', key: 'missing' }), '');
+  assert.match(tip({ tooltip: 'weapon-offer', weapon: 'flare' }), /10 \/ 10 發/);
+  assert.equal(tip({ tooltip: 'weapon', item: '99999' }), '');
+});
+
+test('提示：護罩顯示持續時間，戰鬥中讀取即時彈藥', () => {
+  const session = start();
+  const player = session.players[0];
+  const shield = session.item('shield');
+  player.bag.push(shield);
+  const compare = itemTooltip(session.view('host'), { dataset: { tooltip: 'upgrade', item: String(shield.id) } });
+  assert.match(compare, /護罩持續時間/);
+  assert.match(compare, /1\.85 秒<\/td><td class="improved">2\.25 秒/);
+
+  session.enter(session.route[3][0]);
+  assert.equal(session.phase, 'battle');
+  const view = session.view('host');
+  const gun = view.battle.cars.find(car => car.id === 'host').guns.find(Boolean);
+  const html = itemTooltip(view, { dataset: { tooltip: 'battle-weapon', item: String(gun.id) } });
+  assert.match(html, /鉚釘槍/);
+  assert.match(html, /<dd>無限<\/dd>/);
+  assert.equal(itemTooltip(view, { dataset: { tooltip: 'battle-weapon', item: '99999' } }), '');
+});

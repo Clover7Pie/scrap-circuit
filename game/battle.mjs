@@ -1,4 +1,4 @@
-﻿import { arenaFor, CARS, WEAPONS, BOSSES, clamp } from './catalog.mjs';
+﻿import { arenaFor, CARS, WEAPONS, BOSSES, clamp, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
@@ -51,12 +51,10 @@ export class Battle {
       x: 107 + position % 2 * 39, y: [270, 342, 195, 406][position] ?? 270,
       angle: 0, speed: 0, radius: 18, maxHp, hp: this.type === 'test' ? maxHp : Math.max(player.hp, 1),
       input: { ...STOP }, guns: player.slots.map(item => item ? { ...item, ammo: this.type === 'test' ? WEAPONS[item.key].ammo ?? null : item.ammo, cd: 0 } : null),
-      reserve: this.type === 'test' ? {} : { ...player.reserve },
       maxSpeed: profile.speed * (1 + count('drive') * .20) * (player.curses.includes('drag') ? .88 : 1),
       accel: profile.accel * (1 + count('springs') * .15), steer: profile.steer * (1 + count('drive') * .20),
-      power: (1 + count('pulse') * .22) * (this.type === 'boss' && player.blessing === 'boost' ? 1.24 : 1),
+      ...weaponModifiers(player, this.type === 'boss'),
       incoming: player.curses.includes('leak') ? 1.15 : 1,
-      cooldown: player.curses.includes('heat') ? 1.2 : 1,
       revive: 0, shield: 0, stun: 0, removed: false,
     };
     if (this.type === 'boss') {
@@ -163,12 +161,7 @@ export class Battle {
       const spec = WEAPONS[gun.key];
       const bit = 1 << index;
       const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit));
-      if (!triggered || gun.cd !== 0) return;
-      if (gun.ammo === 0 && car.reserve[gun.key] > 0) {
-        gun.ammo = Math.min(car.reserve[gun.key], spec.ammo);
-        car.reserve[gun.key] -= gun.ammo;
-      }
-      if (gun.ammo !== 0) this.attack(car, gun, spec, index);
+      if (triggered && gun.cd === 0 && gun.ammo !== 0) this.attack(car, gun, spec, index);
     });
     car.input.press = 0;
   }
@@ -179,11 +172,11 @@ export class Battle {
     const offset = (index % 3 - 1) * 11;
     const x = car.x + Math.cos(angle) * 23 - Math.sin(car.angle) * offset;
     const y = car.y + Math.sin(angle) * 23 + Math.cos(car.angle) * offset;
-    const damage = spec.damage * (1 + (gun.level - 1) * .28) * car.power;
-    gun.cd = spec.delay * car.cooldown;
+    const { damage, cooldown, shieldDuration } = weaponStats(gun, car);
+    gun.cd = cooldown;
     if (gun.ammo !== null) gun.ammo--;
     if (spec.mode === 'shield') {
-      car.shield = Math.max(car.shield, 1.85 + (gun.level - 1) * .4);
+      car.shield = Math.max(car.shield, shieldDuration);
       return;
     }
     if (spec.mode === 'arc') {

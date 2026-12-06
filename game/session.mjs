@@ -1,6 +1,10 @@
 ﻿import { Battle } from './battle.mjs';
-import { BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS, STARTERS, WEAPONS, clamp, makeRoute, pick, sample } from './catalog.mjs';
+import {
+  AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canRefillWeapon, clamp, makeRoute, pick, sample,
+} from './catalog.mjs';
 
+const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
 const neutral = () => ({ throttle: 0, turn: 0, aim: null, fire: 0, press: 0 });
 const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
@@ -34,6 +38,10 @@ export class Session {
   get sim() { return this.phase === 'lobby' ? this.lobbyBattle : this.phase === 'battle' ? this.battle : null; }
   touch() { this.revision++; }
 
+  phaseFor(player) {
+    return player?.done && CHOICE_PHASES.includes(this.phase) ? 'map' : this.phase;
+  }
+
   join(id, profile = {}) {
     const previous = this.players.find(player => player.id === id);
     if (previous) {
@@ -52,7 +60,7 @@ export class Session {
       id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: CARS[car].hp, bonusHp: 0, gear: [], curses: [],
-      starterItem: this.item(starter), slots: Array(6).fill(null), bag: [], reserve: {}, options: [], done: false,
+      starterItem: this.item(starter), slots: Array(6).fill(null), bag: [], ammoPacks: [], options: [], done: false,
       intel: false, blessing: null,
     };
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
@@ -95,7 +103,7 @@ export class Session {
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: CARS[player.car].hp, bonusHp: 0, gear: [], curses: [],
-        bag: [], reserve: {}, options: [], done: false, intel: false, blessing: null,
+        bag: [], ammoPacks: [], options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
       player.starterItem = this.item(player.starter);
@@ -173,7 +181,6 @@ export class Session {
         const heal = 3 + (player.gear.includes('coil') ? 8 : 0);
         player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * .18)) + heal);
         player.slots.forEach((item, index) => { if (item) item.ammo = car.guns[index].ammo; });
-        player.reserve = car.reserve;
         player.done = false;
         player.options = this.rollReward(this.current.type === 'elite');
       }
@@ -194,21 +201,26 @@ export class Session {
       player.gear.push(key);
       if (key === 'plate' || key === 'shell') this.moreHealth(player, key === 'plate' ? 24 : 42);
     } else if (key === 'ammo') {
-      this.supply(player, 2);
+      this.supply(player);
     }
   }
 
-  supply(player, quantity) {
-    const weapons = ['flare', 'rotor', 'shield'];
-    const owned = [...new Set([...player.slots.filter(Boolean), ...player.bag].map(item => item.key).filter(key => WEAPONS[key].ammo))];
-    const supplyOrder = [...sample(owned, owned.length, this.random), ...sample(weapons.filter(key => !owned.includes(key)), weapons.length, this.random)];
-    for (const key of supplyOrder.slice(0, quantity)) {
-      const item = [...player.slots, ...player.bag].filter(entry => entry?.key === key).sort((a, b) => a.ammo - b.ammo)[0];
-      const amount = Math.ceil(WEAPONS[key].ammo * .55);
-      const loaded = item ? Math.min(amount, WEAPONS[key].ammo - item.ammo) : 0;
-      if (item) item.ammo += loaded;
-      if (loaded < amount) player.reserve[key] = (player.reserve[key] || 0) + amount - loaded;
+  supply(player) {
+    for (let index = 0; index < AMMO_REWARD_PACKS; index++) {
+      player.ammoPacks.push({ id: ++this.serial, rounds: AMMO_PACK_ROUNDS });
     }
+  }
+
+  useAmmo(player, packId, weaponId) {
+    const packIndex = player.ammoPacks.findIndex(pack => pack.id === packId);
+    const weapon = [...player.slots, ...player.bag].find(item => item?.id === weaponId);
+    if (packIndex === -1 || !canRefillWeapon(weapon)) return;
+    const pack = player.ammoPacks[packIndex];
+    const rounds = Math.min(pack.rounds, WEAPONS[weapon.key].ammo - weapon.ammo);
+    weapon.ammo += rounds;
+    pack.rounds -= rounds;
+    if (!pack.rounds) player.ammoPacks.splice(packIndex, 1);
+    this.touch();
   }
 
   moreHealth(player, amount) {
@@ -220,11 +232,13 @@ export class Session {
     player.done = true;
     player.options = [];
     player.pendingGift = null;
-    if (this.active.every(entry => entry.done) && !this.paused) {
-      this.phase = 'map';
-      this.cursor = {};
-    }
+    delete this.cursor[player.id];
+    this.finishChoices();
     this.touch();
+  }
+
+  finishChoices() {
+    if (CHOICE_PHASES.includes(this.phase) && !this.paused && this.active.every(player => player.done)) this.phase = 'map';
   }
 
   chooseGift(player, selected) {
@@ -246,7 +260,7 @@ export class Session {
       player.blessing = pick(Object.keys(BLESSINGS), this.random);
       this.log(player, '得到了 ' + BLESSINGS[player.blessing].name, true);
     }
-    if (selected === 7) this.supply(player, 2);
+    if (selected === 7) this.supply(player);
     this.complete(player);
   }
 
@@ -270,10 +284,10 @@ export class Session {
       for (const item of [...player.slots.filter(Boolean), ...player.bag]) {
         if (WEAPONS[item.key].ammo) item.ammo = WEAPONS[item.key].ammo;
       }
-      this.supply(player, 2);
+      this.supply(player);
     }
     if (action === 'upgrade') {
-      if (!isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= 5) return;
+      if (!isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= MAX_WEAPON_LEVEL) return;
       player.slots[slot].level++;
     }
     this.complete(player);
@@ -306,11 +320,8 @@ export class Session {
     }
     this.players = this.active;
     this.exitVotes = {};
+    this.finishChoices();
     this.touch();
-    if (['treasure', 'traveler', 'camp', 'reward'].includes(this.phase) && this.active.every(player => player.done)) {
-      this.phase = 'map';
-      this.touch();
-    }
   }
 
   log(player, text, system = false) {
@@ -350,11 +361,12 @@ export class Session {
       });
       return;
     }
+    const phase = this.phaseFor(player);
     if (message.type === 'cursor') {
-      if (this.phase === 'map' || this.phase === 'treasure') {
-        this.cursor[id] = typeof message.x === 'number' && typeof message.y === 'number' ?
-          { x: safeNumber(message.x, 0, 1), y: safeNumber(message.y, 0, 1) } : null;
-      }
+      if ((phase !== 'map' && phase !== 'treasure') || message.surface !== phase || message.node !== this.current.id) return;
+      if (Number.isFinite(message.x) && Number.isFinite(message.y)) {
+        this.cursor[id] = { surface: phase, x: safeNumber(message.x, 0, 1), y: safeNumber(message.y, 0, 1) };
+      } else delete this.cursor[id];
       return;
     }
     if (this.phase === 'lobby') {
@@ -384,13 +396,15 @@ export class Session {
       }
       return;
     }
-    if (this.phase === 'map') {
+    if (phase === 'map') {
       if (message.type === 'chooseNode' && this.current.links.includes(message.id)) {
-        this.votes[id] = message.id;
-        if (this.active.every(entry => this.votes[entry.id] === message.id)) this.enter(this.nodes.get(message.id));
+        if (this.votes[id] === message.id) delete this.votes[id];
+        else this.votes[id] = message.id;
+        if (this.phase === 'map' && this.active.every(entry => this.votes[entry.id] === message.id)) this.enter(this.nodes.get(message.id));
         else this.touch();
       }
       if (message.type === 'equip') this.equip(player, message.id, message.slot);
+      if (message.type === 'useAmmo') this.useAmmo(player, message.pack, message.weapon);
       if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] && player.slots.filter(Boolean).length > 1) {
         player.bag.push(player.slots[message.slot]);
         player.slots[message.slot] = null;
@@ -430,8 +444,10 @@ export class Session {
 
   view(id) {
     const self = this.players.find(player => player.id === id);
+    const phase = this.phaseFor(self);
     return {
-      phase: this.phase, revision: this.revision, layer: this.layer, capacity: this.capacity, countdown: this.countdown,
+      phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
+      layer: this.layer, capacity: this.capacity, countdown: this.countdown,
       players: this.players.map(({ id, name, color, ready, connected, done, car }) => ({ id, name, color, ready, connected, done, car })),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,

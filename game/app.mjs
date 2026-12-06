@@ -2,12 +2,51 @@
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
-import { $, battleHUD, campaign, escape, healthPanel, lobby, nodePoint, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
+import { $, battleHUD, campaign, escape, healthPanel, itemTooltip, lobby, nodePoint, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
 const dialog = $('#settings');
 const quickMenu = $('#quick-menu');
+const tip = $('#item-tooltip');
+let tipQuery = '';
+let tipByFocus = false;
+let pointerAt = { x: -1, y: -1 };
+
+function showTip(target, byFocus = false) {
+  const html = itemTooltip(state, target);
+  if (!html) return hideTip();
+  tipQuery = ['tooltip', 'item', 'key', 'weapon']
+    .filter(name => target.dataset[name] !== undefined)
+    .map(name => `[data-${name}="${CSS.escape(target.dataset[name])}"]`).join('');
+  tipByFocus = byFocus;
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const box = target.getBoundingClientRect();
+  const left = clamp(box.left + box.width / 2 - tip.offsetWidth / 2, 8, Math.max(8, innerWidth - tip.offsetWidth - 8));
+  const below = box.bottom + 8 + tip.offsetHeight <= innerHeight;
+  tip.style.left = left + 'px';
+  tip.style.top = Math.max(8, below ? box.bottom + 8 : box.top - tip.offsetHeight - 8) + 'px';
+}
+
+function hideTip() {
+  tipQuery = '';
+  tipByFocus = false;
+  tip.hidden = true;
+}
+
+const underPointer = target => {
+  const box = target.getBoundingClientRect();
+  return pointerAt.x >= box.left && pointerAt.x <= box.right && pointerAt.y >= box.top && pointerAt.y <= box.bottom;
+};
+
+function refreshTip() {
+  if (!tipQuery) return;
+  const targets = dialog.open ? [] : [...root.querySelectorAll(tipQuery)];
+  const target = targets.find(tipByFocus ? entry => entry === document.activeElement : underPointer);
+  if (target) showTip(target, tipByFocus);
+  else hideTip();
+}
 const validKey = key => typeof key === 'string' && /^[A-Za-z][A-Za-z0-9]{0,20}$/.test(key);
 const keyStrings = (stored, defaults) => Array.from(defaults, (key, index) => validKey(stored?.[index]) ? stored[index] : key);
 const names = ['焊光', '棘輪', '灰隼', '鐵杉', '砂狸', '冷橋'];
@@ -31,7 +70,7 @@ function readSettings() {
 }
 
 const { config, profile } = readSettings();
-const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, eraser: false };
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false };
 let session = new Session(profile);
 let state = session.view('host');
 let host = null;
@@ -133,6 +172,7 @@ function leave(message = '') {
   waitingLink = false;
   ui.connecting = false;
   ui.selected = null;
+  ui.selectedAmmo = null;
   mapOffset = null;
   mapFloor = 0;
   session = new Session(profile);
@@ -171,6 +211,7 @@ function render(force = false) {
   if (changed) {
     pointer = null;
     ui.selected = null;
+    ui.selectedAmmo = null;
     routePointer = null;
     routeDraft = null;
     phaseClock = performance.now();
@@ -209,6 +250,7 @@ function render(force = false) {
   }
   renderPause();
   updateHUD();
+  refreshTip();
 }
 
 function renderPause() {
@@ -247,9 +289,13 @@ function displayFrame(force = false) {
 function updateHUD() {
   if (state.phase !== 'battle' || !state.battle) return;
   const bars = $('#crew-hp');
-  if (bars) bars.innerHTML = healthPanel(state);
   const arms = $('#battle-hud');
+  const focused = [bars, arms].some(area => area?.contains(document.activeElement));
+  const keepFocus = focused && tipByFocus ? tipQuery : '';
+  if (bars) bars.innerHTML = healthPanel(state);
   if (arms) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
+  if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
+  refreshTip();
 }
 
 function receive(view) {
@@ -357,6 +403,7 @@ function openSettings() {
   buttons.clear();
   pointerPress = 0;
   renderSettings();
+  hideTip();
   dialog.showModal();
 }
 
@@ -403,10 +450,20 @@ function actions(button) {
     case 'camp': return send({ type: 'camp', action: button.dataset.key, slot: Number(button.dataset.index) });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
+      ui.selectedAmmo = null;
+      return render(true);
+    case 'ammo-pack':
+      ui.selectedAmmo = ui.selectedAmmo === Number(button.dataset.item) ? null : Number(button.dataset.item);
+      ui.selected = null;
+      return render(true);
+    case 'ammo-target':
+      send({ type: 'useAmmo', pack: Number(button.dataset.pack), weapon: Number(button.dataset.item) });
+      ui.selectedAmmo = null;
       return render(true);
     case 'run-slot': {
       const slot = Number(button.dataset.index);
       const item = state.self.slots[slot];
+      ui.selectedAmmo = null;
       if (ui.selected && item?.id !== ui.selected) {
         send({ type: 'equip', id: ui.selected, slot });
         ui.selected = null;
@@ -415,6 +472,7 @@ function actions(button) {
     }
     case 'unequip':
       ui.selected = null;
+      ui.selectedAmmo = null;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
@@ -580,6 +638,7 @@ root.addEventListener('contextmenu', event => {
 });
 
 window.addEventListener('pointermove', event => {
+  pointerAt = { x: event.clientX, y: event.clientY };
   const canvas = event.target.closest?.('#arena');
   if (canvas) pointer = arenaPoint(event, canvas);
   const viewport = $('#route-viewport');
@@ -609,7 +668,7 @@ window.addEventListener('pointermove', event => {
     const board = state.phase === 'map' ? $('#route-board') : state.phase === 'treasure' ? $('.selection-panel') : null;
     if (!board) return;
     const [x, y] = board.contains(event.target) ? boardPoint(event, board) : [null, null];
-    send({ type: 'cursor', x, y }, false);
+    send({ type: 'cursor', surface: state.phase, node: state.current.id, x, y }, false);
     lastCursorSend = performance.now();
   }
 });
@@ -632,7 +691,27 @@ window.addEventListener('pointercancel', () => {
   $('#route-viewport')?.classList.remove('dragging');
 });
 
+root.addEventListener('pointerover', event => {
+  pointerAt = { x: event.clientX, y: event.clientY };
+  const target = event.pointerType === 'mouse' && event.target.closest('[data-tooltip]');
+  if (target && !dialog.open) showTip(target);
+});
+root.addEventListener('pointerout', event => {
+  const target = event.target.closest('[data-tooltip]');
+  if (target && !tipByFocus && !target.contains(event.relatedTarget)) hideTip();
+});
+root.addEventListener('focusin', event => {
+  const target = event.target.closest('[data-tooltip]');
+  if (target && !dialog.open && target.matches(':focus-visible')) showTip(target, true);
+});
+root.addEventListener('focusout', event => {
+  if (event.target.closest('[data-tooltip]') && tipByFocus) hideTip();
+});
+window.addEventListener('scroll', refreshTip, true);
+window.addEventListener('blur', hideTip);
+
 root.addEventListener('dragstart', event => {
+  hideTip();
   const source = event.target.closest('[data-item][draggable]');
   if (source) event.dataTransfer.setData('text/plain', source.dataset.item);
 });

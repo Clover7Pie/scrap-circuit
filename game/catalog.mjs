@@ -19,13 +19,39 @@ export const WEAPONS = {
 };
 
 export const STARTERS = ['rivet', 'scatter', 'arc'];
+export const AMMO_PACK_ROUNDS = 6;
+export const AMMO_REWARD_PACKS = 2;
+export const MAX_WEAPON_LEVEL = 5;
+
+export function canRefillWeapon(item) {
+  return item != null && WEAPONS[item.key].ammo > item.ammo;
+}
+
+export function weaponModifiers(player, bossFight) {
+  const batteries = player.gear.filter(key => key === 'pulse').length;
+  return {
+    power: (1 + batteries * .22) * (bossFight && player.blessing === 'boost' ? 1.24 : 1),
+    cooldown: player.curses.includes('heat') ? 1.2 : 1,
+  };
+}
+
+export function weaponStats(item, modifiers) {
+  const spec = WEAPONS[item.key];
+  const upgrades = item.level - 1;
+  return {
+    damage: spec.damage * (1 + upgrades * .28) * modifiers.power,
+    cooldown: spec.delay * modifiers.cooldown,
+    shieldDuration: spec.mode === 'shield' ? 1.85 + upgrades * .4 : null,
+  };
+}
+
 export const GEAR = {
-  plate: { name: '複合護板', desc: '最大生命增加 24。', rarity: '低等' },
-  springs: { name: '扭力彈簧', desc: '起步加速度增加 15%。', rarity: '低等' },
-  coil: { name: '回收線圈', desc: '每場戰鬥勝利後維修 8 點。', rarity: '低等' },
-  pulse: { name: '增壓電池', desc: '攻擊傷害增加 22%。', rarity: '高等' },
-  shell: { name: '陶鋼外殼', desc: '最大生命增加 42。', rarity: '高等' },
-  drive: { name: '雙驅馬達', desc: '極速與轉向提升 20%。', rarity: '高等' },
+  plate: { name: '複合護板', desc: '最大生命增加 24。', rarity: '低等', icon: '▰' },
+  springs: { name: '扭力彈簧', desc: '起步加速度增加 15%。', rarity: '低等', icon: '≋' },
+  coil: { name: '回收線圈', desc: '每場戰鬥勝利後維修 8 點。多件效果相同。', rarity: '低等', icon: '⟳' },
+  pulse: { name: '增壓電池', desc: '攻擊傷害增加 22%。', rarity: '高等', icon: 'ϟ' },
+  shell: { name: '陶鋼外殼', desc: '最大生命增加 42。', rarity: '高等', icon: '⬢' },
+  drive: { name: '雙驅馬達', desc: '極速與轉向提升 20%。', rarity: '高等', icon: '✣' },
 };
 
 export const CURSES = {
@@ -66,7 +92,7 @@ export const GIFTS = [
   { name: '改裝起始武器', desc: '升級目前裝備的一件武器。' },
   { name: '內線消息', desc: '得知 BOSS 情報，並獲得一個 BOSS 戰祝福。' },
   { name: '折抵零件', desc: '三件低等設備選一件。' },
-  { name: '軍需補給', desc: '獲得隨機兩組彈藥。' },
+  { name: '軍需補給', desc: '獲得兩包通用彈藥。' },
 ];
 
 export const SLOTS = ['左前', '中前', '右前', '左後', '中後', '右後'];
