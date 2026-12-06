@@ -896,3 +896,236 @@ test('獵犬錐：戰鬥 HUD 顯示彈數並隨發射減少，且沒有自動開
   frames(session, 1);
   assert.match(hud(), /獵犬錐<[\s\S]*?<small>11/);
 });
+
+function mineLab(slot = 0, size = 1) {
+  const session = start(size);
+  const host = session.players[0];
+  const mine = session.item('mine');
+  host.bag.push(mine);
+  session.dispatch('host', { type: 'autoFire', id: host.slots[1].id, on: false });
+  session.dispatch('host', { type: 'equip', id: mine.id, slot });
+  const battle = session.mapBattle;
+  const unit = kind => battle.cars.find(car => car.kind === kind);
+  const car = id => battle.cars.find(entry => entry.id === id);
+  const mines = () => session.view('host').battle.mines;
+  const hp = kind => session.view('host').battle.cars.find(entry => entry.kind === kind).hp;
+  const place = (x, y, angle = 0) => {
+    Object.assign(car('host'), { x, y, angle, speed: 0 });
+    session.dispatch('host', { ...neutralInput, press: 1 << slot });
+    frames(session, 1);
+  };
+  return { session, mine, battle, unit, car, mines, hp, place };
+}
+
+test('踏板雷：後排放在車尾那一側，前排放在車頭前方', () => {
+  const rear = mineLab(4);
+  rear.place(300, 270);
+  assert.equal(rear.mines().length, 1);
+  assert.ok(rear.mines()[0].x < 300 - 15);
+  const front = mineLab(1);
+  front.place(300, 270);
+  assert.equal(front.mines().length, 1);
+  assert.ok(front.mines()[0].x > 300 + 15);
+});
+
+test('踏板雷：敵人碰到會扣血、地雷隨後消失，範圍內的第二台敵車也受傷', () => {
+  const { session, unit, car, mines, hp, place } = mineLab(4);
+  place(300, 270);
+  const [{ x, y }] = mines();
+  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(unit('turret'), { x, y: y + 40 });
+  frames(session, 30);
+  assert.equal(mines().length, 1);
+  assert.equal(hp('dummy'), 105);
+  Object.assign(unit('dummy'), { x, y });
+  frames(session, 1);
+  assert.equal(hp('dummy'), 60);
+  assert.equal(hp('turret'), 55);
+  assert.equal(mines().length, 0);
+  assert.ok(session.view('host').battle.effects.some(effect => effect.kind === 'ring' && effect.x === x && effect.y === y));
+});
+
+test('踏板雷：爆炸範圍外的敵車不受傷', () => {
+  const { session, unit, car, mines, hp, place } = mineLab(4);
+  place(300, 270);
+  const [{ x, y }] = mines();
+  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(unit('turret'), { x, y: y + 70 });
+  Object.assign(unit('dummy'), { x, y });
+  frames(session, 1);
+  assert.equal(hp('dummy'), 60);
+  assert.equal(hp('turret'), 100);
+});
+
+test('踏板雷：自己的車和隊友開過去不會觸發，也不扣血', () => {
+  const { session, car, mines, place } = mineLab(4, 2);
+  place(300, 270);
+  const [{ x, y }] = mines();
+  const hpOf = id => session.view('host').battle.cars.find(entry => entry.id === id).hp;
+  const before = [hpOf('host'), hpOf('guest-1')];
+  Object.assign(car('host'), { x, y });
+  Object.assign(car('guest-1'), { x: x + 10, y });
+  frames(session, 30);
+  assert.equal(mines().length, 1);
+  assert.deepEqual([hpOf('host'), hpOf('guest-1')], before);
+});
+
+test('踏板雷：敵人引爆時不傷在範圍內的自己和隊友', () => {
+  const { session, unit, car, mines, place } = mineLab(4, 2);
+  place(300, 270);
+  const [{ x, y }] = mines();
+  const hpOf = id => session.view('host').battle.cars.find(entry => entry.id === id).hp;
+  const before = [hpOf('host'), hpOf('guest-1')];
+  Object.assign(car('host'), { x: x - 30, y: y - 25 });
+  Object.assign(car('guest-1'), { x: x + 30, y: y - 25 });
+  Object.assign(unit('dummy'), { x, y });
+  frames(session, 1);
+  assert.equal(mines().length, 0);
+  assert.deepEqual([hpOf('host'), hpOf('guest-1')], before);
+});
+
+test('踏板雷：每人最多 3 顆，放第 4 顆時最舊的消失', () => {
+  const { session, mines, place } = mineLab(4);
+  const ids = [];
+  for (let index = 0; index < 4; index++) {
+    place(200 + index * 100, 270);
+    ids.push(mines().at(-1).id);
+    frames(session, 40);
+  }
+  assert.equal(mines().length, 3);
+  assert.deepEqual(mines().map(mine => mine.id), ids.slice(1));
+});
+
+test('踏板雷：沒被觸發時經過很長時間仍然存在，並帶出玩家顏色', () => {
+  const { session, mines, place } = mineLab(4);
+  place(300, 270);
+  frames(session, 60 * 20);
+  assert.equal(mines().length, 1);
+  assert.equal(mines()[0].color, session.view('host').self.color);
+});
+
+test('踏板雷：放置位置在牆內時，地雷出現在車子的位置', () => {
+  const { mines, place } = mineLab(1);
+  place(420, 124);
+  assert.equal(mines().length, 1);
+  assert.ok(Math.abs(mines()[0].x - 420) < 1);
+  assert.ok(Math.abs(mines()[0].y - 124) < 1);
+});
+
+test('踏板雷：在戰鬥中放下的地雷，敵人碰到會扣血，敵人全滅後戰鬥結束地雷消失', () => {
+  const session = start();
+  const host = session.players[0];
+  const mine = session.item('mine');
+  host.slots[4] = mine;
+  const battle = fight(session);
+  const [enemy, ...others] = battle.cars.filter(car => car.team === 1);
+  for (const other of others) other.hp = 0;
+  session.dispatch('host', { type: 'autoFire', id: host.slots[1].id, on: false });
+  session.dispatch('host', { ...neutralInput, press: 1 << 4 });
+  frames(session, 1);
+  const [placed] = session.view('host').battle.mines;
+  assert.ok(placed);
+  Object.assign(enemy, { x: placed.x, y: placed.y });
+  const before = enemy.hp;
+  frames(session, 1);
+  assert.equal(session.view('host').battle.mines.length, 0);
+  assert.equal(enemy.hp, before - 45);
+});
+
+test('踏板雷：傷害依放置當下的升級與增壓電池計算', () => {
+  const { session, mine, unit, car, mines, hp, place } = mineLab(4);
+  mine.level = 2;
+  session.players[0].gear.push('pulse');
+  session.dispatch('host', { type: 'unequip', slot: 4 });
+  session.dispatch('host', { type: 'equip', id: mine.id, slot: 4 });
+  place(300, 270);
+  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(unit('dummy'), { x: mines()[0].x, y: mines()[0].y });
+  frames(session, 1);
+  assert.ok(Math.abs(hp('dummy') - (105 - 45 * 1.28 * 1.22)) < 1e-6);
+});
+
+test('踏板雷：試車場換裝重建車子後，已放下的地雷保留', () => {
+  const { session, mines, place } = mineLab(4);
+  place(300, 270);
+  const before = mines();
+  const scatter = session.item('scatter');
+  session.players[0].bag.push(scatter);
+  session.dispatch('host', { type: 'equip', id: scatter.id, slot: 3 });
+  assert.deepEqual(mines(), before);
+});
+
+test('踏板雷：沒有自動開火開關，按住不會連射，每顆扣 1 發彈藥，間隔 0.5 秒', () => {
+  const { session, mine, mines, place } = mineLab(4);
+  const ammo = () => session.view('host').battle.cars.find(car => car.id === 'host').guns[4].ammo;
+  assert.notEqual(mine.auto, true);
+  session.dispatch('host', { ...neutralInput, fire: 1 << 4 });
+  frames(session, 90);
+  assert.equal(mines().length, 0);
+  assert.equal(ammo(), 10);
+  place(300, 270);
+  assert.equal(ammo(), 9);
+  session.dispatch('host', { ...neutralInput, press: 1 << 4 });
+  frames(session, 20);
+  assert.equal(mines().length, 1);
+  frames(session, 15);
+  session.dispatch('host', { ...neutralInput, press: 1 << 4 });
+  frames(session, 1);
+  assert.equal(mines().length, 2);
+  assert.equal(ammo(), 8);
+});
+
+test('踏板雷：寶箱、一般獎勵與菁英獎勵都可能出現', () => {
+  const found = { treasure: false, normal: false, elite: false };
+  for (let seed = 1; seed <= 200; seed++) {
+    const session = new Session(profile, 1, seeded(seed));
+    session.dispatch('host', { type: 'ready' });
+    session.enter(session.route.flat().find(node => node.type === 'treasure'));
+    if (session.view('host').treasures.some(item => item.key === 'mine')) found.treasure = true;
+    for (const type of ['normal', 'elite']) {
+      const node = session.route.flat().find(entry => entry.type === type);
+      session.phase = 'map';
+      session.current = session.route[0][0];
+      session.enter(node);
+      session.battle.started = 0;
+      for (const car of session.battle.cars.filter(car => car.team === 1)) car.hp = 0;
+      session.step(1 / 60);
+      assert.equal(session.phase, 'reward');
+      if (session.view('host').self.options.includes('mine')) found[type] = true;
+    }
+  }
+  assert.deepEqual(found, { treasure: true, normal: true, elite: true });
+});
+
+test('提示：踏板雷顯示傷害、彈數、間隔與說明', () => {
+  const session = start();
+  const html = itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon-offer', weapon: 'mine' } });
+  assert.match(html, /踏板雷/);
+  assert.match(html, /<dt>傷害<\/dt><dd>45<\/dd>/);
+  assert.match(html, /<dd>10 \/ 10 發<\/dd>/);
+  assert.match(html, /<dd>0\.5 秒<\/dd>/);
+  assert.match(html, /敵車/);
+});
+
+test('踏板雷：通用彈藥包能補充，不能當起始武器，戰鬥 HUD 顯示彈數', async () => {
+  const { STARTERS } = await import('../game/catalog.mjs');
+  assert.ok(!STARTERS.includes('mine'));
+  const session = start();
+  const player = session.players[0];
+  const mine = session.item('mine');
+  mine.ammo = 3;
+  player.bag.push(mine);
+  session.supply(player);
+  session.dispatch('host', { type: 'useAmmo', pack: player.ammoPacks[0].id, weapon: mine.id });
+  assert.equal(mine.ammo, 9);
+  player.slots[4] = mine;
+  session.dispatch('host', { type: 'autoFire', id: player.slots[1].id, on: false });
+  fight(session);
+  const hud = () => battleHUD(session.view('host'), uiFor().config.keys.keys.slots);
+  assert.match(hud(), /踏板雷<[\s\S]*?<small>9/);
+  assert.equal(autoToggle(hud(), mine.id), undefined);
+  session.dispatch('host', { ...neutralInput, press: 1 << 4 });
+  frames(session, 1);
+  assert.match(hud(), /踏板雷<[\s\S]*?<small>8/);
+  assert.equal(session.view('host').battle.mines.length, 1);
+});

@@ -16,6 +16,7 @@ export class Battle {
     this.time = 0;
     this.sequence = 0;
     this.shots = [];
+    this.mines = [];
     this.effects = [];
     this.cars = [];
     this.result = null;
@@ -75,6 +76,7 @@ export class Battle {
       const current = this.cars.find(entry => entry.id === player.id);
       if (changed) Object.assign(current, { x: car.x, y: car.y, angle: car.angle, speed: car.speed });
       current.color = player.color;
+      for (const mine of this.mines) if (mine.owner === player.id) mine.color = player.color;
       current.name = player.name;
       current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });
     }
@@ -137,6 +139,7 @@ export class Battle {
     }
     this.separate(alive, dt);
     this.updateShots(dt);
+    this.updateMines();
     for (const effect of this.effects) effect.life -= dt;
     this.effects = this.effects.filter(effect => effect.life > 0);
     if (this.type !== 'test') {
@@ -205,6 +208,10 @@ export class Battle {
         }
       }
       this.effects.push({ kind: 'arc', x, y, angle, size: 85, life: .17, color: spec.color });
+      return;
+    }
+    if (spec.mode === 'mine') {
+      this.plant(car, x, y, damage);
       return;
     }
     const spread = spec.mode === 'spread' ? [-.23, -.11, 0, .11, .23] : [0];
@@ -301,6 +308,26 @@ export class Battle {
     shot.angle += clamp(angleDelta(angleTo(shot, target), shot.angle), -shot.turn * dt, shot.turn * dt);
   }
 
+  // 位置在牆內或場地外就放在車子本身的位置；每人最多 3 顆，超過時移除最舊的。
+  plant(car, x, y, damage) {
+    if (this.blocked(x, y, 4)) ({ x, y } = car);
+    const own = this.mines.filter(mine => mine.owner === car.id);
+    if (own.length >= 3) this.mines.splice(this.mines.indexOf(own[0]), 1);
+    this.mines.push({ id: ++this.sequence, x, y, owner: car.id, team: car.team, color: car.color, damage });
+  }
+
+  updateMines() {
+    for (const mine of [...this.mines]) {
+      const stepped = this.cars.some(car => car.team !== mine.team && car.hp > 0 && !car.removed && distance(car, mine) < car.radius + 8);
+      if (!stepped) continue;
+      this.mines.splice(this.mines.indexOf(mine), 1);
+      for (const car of this.cars) {
+        if (car.team !== mine.team && car.hp > 0 && distance(car, mine) < 44 && this.clearSegment(mine, car)) this.hurt(car, mine.damage);
+      }
+      this.effects.push({ kind: 'ring', x: mine.x, y: mine.y, size: 88, life: .46, color: mine.color });
+    }
+  }
+
   blast(shot) {
     for (const car of this.cars) {
       if (car.team !== shot.team && car.hp > 0 && distance(car, shot) < 66 && this.clearSegment(shot, car)) this.hurt(car, shot.damage);
@@ -375,6 +402,7 @@ export class Battle {
       cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns }) =>
         ({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns })),
       shots: this.shots.map(({ id, x, y, angle, color, mode }) => ({ id, x, y, angle, color, mode })),
+      mines: this.mines.map(({ id, x, y, color }) => ({ id, x, y, color })),
       effects: this.effects,
     };
   }

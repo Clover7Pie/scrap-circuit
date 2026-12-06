@@ -17,6 +17,7 @@ export const WEAPONS = {
   rotor: { name: '飛輪刃', grade: '重型', desc: '發射穿透敵車的飛輪。', damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13 },
   shield: { name: '偏轉護罩', grade: '重型', desc: '短暫吸收大部分傷害。', damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8 },
   hound: { name: '獵犬錐', grade: '重型', desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。', damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
+  mine: { name: '踏板雷', grade: '重型', desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。', damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10 },
 };
 
 export const STARTERS = ['rivet', 'scatter', 'arc'];

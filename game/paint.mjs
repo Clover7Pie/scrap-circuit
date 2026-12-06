@@ -144,6 +144,7 @@ export function paintArena(canvas, battle, self) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
   context.drawImage(arenaBackground(battle.map), 0, 0);
+  for (const mine of battle.mines) drawMine(context, mine);
   for (const car of battle.cars) {
     if (car.telegraph > 0) {
       context.save();
@@ -229,6 +230,16 @@ export function drawGarage(canvas, kind) {
   context.stroke();
   context.restore();
   drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: CARS[kind].color, hp: 1 }, 2.3);
+}
+
+function drawMine(context, mine) {
+  context.save();
+  circle(context, mine.x, mine.y, 9, '#15110e');
+  circle(context, mine.x, mine.y, 7, '#4a4034');
+  context.lineWidth = 2;
+  circle(context, mine.x, mine.y, 7, mine.color, true);
+  circle(context, mine.x, mine.y, 2.5, mine.color);
+  context.restore();
 }
 
 function drawMissile(context, shot, time) {
