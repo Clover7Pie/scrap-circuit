@@ -1,9 +1,9 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
-import { CARS, makeRoute } from '../game/catalog.mjs';
+import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
-import { itemTooltip } from '../game/ui.mjs';
+import { itemTooltip, quickDirection, quickWheel, settings } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 function seeded(seed) {
@@ -324,4 +324,46 @@ test('提示：護罩顯示持續時間，戰鬥中讀取即時彈藥', () => {
   assert.match(html, /鉚釘槍/);
   assert.match(html, /<dd>無限<\/dd>/);
   assert.equal(itemTooltip(view, { dataset: { tooltip: 'battle-weapon', item: '99999' } }), '');
+});
+
+test('快捷訊息輪盤判定：中心取消，其餘依上右下左扇區回傳索引', () => {
+  for (const [dx, dy] of [[0, 0], [0, -39], [39, 0], [27, 27], [-20, 30]]) assert.equal(quickDirection(dx, dy), null);
+  assert.equal(quickDirection(0, -40), 0);
+  assert.equal(quickDirection(0, -100), 0);
+  assert.equal(quickDirection(100, 0), 1);
+  assert.equal(quickDirection(0, 100), 2);
+  assert.equal(quickDirection(-100, 0), 3);
+  const nearEdges = [
+    [[99, -100], 0], [[100, -99], 1], [[100, 99], 1], [[99, 100], 2],
+    [[-99, 100], 2], [[-100, 99], 3], [[-100, -99], 3], [[-99, -100], 0],
+  ];
+  for (const [[dx, dy], index] of nearEdges) assert.equal(quickDirection(dx, dy), index, `${dx}, ${dy}`);
+  assert.equal(quickDirection(1e300, -1), 1);
+  assert.equal(quickDirection(-1, -1e300), 0);
+  assert.equal(quickDirection(-1e300, 1e299), 3);
+  assert.equal(quickDirection(NaN, 100), null);
+  assert.equal(quickDirection(Infinity, 0), null);
+});
+
+test('快捷訊息輪盤：以按下位置為中心顯示四則訊息，加亮游標所在扇區', () => {
+  const config = { quick: ['集合', '', '撤退', '<小心>'] };
+  const html = quickWheel(config, { x: 320, y: 180 }, 2);
+  assert.match(html, /left:320px;top:180px/);
+  assert.match(html, /集合/);
+  assert.match(html, new RegExp(DEFAULT_MESSAGES[1]));
+  assert.match(html, /&lt;小心&gt;/);
+  assert.equal(html.match(/quick-option[^"]*active/g)?.length, 1);
+  assert.match(html, /quick-option quick-2 active/);
+  assert.doesNotMatch(quickWheel(config, { x: 0, y: 0 }, null), /quick-option[^"]*active/);
+});
+
+test('設定頁說明快捷訊息的新操作：方向鍵、中鍵或 F 鍵輪盤', () => {
+  for (const mode of ['keys', 'mouse']) {
+    const config = { mode, volume: .3, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) };
+    const html = settings(config, null, false);
+    assert.match(html, /方向鍵/);
+    assert.match(html, /中鍵/);
+    assert.match(html, /F/);
+    assert.doesNotMatch(html, /再按左鍵傳送/);
+  }
 });

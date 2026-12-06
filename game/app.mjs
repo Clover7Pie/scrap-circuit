@@ -2,7 +2,7 @@
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
-import { $, battleHUD, campaign, escape, healthPanel, itemTooltip, lobby, nodePoint, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
+import { $, battleHUD, campaign, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
@@ -108,6 +108,8 @@ let lastErase = 0;
 let composing = false;
 let deferredRender = null;
 let pressing = false;
+let wheel = null;
+let middleHeld = false;
 
 function remember() {
   try { localStorage.setItem(STORE, JSON.stringify({ ...config, profile })); } catch { /* Storage can be disabled. */ }
@@ -167,6 +169,7 @@ function updateProfile(patch) {
 
 function leave(message = '') {
   flow++;
+  closeWheel();
   host?.close();
   guest?.close();
   hostClock?.terminate();
@@ -266,6 +269,7 @@ function render(force = false) {
 function renderPause() {
   const layer = $('#pause-layer');
   const paused = state.paused || waitingLink;
+  if (paused) closeWheel();
   layer.hidden = !paused;
   if (!paused) { endWaitDisplay = ''; return; }
   if (waitingLink) {
@@ -408,7 +412,7 @@ function openSettings() {
   if (dialog.open) { dialog.close(); return; }
   binding = null;
   confirmAbandon = false;
-  quickMenu.hidden = true;
+  closeWheel();
   down.clear();
   buttons.clear();
   pointerPress = 0;
@@ -421,8 +425,46 @@ function quick(index) {
   if (index < 0 || index > 3 || !room) return;
   const text = config.quick[index] || DEFAULT_MESSAGES[index];
   send({ type: 'quick', text });
+}
+
+function paintWheel() {
+  quickMenu.innerHTML = quickWheel(config, wheel, wheel.active);
+}
+
+function openWheel(x, y, trigger) {
+  if (wheel || !room || dialog.open || state.paused || waitingLink) return false;
+  const known = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+  wheel = { x: known ? x : innerWidth / 2, y: known ? y : innerHeight / 2, trigger, active: null };
+  hideTip();
+  paintWheel();
+  quickMenu.hidden = false;
+  return true;
+}
+
+function aimWheel(x, y) {
+  if (!wheel) return;
+  const active = quickDirection(x - wheel.x, y - wheel.y);
+  if (active === wheel.active) return;
+  wheel.active = active;
+  paintWheel();
+}
+
+function closeWheel(x, y) {
+  if (!wheel) return;
+  const index = Number.isFinite(x) && Number.isFinite(y) ? quickDirection(x - wheel.x, y - wheel.y) : null;
+  wheel = null;
   quickMenu.hidden = true;
-  down.delete('KeyF');
+  quickMenu.innerHTML = '';
+  if (index !== null) quick(index);
+}
+
+function trackMiddle(event) {
+  if (event.pointerType !== 'mouse') return;
+  const held = (event.buttons & 4) !== 0;
+  if (held === middleHeld) return;
+  middleHeld = held;
+  if (held) openWheel(event.clientX, event.clientY, 'middle');
+  else if (wheel?.trigger === 'middle') closeWheel(event.clientX, event.clientY);
 }
 
 function actions(button) {
@@ -487,7 +529,6 @@ function actions(button) {
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
     case 'clear-marks': return send({ type: 'clearMarks' });
-    case 'quick-msg': return quick(Number(button.dataset.index));
     case 'exit-wait': return send({ type: 'exitWait', yes: button.dataset.answer === 'yes' });
   }
 }
@@ -498,8 +539,8 @@ document.addEventListener('click', event => {
 });
 $('#top-settings').addEventListener('click', openSettings);
 $('#top-quick').addEventListener('click', () => {
-  quickMenu.innerHTML = quickWheel(config);
-  quickMenu.hidden = !quickMenu.hidden;
+  if (wheel) closeWheel();
+  else openWheel(innerWidth / 2, innerHeight / 2, 'button');
 });
 dialog.addEventListener('close', () => { binding = null; confirmAbandon = false; });
 
@@ -623,15 +664,11 @@ window.addEventListener('keydown', event => {
       event.preventDefault();
       return;
     }
-    if (event.code === 'KeyF' && config.mode === 'mouse') {
-      if (!event.repeat) {
-        quickMenu.innerHTML = quickWheel(config);
-        quickMenu.hidden = false;
-        down.add(event.code);
-      }
-      event.preventDefault();
-      return;
-    }
+  }
+  if (room && event.code === 'KeyF' && !modified) {
+    if (!event.repeat) openWheel(pointerAt.x, pointerAt.y, 'key');
+    event.preventDefault();
+    return;
   }
   const keys = config.keys[config.mode];
   const slot = keys.slots.indexOf(event.code);
@@ -644,11 +681,16 @@ window.addEventListener('keydown', event => {
 
 window.addEventListener('keyup', event => {
   down.delete(event.code);
-  if (event.code === 'KeyF' && config.mode === 'mouse') quickMenu.hidden = true;
+  if (event.code === 'KeyF' && wheel?.trigger === 'key') {
+    if (pointerAt.x >= 0 && pointerAt.y >= 0) closeWheel(pointerAt.x, pointerAt.y);
+    else closeWheel();
+  }
 });
 
 window.addEventListener('blur', () => {
   pressing = false;
+  middleHeld = false;
+  closeWheel();
   down.clear();
   buttons.clear();
   pointerPress = 0;
@@ -670,10 +712,22 @@ function boardPoint(event, board) {
   return [round((event.clientX - rect.left) / rect.width), round((event.clientY - rect.top) / rect.height)];
 }
 
+window.addEventListener('pointerdown', trackMiddle, true);
+window.addEventListener('mousedown', event => {
+  if (event.button === 1 && room) event.preventDefault();
+}, true);
+window.addEventListener('auxclick', event => {
+  if (event.button === 1 && room) event.preventDefault();
+}, true);
+quickMenu.addEventListener('pointerup', event => {
+  if (wheel?.trigger === 'button' && event.button === 0) closeWheel(event.clientX, event.clientY);
+});
+quickMenu.addEventListener('contextmenu', event => event.preventDefault());
+
 root.addEventListener('pointerdown', event => {
   unlockAudio();
   const canvas = event.target.closest('#arena');
-  if (canvas && config.mode === 'mouse' && !dialog.open) {
+  if (canvas && config.mode === 'mouse' && !dialog.open && event.button !== 1) {
     event.preventDefault();
     buttons.add(event.button);
     pointer = arenaPoint(event, canvas);
@@ -699,6 +753,8 @@ root.addEventListener('contextmenu', event => {
 
 window.addEventListener('pointermove', event => {
   pointerAt = { x: event.clientX, y: event.clientY };
+  trackMiddle(event);
+  aimWheel(event.clientX, event.clientY);
   const canvas = event.target.closest?.('#arena');
   if (canvas) pointer = arenaPoint(event, canvas);
   const viewport = $('#route-viewport');
@@ -734,6 +790,7 @@ window.addEventListener('pointermove', event => {
 });
 
 window.addEventListener('pointerup', event => {
+  trackMiddle(event);
   buttons.delete(event.button);
   if (!routePointer || routePointer.id !== event.pointerId) return;
   if (routePointer.pan) suppressedClick = performance.now() + 140;

@@ -196,8 +196,17 @@ h3 { font-size: .94rem; }
 .pause-layer { position: fixed; inset: 0; display: grid; place-items: center; z-index: 9; background: #101410bc; }
 .pause-layer .panel { width: min(29rem, calc(100vw - 2rem)); margin: 0; }
 .pause-layer .panel-body { display: grid; gap: .5rem; }
-.quick-menu { position: fixed; left: 50%; top: 52%; transform: translate(-50%, -50%); display: grid; grid-template: 'empty top empty2' 'left center right' 'empty3 bottom empty4' / 1fr auto 1fr; gap: .3rem; align-items: center; border: 1px solid var(--line); border-radius: 7px; padding: .6rem; background: #1a211bee; z-index: 7; }
-.quick-menu > span { grid-area: center; font-size: .71rem; text-align: center; color: var(--mute); }
+.quick-menu { position: fixed; inset: 0; z-index: 11; overflow: hidden; background: rgb(16 20 16 / .2); cursor: crosshair; user-select: none; touch-action: none; }
+.quick-ring { position: absolute; width: 280px; height: 280px; transform: translate(-50%, -50%); border: 1px solid #7b8965; border-radius: 50%; background: #1a211bb8; box-shadow: 0 8px 26px #0008; pointer-events: none; }
+.quick-sector { position: absolute; inset: 0; border-radius: 50%; }
+.quick-sector.has-active { background: conic-gradient(from var(--sector), #b8cc7d55 0 90deg, transparent 90deg); }
+.quick-option { position: absolute; left: 50%; top: 50%; max-width: 6.4rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: #1d201eee; font-size: .82rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, -50%); }
+.quick-option.quick-0 { top: 17%; }
+.quick-option.quick-1 { left: 80%; }
+.quick-option.quick-2 { top: 83%; }
+.quick-option.quick-3 { left: 20%; }
+.quick-option.active { border-color: #b8cc7d; background: #3a4628; color: #fff; }
+.quick-cancel { position: absolute; left: 50%; top: 50%; width: 80px; height: 80px; display: grid; place-items: center; transform: translate(-50%, -50%); border: 1px dashed #606754; border-radius: 50%; background: #151717; font-size: .71rem; color: var(--mute); }
 dialog { padding: 0; width: min(34rem, calc(100vw - 1.6rem)); max-height: 90vh; border: 1px solid #606754; border-radius: 5px; background: var(--panel); color: var(--paper); overflow: auto; }
 dialog::backdrop { background: #101410c4; }
 .settings-body { padding: .8rem; display: grid; gap: .66rem; }

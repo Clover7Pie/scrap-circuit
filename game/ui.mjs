@@ -420,15 +420,24 @@ export function settings(config, binding, activeRun) {
     <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}
     ${SLOTS.map((label, index) => bind([null, label + '武器格'], index)).join('')}</div>
     <h3>快捷訊息</h3>
-    <p class="hint">${config.mode === 'keys' ? '方向鍵傳送，自訂訊息最多 10 字。' : '按住 F 選擇方向，再按左鍵傳送。'}　上排數字 1–6 可直接傳送。</p>
+    <p class="hint">在房間內按方向鍵直接傳送。按住滑鼠中鍵或 F 鍵，會在游標位置叫出輪盤，移向訊息方向後放開即傳送，在中心放開則取消。上排數字 1–6 可直接傳送。自訂訊息最多 10 字。</p>
     <div class="binding-grid">${config.quick.map((message, index) => `<label>${['↑', '→', '↓', '←'][index]} <input data-quick="${index}" aria-label="快捷訊息 ${index + 1}" type="text" maxlength="10" value="${escape(message)}"></label>`).join('')}</div>
     ${activeRun ? btn('abandon', '放棄並返回主畫面', 'danger') : ''}
   </div>`;
 }
 
-export function quickWheel(config) {
-  const areas = ['top', 'right', 'bottom', 'left'];
-  return '<span>快捷<br>訊息</span>' + config.quick.map((message, index) =>
-    btn('quick-msg', escape(message || DEFAULT_MESSAGES[index]), '', `style="grid-area:${areas[index]}" data-index="${index}"`)).join('');
+export const QUICK_CANCEL_RADIUS = 40;
+
+export function quickDirection(dx, dy, cancelRadius = QUICK_CANCEL_RADIUS) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < cancelRadius) return null;
+  if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 0 : 2;
+  return dx > 0 ? 1 : 3;
+}
+
+export function quickWheel(config, center, active = null) {
+  const sector = active === null ? '' : ` has-active" style="--sector:${active * 90 - 45}deg`;
+  return `<div class="quick-ring" style="left:${center.x}px;top:${center.y}px"><div class="quick-sector${sector}"></div>
+    ${config.quick.map((message, index) => `<span class="quick-option quick-${index}${index === active ? ' active' : ''}">${escape(message || DEFAULT_MESSAGES[index])}</span>`).join('')}
+    <span class="quick-cancel">取消</span></div>`;
 }
 
