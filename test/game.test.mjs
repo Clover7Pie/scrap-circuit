@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
+import { versionMismatch } from '../game/network.mjs';
 import { battleHUD, campaign, itemTooltip, lobby, quickDirection, quickWheel, settings } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
@@ -707,6 +708,21 @@ test('聊天室：戰鬥中和單人時不顯示', () => {
   for (const name of ['lobby', 'map', 'traveler', 'treasure', 'camp', 'reward', 'battle', 'end']) {
     assert.doesNotMatch(html[name + '-solo'], /id="chat-form"/, name);
   }
+});
+
+test('每個程式檔都帶版本號載入，避免混用快取裡的舊檔', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const html = await readFile(new URL('../game/index.html', import.meta.url), 'utf8');
+  const listed = JSON.parse(html.match(/const files = (\[[^\]]*\])/)[1].replaceAll("'", '"'));
+  const modules = (await readdir(new URL('../game/', import.meta.url))).filter(name => name.endsWith('.mjs') && name !== 'clock.mjs');
+  assert.deepEqual([...listed].sort(), modules.map(name => name.replace('.mjs', '')).sort());
+  assert.ok(!html.includes('src="./app.mjs"'), 'app.mjs 不能用沒有版本號的網址載入');
+});
+
+test('加入房間時版本不同會被擋下並說明原因', () => {
+  assert.equal(versionMismatch('v0.1.2', 'v0.1.2'), null);
+  assert.match(versionMismatch('v0.1.2', 'v0.1.1'), /房主是 v0\.1\.2，你是 v0\.1\.1/);
+  assert.match(versionMismatch('v0.1.2', undefined), /你是 舊版/);
 });
 
 test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {

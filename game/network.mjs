@@ -4,6 +4,14 @@ const PULSE = 700;
 const TIMEOUT = 5200;
 let library;
 
+// 房主與隊友的版本必須相同，否則戰局由房主的舊程式運算，會出現已修正過的問題。
+export function versionMismatch(hostVersion, guestVersion) {
+  if (hostVersion === guestVersion) return null;
+  return `版本不同：房主是 ${hostVersion}，你是 ${guestVersion || '舊版'}。請雙方按 Ctrl + F5 重新整理，確認頂部列版本相同後再加入。`;
+}
+
+const gameVersion = () => document.getElementById('game-version')?.textContent.trim() || '';
+
 export function roomCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join('');
@@ -102,6 +110,12 @@ export class HostRoom {
       if (!data || typeof data !== 'object') return;
       if (!id) {
         if (data.type !== 'hello' || !/^[a-f0-9]{32}$/.test(data.token) || typeof data.profile !== 'object') return;
+        const mismatch = versionMismatch(gameVersion(), data.version);
+        if (mismatch) {
+          connection.send({ type: 'reject', text: mismatch });
+          setTimeout(() => connection.close(), 650);
+          return;
+        }
         const token = data.token;
         const seat = this.seats.get(token) || 'p-' + ++this.nextSeat;
         if (!this.session.join(seat, data.profile || {})) {
@@ -196,7 +210,7 @@ export class GuestRoom {
       const onError = error => fail(readableError(error));
       const timer = setTimeout(() => fail('房主沒有回應，請確認邀請碼及網路。'), reconnecting ? 3500 : 10500);
       this.peer.on('error', onError);
-      connection.on('open', () => connection.send({ type: 'hello', token: this.token, profile: this.profile }));
+      connection.on('open', () => connection.send({ type: 'hello', token: this.token, profile: this.profile, version: gameVersion() }));
       connection.on('data', data => {
         this.last = Date.now();
         if (data.type === 'reject') { fail(data.text); return; }

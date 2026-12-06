@@ -897,7 +897,7 @@ const stepOwner = dt => {
 
 function startHostClock() {
   if (typeof Worker === 'undefined') return;
-  hostClock = new Worker(new URL('./clock.mjs', import.meta.url), { type: 'module' });
+  hostClock = new Worker(new URL('./clock.mjs' + new URL(import.meta.url).search, import.meta.url), { type: 'module' });
   hostClock.onmessage = () => {
     if (!document.hidden || !host || !session) return;
     const now = performance.now();
