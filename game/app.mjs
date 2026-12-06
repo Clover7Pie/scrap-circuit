@@ -1,8 +1,8 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp, equipOverflow } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, equipOverflow, placeOverflow } from './catalog.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
-import { $, battleHUD, campaign, cursorBoard, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
+import { $, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
@@ -70,7 +70,9 @@ function readSettings() {
 }
 
 const { config, profile } = readSettings();
-const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false, chatDraft: '' };
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false, chatDraft: '',
+  cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null };
+let cheatHtml = '';
 let session = new Session(profile);
 let state = session.view('host');
 let host = null;
@@ -128,6 +130,32 @@ function equip(id, slot) {
   const over = state.loadLimit && equipOverflow(state.self.car, state.self.slots, state.self.bag, id, slot);
   if (over) return notify(over === 'front' ? '前排容量不足' : '後排容量不足');
   send({ type: 'equip', id, slot });
+}
+
+// 回傳 false 代表被容量限制擋下（沒有送出）。
+function cheatEquip(key, slot) {
+  const over = state.loadLimit && placeOverflow(state.self.car, state.self.slots, key, slot);
+  if (over) {
+    notify(over === 'front' ? '前排容量不足' : '後排容量不足');
+    return false;
+  }
+  send({ type: 'cheatEquip', key, level: ui.cheatLevels[key] ?? 1, slot });
+  return true;
+}
+
+// 作弊背包只在大廳與地圖階段出現，且要先連點版本號 5 下解鎖。
+function renderCheat() {
+  const available = ui.cheatShown && (state.phase === 'lobby' || state.phase === 'map');
+  const box = $('#cheat-panel');
+  $('#top-cheat').hidden = !available;
+  $('#top-cheat').classList.toggle('active', available && ui.cheatOpen);
+  box.hidden = !(available && ui.cheatOpen);
+  if (box.hidden) return;
+  const html = cheatPanel(state, ui);
+  if (html === cheatHtml) return;
+  const scroll = box.scrollTop;
+  box.innerHTML = cheatHtml = html;
+  box.scrollTop = scroll;
 }
 
 function sound(frequency, duration, volume = .17, form = 'triangle') {
@@ -236,6 +264,7 @@ function render(force = false) {
     pointer = null;
     ui.selected = null;
     ui.selectedAmmo = null;
+    ui.cheatPick = null;
     routePointer = null;
     routeDraft = null;
     phaseClock = performance.now();
@@ -251,6 +280,7 @@ function render(force = false) {
     `<button type="button" data-act="mode" data-key="keys" class="${config.mode === 'keys' ? 'active' : ''}">鍵盤操作</button><button type="button" data-act="mode" data-key="mouse" class="${config.mode === 'mouse' ? 'active' : ''}">滑鼠操作</button><button type="button" data-act="settings">修改按鍵</button>` : '';
   $('#top-quick').hidden = state.phase === 'lobby' || state.phase === 'end' || !room;
   document.body.dataset.phase = state.phase;
+  renderCheat();
   displayedPhase = state.phase;
   displayedRevision = state.revision;
   selectedRoom = room;
@@ -551,8 +581,42 @@ function actions(button) {
       ui.selected = null;
       ui.selectedAmmo = null;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
+    case 'cheat-close': ui.cheatOpen = false; return render(true);
+    case 'cheat-weapon': {
+      const same = ui.cheatPick?.type === 'weapon' && ui.cheatPick.key === button.dataset.key;
+      ui.cheatPick = same ? null : { type: 'weapon', key: button.dataset.key };
+      return render(true);
+    }
+    case 'cheat-level': {
+      const key = button.dataset.key;
+      ui.cheatLevels[key] = clamp((ui.cheatLevels[key] ?? 1) + Number(button.dataset.delta), 1, MAX_WEAPON_LEVEL);
+      return render(true);
+    }
+    case 'cheat-slot': {
+      const index = Number(button.dataset.index);
+      if (ui.cheatPick?.type === 'weapon') {
+        if (cheatEquip(ui.cheatPick.key, index)) ui.cheatPick = null;
+        return render(true);
+      }
+      const same = ui.cheatPick?.type === 'slot' && ui.cheatPick.index === index;
+      ui.cheatPick = state.self.slots[index] && !same ? { type: 'slot', index } : null;
+      return render(true);
+    }
+    case 'cheat-bag': {
+      const id = Number(button.dataset.id);
+      ui.cheatPick = ui.cheatPick?.type === 'bag' && ui.cheatPick.id === id ? null : { type: 'bag', id };
+      return render(true);
+    }
+    case 'cheat-trash': {
+      const pick = ui.cheatPick;
+      const id = pick?.type === 'slot' ? state.self.slots[pick.index]?.id : pick?.type === 'bag' ? pick.id : null;
+      ui.cheatPick = null;
+      if (id) send({ type: 'cheatTrash', id });
+      return render(true);
+    }
+    case 'cheat-gear': return send({ type: 'cheatGear', key: button.dataset.key, delta: Number(button.dataset.delta) });
     case 'auto-fire':
-      if (state.phase === 'lobby') return updateProfile({ auto: button.getAttribute('aria-pressed') !== 'true' });
+      if (state.phase === 'lobby' && Number(button.dataset.id) === state.self.starterItem?.id) return updateProfile({ auto: button.getAttribute('aria-pressed') !== 'true' });
       return send({ type: 'autoFire', id: Number(button.dataset.id), on: button.getAttribute('aria-pressed') !== 'true' });
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
@@ -566,6 +630,17 @@ document.addEventListener('click', event => {
   if (button && !button.disabled) actions(button);
 });
 $('#top-settings').addEventListener('click', openSettings);
+const tapVersion = tapCounter();
+$('#game-version').addEventListener('click', () => {
+  if (!tapVersion(performance.now()) || ui.cheatShown) return;
+  ui.cheatShown = ui.cheatOpen = true;
+  notify('作弊背包已解鎖，在右上角。');
+  render(true);
+});
+$('#top-cheat').addEventListener('click', () => {
+  ui.cheatOpen = !ui.cheatOpen;
+  render(true);
+});
 $('#top-quick').addEventListener('click', () => {
   if (wheel) closeWheel();
   else openWheel(innerWidth / 2, innerHeight / 2, 'button');
@@ -888,6 +963,25 @@ root.addEventListener('drop', event => {
   if (!target || state.phase !== 'map') return;
   event.preventDefault();
   equip(Number(event.dataTransfer.getData('text/plain')), Number(target.dataset.index));
+});
+
+const cheatBox = $('#cheat-panel');
+cheatBox.addEventListener('dragstart', event => {
+  hideTip();
+  const source = event.target.closest('[data-act="cheat-weapon"], [data-id][draggable]');
+  if (!source) return;
+  event.dataTransfer.setData('text/plain', source.dataset.act === 'cheat-weapon' ? 'weapon:' + source.dataset.key : 'item:' + source.dataset.id);
+});
+cheatBox.addEventListener('dragover', event => {
+  if (event.target.closest('[data-act="cheat-slot"], [data-act="cheat-trash"]')) event.preventDefault();
+});
+cheatBox.addEventListener('drop', event => {
+  const target = event.target.closest('[data-act="cheat-slot"], [data-act="cheat-trash"]');
+  if (!target || target.disabled) return;
+  event.preventDefault();
+  const [kind, value] = event.dataTransfer.getData('text/plain').split(':');
+  if (target.dataset.act === 'cheat-slot' && kind === 'weapon' && value in WEAPONS) cheatEquip(value, Number(target.dataset.index));
+  else if (target.dataset.act === 'cheat-trash' && kind === 'item') send({ type: 'cheatTrash', id: Number(value) });
 });
 
 function localInput() {

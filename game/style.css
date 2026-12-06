@@ -200,6 +200,20 @@ h3 { font-size: .94rem; }
 .gear-chip.gear-high { border-color: var(--rust); background: #2a2119; }
 .gear-chip.gear-high b { color: var(--rust); }
 .gear-chip:hover, .gear-chip:focus-visible { background: var(--faint); outline: 1px solid var(--paper); outline-offset: 1px; }
+.cheat-panel { position: fixed; right: .75rem; bottom: .75rem; z-index: 10; width: min(19.5rem, calc(100vw - 1.5rem)); max-height: calc(100vh - 6rem); overflow-y: auto; box-shadow: 0 8px 24px #000a; }
+.cheat-panel[hidden] { display: none; }
+.cheat-panel .panel-title { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.cheat-body { display: grid; gap: .45rem; }
+.cheat-body h3 { margin: .3rem 0 0; font-size: .74rem; color: var(--mute); }
+.cheat-body .hint { margin: 0; }
+.cheat-row { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.cheat-row > .bag-item { flex: 1; min-width: 0; }
+.cheat-gear { flex: 1; font-size: .8rem; }
+.cheat-level { display: flex; align-items: center; gap: .2rem; }
+.cheat-level button { padding: .3rem .5rem; }
+.cheat-level output { min-width: 2.7rem; text-align: center; font-family: var(--mono); font-size: .74rem; }
+.cheat-bag { display: grid; gap: .3rem; }
+.cheat-trash { border-style: dashed; color: var(--rust); }
 .item-tooltip { position: fixed; left: 0; top: 0; z-index: 13; width: max-content; max-width: min(18rem, calc(100vw - 1rem)); padding: .55rem .7rem; background: #1a211bf2; border: 1px solid #7b8965; border-radius: 4px; pointer-events: none; font-size: .78rem; line-height: 1.5; box-shadow: 0 6px 18px #0009; }
 .item-tooltip[hidden] { display: none; }
 .item-tooltip strong { display: block; color: var(--green); }

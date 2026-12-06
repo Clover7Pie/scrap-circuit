@@ -252,7 +252,8 @@ function selection(state) {
     title = '神秘人的援助';
     content = '<p>「我需要你們幫助我打倒這裡可惡的統治者，我可以給你們一些援助。」</p>';
     if (!p.pendingGift) content += '<div class="choice-grid">' + p.options.map(index => {
-      const upgrade = index === 4 ? weaponTip('upgrade', p.slots.find(Boolean).id) : '';
+      const weapon = p.slots.find(Boolean);
+      const upgrade = index === 4 && weapon ? weaponTip('upgrade', weapon.id) : '';
       return choice('gift', GIFTS[index].name, GIFTS[index].desc, `data-index="${index}" ${upgrade}`, '旅人援助');
     }).join('') + '</div>';
     if (p.pendingGift === 'item') content += p.giftGroups.map((group, gi) => `<div class="gift-group"><h3>${p.giftGroups.length > 1 ? '第 ' + (gi + 1) + ' 組' : '選一件設備'}</h3>
@@ -476,3 +477,64 @@ export function quickWheel(config, center, active = null) {
     <span class="quick-cancel">取消</span></div>`;
 }
 
+
+// 連點計數：連續 needed 下、每下間隔不超過 gap 毫秒時回傳 true（並歸零重算）。
+export function tapCounter(needed = 5, gap = 1500) {
+  let count = 0;
+  let last = -Infinity;
+  return now => {
+    count = now - last <= gap ? count + 1 : 1;
+    last = now;
+    if (count < needed) return false;
+    count = 0;
+    return true;
+  };
+}
+
+// 作弊背包：大廳與地圖階段的浮動面板。ui.cheatLevels 是每種武器選定的等級，ui.cheatPick 是目前選取的東西。
+export function cheatPanel(state, ui) {
+  const p = state.self;
+  const locked = state.phase === 'lobby' && p.ready;
+  const levels = ui.cheatLevels ?? {};
+  const pick = ui.cheatPick ?? null;
+  const levelOf = key => levels[key] ?? 1;
+  const weaponName = item => WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
+  const slots = p.slots.map((item, index) => btn('cheat-slot',
+    `<small>${SLOTS[index]}</small><strong>${item ? weaponName(item) : '空位'}</strong>`,
+    'slot' + (item ? '' : ' slot-empty') + (pick?.type === 'slot' && pick.index === index ? ' active' : ''),
+    `data-index="${index}"${item ? ` data-id="${item.id}" draggable="true"` : ''}${disabled(locked)}`)).join('');
+  const bag = state.phase === 'map' && p.bag.length ? `<h3>背包</h3><div class="cheat-bag">${p.bag.map(item => btn('cheat-bag',
+    `<strong>${WEAPONS[item.key].name}</strong><small>LV ${item.level}</small>`,
+    'bag-item' + (pick?.type === 'bag' && pick.id === item.id ? ' active' : ''),
+    `data-id="${item.id}" draggable="true"${disabled(locked)}`)).join('')}</div>` : '';
+  const weapons = Object.entries(WEAPONS).map(([key, weapon]) => `<div class="cheat-row">` +
+    btn('cheat-weapon', `<strong>${weapon.name}</strong><small>${weapon.grade} · 佔 ${weapon.size} 格</small>`,
+      'bag-item' + (pick?.type === 'weapon' && pick.key === key ? ' active' : ''),
+      `data-key="${key}" draggable="true" title="${escape(weapon.desc)}"${disabled(locked)}`) +
+    `<span class="cheat-level">` +
+    btn('cheat-level', '↓', 'ghost', `data-key="${key}" data-delta="-1" aria-label="降低 ${weapon.name} 等級"${disabled(locked || levelOf(key) <= 1)}`) +
+    `<output>LV ${levelOf(key)}</output>` +
+    btn('cheat-level', '↑', 'ghost', `data-key="${key}" data-delta="1" aria-label="提高 ${weapon.name} 等級"${disabled(locked || levelOf(key) >= MAX_WEAPON_LEVEL)}`) +
+    `</span></div>`).join('');
+  const gear = Object.entries(GEAR).map(([key, item]) => {
+    const count = p.gear.filter(entry => entry === key).length;
+    return `<div class="cheat-row"><span class="cheat-gear" title="${escape(item.desc)}"><b aria-hidden="true">${item.icon}</b> ${item.name}</span>
+      <span class="cheat-level">` +
+      btn('cheat-gear', '－', 'ghost', `data-key="${key}" data-delta="-1" aria-label="減少 ${item.name}"${disabled(locked || !count)}`) +
+      `<output>×${count}</output>` +
+      btn('cheat-gear', '＋', 'ghost', `data-key="${key}" data-delta="1" aria-label="增加 ${item.name}"${disabled(locked)}`) +
+      `</span></div>`;
+  }).join('');
+  const hint = locked ? '已準備，取消準備前無法更改。' :
+    pick?.type === 'weapon' ? '再點一個裝備格放入。' :
+    pick ? '點垃圾桶丟掉，或再選別的。' : '點武器再點裝備格，或直接拖放；點裝備格再點垃圾桶可丟棄。';
+  return `<div class="panel-title"><h2>作弊背包</h2>${btn('cheat-close', '✕', '', 'aria-label="關閉作弊背包"')}</div>
+    <div class="panel-body cheat-body">
+      <p class="hint">${hint}</p>
+      <div class="slots cheat-slots">${slots}</div>
+      ${btn('cheat-trash', '🗑 垃圾桶', 'cheat-trash', `title="把選取的武器丟掉，或把武器拖進來"${disabled(locked)}`)}
+      ${bag}
+      <h3>全部武器（取用不會減少）</h3>${weapons}
+      <h3>設備</h3>${gear}
+    </div>`;
+}

@@ -56,7 +56,7 @@ export class Battle {
       accel: profile.accel * (1 + count('springs') * .15), steer: profile.steer * (1 + count('drive') * .20),
       ...weaponModifiers(player, this.type === 'boss'),
       incoming: player.curses.includes('leak') ? 1.15 : 1,
-      revive: 0, shield: 0, stun: 0, removed: false,
+      revive: 0, shield: 0, stun: 0, removed: false, build: player.gear.join(),
     };
     if (this.type === 'boss') {
       if (player.blessing === 'repair') car.hp = Math.min(car.hp + 35, maxHp);
@@ -71,7 +71,8 @@ export class Battle {
     this.mines = this.mines.filter(mine => ids.has(mine.owner));
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
-      const changed = car && (car.kind !== player.car || player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
+      const changed = car && (car.kind !== player.car || car.build !== player.gear.join() ||
+        player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);

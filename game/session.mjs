@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, equipOverflow, makeRoute, pick, sample,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, equipOverflow, loadOverflow, makeRoute, pick, placeOverflow, sample,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -332,7 +332,10 @@ export class Session {
     }
     if (selected === 2) this.grant(player, pick(high, this.random));
     if (selected === 3) this.moreHealth(player, 20);
-    if (selected === 4) player.slots.find(Boolean).level++;
+    if (selected === 4) {
+      const weapon = player.slots.find(Boolean);
+      if (weapon) weapon.level++;
+    }
     if (selected === 5) {
       player.intel = true;
       player.blessing = pick(Object.keys(BLESSINGS), this.random);
@@ -385,6 +388,42 @@ export class Session {
       player.slots[equippedIndex] = player.slots[slot];
     }
     player.slots[slot] = item;
+    this.touch();
+  }
+
+  // 作弊背包：大廳（未準備）與地圖階段，只改自己的武器與設備。
+  cheat(player, phase, message) {
+    if (phase === 'lobby' ? player.ready : phase !== 'map') return;
+    if (message.type === 'cheatEquip') {
+      const { key, slot } = message;
+      if (!Object.hasOwn(WEAPONS, key) || !isSlot(slot)) return;
+      if (this.loadLimit && placeOverflow(player.car, player.slots, key, slot)) return;
+      const item = this.item(key);
+      item.level = Number.isInteger(message.level) ? clamp(message.level, 1, MAX_WEAPON_LEVEL) : 1;
+      if (player.slots[slot] && phase === 'map') player.bag.push(player.slots[slot]);
+      player.slots[slot] = item;
+    } else if (message.type === 'cheatTrash') {
+      const slot = player.slots.findIndex(item => item && item.id === message.id);
+      const bag = player.bag.findIndex(item => item.id === message.id);
+      if (slot >= 0) player.slots[slot] = null;
+      else if (bag >= 0) player.bag.splice(bag, 1);
+      else return;
+    } else if (message.type === 'cheatGear') {
+      const { key, delta } = message;
+      if (!Object.hasOwn(GEAR, key) || delta !== 1 && delta !== -1) return;
+      const health = key === 'plate' ? 24 : key === 'shell' ? 42 : 0;
+      if (delta === 1) {
+        player.gear.push(key);
+        this.moreHealth(player, health);
+      } else {
+        const index = player.gear.lastIndexOf(key);
+        if (index < 0) return;
+        player.gear.splice(index, 1);
+        player.bonusHp -= health;
+        player.hp = Math.max(1, Math.min(player.hp - health, CARS[player.car].hp + player.bonusHp));
+      }
+    } else return;
+    if (phase === 'lobby') this.lobbyBattle.syncTest(this.players);
     this.touch();
   }
 
@@ -455,27 +494,48 @@ export class Session {
       } else delete this.cursor[id];
       return;
     }
+    if (typeof message.type === 'string' && message.type.startsWith('cheat')) return this.cheat(player, phase, message);
     if (this.phase === 'lobby') {
-      if (message.type === 'autoFire' && message.id === player.starterItem.id) this.setAutoStarter(player, message.on);
+      if (message.type === 'autoFire') {
+        if (message.id === player.starterItem.id) this.setAutoStarter(player, message.on);
+        else if (!player.ready) {
+          this.setAutoFire(player, message.id, message.on);
+          this.lobbyBattle.syncTest(this.players);
+        }
+      }
       if (message.type === 'profile' && !player.ready && message.profile && typeof message.profile === 'object') {
         const profile = message.profile;
-        if (Object.hasOwn(CARS, profile.car)) player.car = profile.car;
+        // 只有換車、換起始武器或起始格時才重設武器格；改名、換色、切換自動開火不動作弊背包放的武器。
+        let reset = false;
+        if (Object.hasOwn(CARS, profile.car) && player.car !== profile.car) { player.car = profile.car; reset = true; }
         if (STARTERS.includes(profile.starter) && player.starter !== profile.starter) {
           player.starter = profile.starter;
           player.starterItem = this.starterItem(player);
+          reset = true;
         }
-        if (isSlot(profile.slot)) player.slot = profile.slot;
+        if (isSlot(profile.slot) && player.slot !== profile.slot) { player.slot = profile.slot; reset = true; }
         if (typeof profile.auto === 'boolean') player.autoStarter = player.starterItem.auto = profile.auto;
         if (shortText(profile.name, 16)) player.name = shortText(profile.name, 16);
         if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
-        player.slots.fill(null);
-        player.slots[player.slot] = player.starterItem;
-        player.hp = CARS[player.car].hp;
+        if (reset) {
+          player.slots.fill(null);
+          player.slots[player.slot] = player.starterItem;
+        }
+        player.hp = CARS[player.car].hp + player.bonusHp;
         this.lobbyBattle.syncTest(this.players);
         this.touch();
       }
       if (message.type === 'loadLimit' && id === 'host' && !player.ready && typeof message.on === 'boolean') {
         this.loadLimit = message.on;
+        // 作弊背包可能放出超載的配置；開啟限制時，超載的玩家重設為只剩起始武器。
+        if (message.on) {
+          for (const entry of this.players) {
+            if (!loadOverflow(entry.car, entry.slots)) continue;
+            entry.slots.fill(null);
+            entry.slots[entry.slot] = entry.starterItem;
+          }
+          this.lobbyBattle.syncTest(this.players);
+        }
         this.touch();
       }
       if (message.type === 'ready' && !player.ready) {

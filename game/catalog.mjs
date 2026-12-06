@@ -45,6 +45,13 @@ export function equipOverflow(car, slots, bag, id, slot) {
   return loadOverflow(car, next);
 }
 
+// 模擬把一件新的 key 武器放進 slot（原本在那格的會被換掉），回傳放入後超過容量的那一排。
+export function placeOverflow(car, slots, key, slot) {
+  const next = [...slots];
+  next[slot] = { key };
+  return loadOverflow(car, next);
+}
+
 export function canAutoFire(item) {
   return item != null && WEAPONS[item.key]?.ammo === undefined;
 }
