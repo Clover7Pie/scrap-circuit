@@ -177,6 +177,30 @@ test('武器按鍵對應獨立前後欄，轉向與起步倍率均為 3', () => 
   assert.equal(battle.shots.filter(shot => Math.cos(shot.angle) < 0).length, 5);
 });
 
+test('敵人不會生成在牆壁裡，也不會彼此重疊', () => {
+  const session = new Session(profile);
+  const players = [0, 1, 2, 3].map(i => ({ ...session.players[0], id: 'p' + i }));
+  const check = (battle, label) => {
+    const enemies = battle.cars.filter(car => car.team === 1);
+    for (const car of enemies) assert.ok(!battle.blocked(car.x, car.y, car.radius), `${label} ${car.kind} 在 (${car.x}, ${car.y}) 卡牆`);
+    enemies.forEach((a, i) => enemies.slice(i + 1).forEach(b =>
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, `${label} ${a.kind} 與 ${b.kind} 重疊`)));
+  };
+  for (let size = 1; size <= 4; size++) {
+    for (let floor = 1; floor <= 15; floor++) {
+      for (const type of ['battle', 'elite']) check(new Battle(players.slice(0, size), floor, type, 0, seeded(floor)), `${size} 人 ${floor} 層 ${type}`);
+    }
+    for (let boss = 0; boss < 3; boss++) check(new Battle(players.slice(0, size), 15, 'boss', boss, seeded(boss)), `${size} 人 BOSS ${boss}`);
+  }
+  const spider = new Battle(players.slice(0, 1), 15, 'boss', 2, seeded(3));
+  spider.started = 0;
+  for (let frame = 0; frame < 60 * 20; frame++) {
+    spider.cars.find(car => car.team === 0).hp = 999;
+    spider.step(1 / 60);
+    for (const car of spider.cars.filter(entry => entry.team === 1 && entry.hp > 0)) assert.ok(!spider.blocked(car.x, car.y, car.radius), `蛛后召喚的 ${car.kind} 卡牆`);
+  }
+});
+
 test('戰鬥中可以救援，單人倒下則結束', () => {
   const session = start(2);
   session.enter(session.route[3][0]);

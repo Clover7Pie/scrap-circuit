@@ -81,11 +81,28 @@ export class Battle {
   }
 
   enemy(kind, x, y, hp, color, radius = 19) {
+    [x, y] = this.openSpot(x, y, radius);
     return {
       id: 'e' + ++this.sequence, name: kind === 'dummy' ? '測試靶' : kind === 'turret' ? '發射靶' : '',
       kind, x, y, hp, maxHp: hp, color, radius, team: 1, angle: Math.PI,
       speed: 0, shield: 0, stun: 0, attack: .8 + this.random(), telegraph: 0, dash: 0,
     };
+  }
+
+  // 從指定位置往外一圈圈找，回傳最近一個不碰牆、也不和其他車重疊的位置。
+  openSpot(x, y, radius) {
+    const free = (px, py) => !this.blocked(px, py, radius + 4) &&
+      !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - px, car.y - py) < car.radius + radius + 4);
+    if (free(x, y)) return [x, y];
+    for (let ring = 8; ring <= 480; ring += 8) {
+      const steps = Math.max(8, Math.round(ring * TAU / 16));
+      for (let i = 0; i < steps; i++) {
+        const px = x + Math.cos(i * TAU / steps) * ring;
+        const py = y + Math.sin(i * TAU / steps) * ring;
+        if (free(px, py)) return [px, py];
+      }
+    }
+    return [x, y];
   }
 
   setInput(id, input) {
