@@ -65,9 +65,18 @@ function loadSection(p, keys, locked) {
     </div>`, 'load-panel', '<span>任選一格</span>');
 }
 
+function loadLimitRow(state) {
+  const p = state.self;
+  const label = '<span>配裝容量限制</span>';
+  if (p.id !== 'host') return `<div class="load-limit">${label}<strong>${state.loadLimit ? '開啟' : '關閉'}</strong></div>`;
+  return `<div class="load-limit">${label}` + btn('load-limit', state.loadLimit ? '開啟' : '關閉', 'load-toggle',
+    `aria-pressed="${state.loadLimit}" title="限制每排武器的佔格總和不超過車輛容量"${disabled(p.ready)}`) + '</div>';
+}
+
 function roomSection(state, room, ui) {
   const p = state.self;
   if (!room) return panel('進入攻塔', `<div class="panel-body">
+      ${loadLimitRow(state)}
       ${btn('solo', '單人開始遊戲　→', 'primary', disabled(ui.connecting))}
       <hr class="rule">
       <div class="subgrid"><label for="room-size">房間人數</label><select id="room-size"><option value="2"${ui.roomSize === 2 ? ' selected' : ''}>2 人</option><option value="3"${ui.roomSize === 3 ? ' selected' : ''}>3 人</option><option value="4"${ui.roomSize === 4 ? ' selected' : ''}>4 人</option></select></div>
@@ -82,6 +91,7 @@ function roomSection(state, room, ui) {
       const taken = state.players.some(player => player.id !== p.id && player.color === color);
       return btn('color', taken ? '⊘' : color === p.color ? '✓' : '', 'color-button' + (color === p.color ? ' active' : ''), `data-color="${color}" style="--dot:${color}" aria-label="${label}" title="${label}"${disabled(taken || p.ready)}`);
     }).join('')}</div>
+    ${loadLimitRow(state)}
     <div class="hint">${remaining > 0 ? '等待 ' + remaining + ' 位玩家加入。' : '全員準備後，3 秒後開始。'}</div>
     ${btn('ready', p.ready ? '已準備' : '準備開始', 'primary', disabled(p.ready))}
     ${btn('leave', '退出房間', 'ghost')}

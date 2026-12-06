@@ -1144,3 +1144,183 @@ test('踏板雷：通用彈藥包能補充，不能當起始武器，戰鬥 HUD 
   assert.match(hud(), /踏板雷<[\s\S]*?<small>8/);
   assert.equal(session.view('host').battle.mines.length, 1);
 });
+
+const equipped = (session, id = 'host') => session.view(id).self.slots.map(item => item?.key ?? null);
+function limitedMap(car, limit = true) {
+  const session = new Session({ ...profile, car }, 1, seeded(51));
+  if (limit) session.dispatch('host', { type: 'loadLimit', on: true });
+  session.dispatch('host', { type: 'ready' });
+  const player = session.players[0];
+  session.dispatch('host', { type: 'gift', id: player.options[0] });
+  if (player.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  assert.equal(session.phase, 'map');
+  return session;
+}
+function bagItem(session, key) {
+  const item = session.item(key);
+  session.players[0].bag.push(item);
+  return item;
+}
+const put = (session, key, slot) => {
+  const before = equipped(session).join();
+  session.dispatch('host', { type: 'equip', id: bagItem(session, key).id, slot });
+  return equipped(session).join() !== before;
+};
+
+test('配裝容量限制：新房間預設關閉，房主可以切換，所有人都看得到', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', profile);
+  assert.equal(session.view('host').loadLimit, false);
+  assert.equal(session.view('guest-1').loadLimit, false);
+  session.dispatch('host', { type: 'loadLimit', on: true });
+  assert.equal(session.view('host').loadLimit, true);
+  assert.equal(session.view('guest-1').loadLimit, true);
+  session.dispatch('host', { type: 'loadLimit', on: false });
+  assert.equal(session.view('guest-1').loadLimit, false);
+});
+
+test('配裝容量限制：隊員切換無效，非布林值無效', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', profile);
+  session.dispatch('guest-1', { type: 'loadLimit', on: true });
+  assert.equal(session.view('host').loadLimit, false);
+  session.dispatch('host', { type: 'loadLimit', on: 'yes' });
+  assert.equal(session.view('host').loadLimit, false);
+});
+
+test('配裝容量限制：房主準備後切換無效，開局後固定，回到大廳後保留', () => {
+  const session = new Session(profile, 1, seeded(51));
+  session.dispatch('host', { type: 'loadLimit', on: true });
+  session.dispatch('host', { type: 'ready' });
+  session.dispatch('host', { type: 'loadLimit', on: false });
+  assert.equal(session.view('host').loadLimit, true);
+  assert.notEqual(session.phase, 'lobby');
+  session.dispatch('host', { type: 'loadLimit', on: false });
+  assert.equal(session.view('host').loadLimit, true);
+  session.dispatch('host', { type: 'exit' });
+  assert.equal(session.phase, 'lobby');
+  assert.equal(session.view('host').loadLimit, true);
+  session.dispatch('host', { type: 'loadLimit', on: false });
+  assert.equal(session.view('host').loadLimit, false);
+});
+
+test('配裝容量限制：超過前排或後排容量的裝備被拒絕，剛好等於容量時接受', () => {
+  const session = limitedMap('dart');
+  assert.equal(put(session, 'arc', 0), true);
+  assert.equal(put(session, 'arc', 2), false);
+  assert.deepEqual(equipped(session), ['arc', 'rivet', null, null, null, null]);
+  assert.equal(put(session, 'arc', 3), true);
+  assert.equal(put(session, 'arc', 4), true);
+  assert.equal(put(session, 'arc', 5), false);
+  assert.deepEqual(equipped(session), ['arc', 'rivet', null, 'arc', 'arc', null]);
+});
+
+test('配裝容量限制：背包交換以交換後的總和判斷', () => {
+  const session = limitedMap('dart');
+  assert.equal(put(session, 'flare', 1), true);
+  assert.deepEqual(equipped(session), [null, 'flare', null, null, null, null]);
+  assert.equal(put(session, 'rivet', 0), false);
+  assert.equal(put(session, 'rotor', 1), true);
+  assert.equal(put(session, 'flare', 3), true);
+  assert.equal(put(session, 'rotor', 4), false);
+  assert.deepEqual(equipped(session), [null, 'rotor', null, 'flare', null, null]);
+});
+
+test('配裝容量限制：格子間移動與換排以移動後兩排的總和判斷', () => {
+  const session = limitedMap('dart');
+  const move = (slot, to) => {
+    const before = equipped(session).join();
+    session.dispatch('host', { type: 'equip', id: session.view('host').self.slots[slot].id, slot: to });
+    return equipped(session).join() !== before;
+  };
+  assert.equal(put(session, 'arc', 3), true);
+  assert.equal(put(session, 'arc', 4), true);
+  assert.equal(move(1, 5), false);
+  assert.equal(move(1, 3), true);
+  assert.deepEqual(equipped(session), [null, 'arc', null, 'rivet', 'arc', null]);
+  assert.equal(put(session, 'flare', 1), true);
+  assert.equal(move(1, 5), false);
+  assert.equal(move(1, 3), false);
+  assert.deepEqual(equipped(session), [null, 'flare', null, 'rivet', 'arc', null]);
+});
+
+test('配裝容量限制：關閉時同樣的操作一律接受', () => {
+  const session = limitedMap('dart', false);
+  assert.equal(put(session, 'flare', 0), true);
+  assert.equal(put(session, 'rotor', 2), true);
+  assert.equal(put(session, 'flare', 3), true);
+  assert.equal(put(session, 'rotor', 4), true);
+  assert.deepEqual(equipped(session), ['flare', 'rivet', 'rotor', 'flare', 'rotor', null]);
+  session.dispatch('host', { type: 'equip', id: session.view('host').self.slots[1].id, slot: 5 });
+  assert.deepEqual(equipped(session), ['flare', null, 'rotor', 'flare', 'rotor', 'rivet']);
+});
+
+test('配裝容量限制：背包裡的武器不算容量', () => {
+  const session = limitedMap('dart');
+  for (let i = 0; i < 6; i++) bagItem(session, 'flare');
+  assert.equal(put(session, 'arc', 0), true);
+  assert.equal(put(session, 'arc', 3), true);
+  assert.equal(put(session, 'arc', 4), true);
+});
+
+test('配裝容量限制：卸下武器不受影響，每台車都能把每件起始武器放進任何一格', async () => {
+  const { STARTERS } = await import('../game/catalog.mjs');
+  for (const car of Object.keys(CARS)) {
+    for (const starter of STARTERS) {
+      for (let slot = 0; slot < 6; slot++) {
+        const session = new Session({ ...profile, car, starter, slot }, 1, seeded(51));
+        session.dispatch('host', { type: 'loadLimit', on: true });
+        assert.equal(equipped(session)[slot], starter, `${car} ${starter} ${slot}`);
+      }
+    }
+  }
+  const session = limitedMap('dart');
+  assert.equal(put(session, 'flare', 1), true);
+  assert.equal(put(session, 'arc', 3), true);
+  session.dispatch('host', { type: 'unequip', slot: 1 });
+  assert.deepEqual(equipped(session), [null, null, null, 'arc', null, null]);
+});
+
+const loadToggle = html => html.match(/<button[^>]*data-act="load-limit"[^>]*>/)?.[0];
+
+test('大廳畫面：房主（含單人）有配裝容量限制開關並反映狀態，準備後停用', () => {
+  for (const room of ['', 'ROOM01']) {
+    const session = new Session(profile, 1, seeded(51));
+    const ui = uiFor();
+    let toggle = loadToggle(lobby(session.view('host'), room, ui));
+    assert.match(toggle, /aria-pressed="false"/);
+    assert.doesNotMatch(toggle, /disabled/);
+    assert.match(lobby(session.view('host'), room, ui), /配裝容量限制/);
+    session.dispatch('host', { type: 'loadLimit', on: true });
+    toggle = loadToggle(lobby(session.view('host'), room, ui));
+    assert.match(toggle, /aria-pressed="true"/);
+    session.dispatch('host', { type: 'ready' });
+    assert.match(loadToggle(lobby(session.view('host'), room, ui)), /disabled/);
+  }
+});
+
+test('大廳畫面：隊員只看到配裝容量限制的狀態文字，沒有開關', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', profile);
+  const ui = uiFor();
+  const html = () => lobby(session.view('guest-1'), 'ROOM01', ui);
+  assert.equal(loadToggle(html()), undefined);
+  assert.match(html(), /配裝容量限制<\/span><strong>關閉</);
+  session.dispatch('host', { type: 'loadLimit', on: true });
+  assert.equal(loadToggle(html()), undefined);
+  assert.match(html(), /配裝容量限制<\/span><strong>開啟</);
+});
+
+test('配裝容量的共用判斷：回報超過容量的是前排還是後排，並依武器佔格計算', async () => {
+  const { WEAPONS, equipOverflow, loadTotals } = await import('../game/catalog.mjs');
+  const sizes = Object.fromEntries(Object.entries(WEAPONS).map(([key, spec]) => [key, spec.size]));
+  assert.deepEqual(sizes, { rivet: 1, scatter: 1, arc: 1, flare: 2, rotor: 2, shield: 1, hound: 2, mine: 1 });
+  assert.deepEqual(['dart', 'axle', 'ram'].map(car => [CARS[car].front, CARS[car].rear]), [[2, 2], [3, 2], [3, 3]]);
+  const item = (id, key, level = 1) => ({ id, key, level });
+  const slots = [item(1, 'flare', 5), null, null, item(2, 'rivet'), null, null];
+  assert.deepEqual(loadTotals(slots), { front: 2, rear: 1 });
+  assert.equal(equipOverflow('dart', slots, [item(3, 'arc')], 3, 1), 'front');
+  assert.equal(equipOverflow('axle', slots, [item(3, 'arc')], 3, 1), null);
+  assert.equal(equipOverflow('dart', slots, [item(3, 'hound')], 3, 4), 'rear');
+  assert.equal(equipOverflow('dart', slots, [item(3, 'hound')], 3, 3), null);
+});

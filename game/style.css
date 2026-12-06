@@ -103,6 +103,9 @@ h3 { font-size: .94rem; }
 .join-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .34rem; }
 .join-row input { text-transform: uppercase; letter-spacing: .14em; }
 .subgrid { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .5rem; }
+.load-limit { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .8rem; }
+.load-limit strong { color: var(--mute); }
+.load-toggle[aria-pressed=true] { background: #30372a; color: var(--green); }
 .rule { border: none; border-top: 1px solid var(--line); width: 100%; margin: .27rem 0; }
 .hint { color: var(--mute); font-size: .77rem; line-height: 1.55; }
 .invite { display: flex; align-items: center; justify-content: space-between; gap: .35rem; padding: .4rem .5rem; border: 1px dashed #525d43; border-radius: 4px; }

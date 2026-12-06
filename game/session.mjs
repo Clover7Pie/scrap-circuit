@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, makeRoute, pick, sample,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, equipOverflow, makeRoute, pick, sample,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -29,6 +29,7 @@ export class Session {
     this.serial = 0;
     this.countdown = 0;
     this.refillCarry = 0;
+    this.loadLimit = false;
     this.lobbyBattle = new Battle([], 1, 'test', 0, random);
     this.mapBattle = null;
     this.join('host', profile);
@@ -351,6 +352,7 @@ export class Session {
     const equippedIndex = player.slots.findIndex(item => item?.id === id);
     const item = bagIndex >= 0 ? player.bag[bagIndex] : player.slots[equippedIndex];
     if (!item) return;
+    if (this.loadLimit && equipOverflow(player.car, player.slots, player.bag, id, slot)) return;
     if (bagIndex >= 0) {
       player.bag.splice(bagIndex, 1);
       if (player.slots[slot]) player.bag.push(player.slots[slot]);
@@ -443,6 +445,10 @@ export class Session {
         this.lobbyBattle.syncTest(this.players);
         this.touch();
       }
+      if (message.type === 'loadLimit' && id === 'host' && !player.ready && typeof message.on === 'boolean') {
+        this.loadLimit = message.on;
+        this.touch();
+      }
       if (message.type === 'ready' && !player.ready) {
         player.ready = true;
         if (this.players.length === this.capacity && this.players.every(entry => entry.ready)) {
@@ -504,7 +510,7 @@ export class Session {
     const phase = this.phaseFor(self);
     return {
       phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
-      layer: this.layer, capacity: this.capacity, countdown: this.countdown,
+      layer: this.layer, capacity: this.capacity, loadLimit: this.loadLimit, countdown: this.countdown,
       players: this.players.map(({ id, name, color, ready, connected, done, car }) => ({ id, name, color, ready, connected, done, car })),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,

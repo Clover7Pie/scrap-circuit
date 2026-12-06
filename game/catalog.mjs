@@ -4,26 +4,46 @@
 ];
 
 export const CARS = {
-  dart: { name: '飛針', role: '輕型', spec: '快速起步，善於閃過追擊。', hp: 82, speed: 260, accel: 720, steer: 4.2, color: '#a9db79' },
-  axle: { name: '鐵軸', role: '中型', spec: '兼顧護甲及機動。', hp: 116, speed: 232, accel: 420, steer: 2.7, color: '#e4a469' },
-  ram: { name: '鉚牛', role: '重型', spec: '厚實耐撞，適合守住隊友。', hp: 157, speed: 202, accel: 240, steer: 1.4, color: '#93bcd3' },
+  dart: { name: '飛針', role: '輕型', spec: '快速起步，善於閃過追擊。', front: 2, rear: 2, hp: 82, speed: 260, accel: 720, steer: 4.2, color: '#a9db79' },
+  axle: { name: '鐵軸', role: '中型', spec: '兼顧護甲及機動。', front: 3, rear: 2, hp: 116, speed: 232, accel: 420, steer: 2.7, color: '#e4a469' },
+  ram: { name: '鉚牛', role: '重型', spec: '厚實耐撞，適合守住隊友。', front: 3, rear: 3, hp: 157, speed: 202, accel: 240, steer: 1.4, color: '#93bcd3' },
 };
 
 export const WEAPONS = {
-  rivet: { name: '鉚釘槍', grade: '基礎', desc: '可長按連射，射速快。', damage: 14, delay: .19, speed: 700, color: '#f9ce78', mode: 'auto' },
-  scatter: { name: '散片砲', grade: '基礎', desc: '扇形發射五枚碎片，適合近距離。', damage: 9, delay: .56, speed: 570, color: '#ffd995', mode: 'spread' },
-  arc: { name: '電弧頭', grade: '基礎', desc: '近距離放電，可掃過數輛敵車。', damage: 30, delay: .44, speed: 0, color: '#b7f5ff', mode: 'arc' },
-  flare: { name: '熔炬彈', grade: '重型', desc: '撞上敵車時爆開，傷及附近敵人。', damage: 56, delay: .85, speed: 375, color: '#ff8b6c', mode: 'blast', ammo: 10 },
-  rotor: { name: '飛輪刃', grade: '重型', desc: '發射穿透敵車的飛輪。', damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13 },
-  shield: { name: '偏轉護罩', grade: '重型', desc: '短暫吸收大部分傷害。', damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8 },
-  hound: { name: '獵犬錐', grade: '重型', desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。', damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
-  mine: { name: '踏板雷', grade: '重型', desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。', damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10 },
+  rivet: { name: '鉚釘槍', grade: '基礎', size: 1, desc: '可長按連射，射速快。', damage: 14, delay: .19, speed: 700, color: '#f9ce78', mode: 'auto' },
+  scatter: { name: '散片砲', grade: '基礎', size: 1, desc: '扇形發射五枚碎片，適合近距離。', damage: 9, delay: .56, speed: 570, color: '#ffd995', mode: 'spread' },
+  arc: { name: '電弧頭', grade: '基礎', size: 1, desc: '近距離放電，可掃過數輛敵車。', damage: 30, delay: .44, speed: 0, color: '#b7f5ff', mode: 'arc' },
+  flare: { name: '熔炬彈', grade: '重型', size: 2, desc: '撞上敵車時爆開，傷及附近敵人。', damage: 56, delay: .85, speed: 375, color: '#ff8b6c', mode: 'blast', ammo: 10 },
+  rotor: { name: '飛輪刃', grade: '重型', size: 2, desc: '發射穿透敵車的飛輪。', damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13 },
+  shield: { name: '偏轉護罩', grade: '重型', size: 1, desc: '短暫吸收大部分傷害。', damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8 },
+  hound: { name: '獵犬錐', grade: '重型', size: 2, desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。', damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
+  mine: { name: '踏板雷', grade: '重型', size: 1, desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。', damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10 },
 };
 
 export const STARTERS = ['rivet', 'scatter', 'arc'];
 export const AMMO_PACK_ROUNDS = 6;
 export const AMMO_REWARD_PACKS = 2;
 export const MAX_WEAPON_LEVEL = 5;
+
+export function loadTotals(slots) {
+  const sum = cells => cells.reduce((total, item) => total + (item ? WEAPONS[item.key].size : 0), 0);
+  return { front: sum(slots.slice(0, 3)), rear: sum(slots.slice(3, 6)) };
+}
+
+// 回傳超過容量的那一排（'front' 或 'rear'），裝得下則回傳 null。
+export function loadOverflow(car, slots) {
+  const totals = loadTotals(slots);
+  return totals.front > CARS[car].front ? 'front' : totals.rear > CARS[car].rear ? 'rear' : null;
+}
+
+// 模擬把 id 這件武器（在背包或格子裡）放進 slot，回傳放入後超過容量的那一排。
+export function equipOverflow(car, slots, bag, id, slot) {
+  const item = bag.find(entry => entry.id === id) ?? slots.find(entry => entry?.id === id);
+  if (!item) return null;
+  const next = slots.map(entry => entry?.id === id ? slots[slot] : entry);
+  next[slot] = item;
+  return loadOverflow(car, next);
+}
 
 export function canAutoFire(item) {
   return item != null && WEAPONS[item.key]?.ammo === undefined;

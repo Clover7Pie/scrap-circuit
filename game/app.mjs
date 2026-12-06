@@ -1,4 +1,4 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, SLOTS, WEAPONS, clamp, equipOverflow } from './catalog.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
@@ -122,6 +122,12 @@ function notify(message) {
   toast.hidden = false;
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => { toast.hidden = true; }, 3100);
+}
+
+function equip(id, slot) {
+  const over = state.loadLimit && equipOverflow(state.self.car, state.self.slots, state.self.bag, id, slot);
+  if (over) return notify(over === 'front' ? '前排容量不足' : '後排容量不足');
+  send({ type: 'equip', id, slot });
 }
 
 function sound(frequency, duration, volume = .17, form = 'triangle') {
@@ -500,6 +506,7 @@ function actions(button) {
     case 'starter': return updateProfile({ starter: button.dataset.key });
     case 'start-slot': return updateProfile({ slot: Number(button.dataset.index) });
     case 'color': return updateProfile({ color: button.dataset.color });
+    case 'load-limit': return send({ type: 'loadLimit', on: button.getAttribute('aria-pressed') !== 'true' });
     case 'solo': return send({ type: 'ready' });
     case 'host': return createRoom();
     case 'copy': return copyCode();
@@ -527,7 +534,7 @@ function actions(button) {
       const item = state.self.slots[slot];
       ui.selectedAmmo = null;
       if (ui.selected && item?.id !== ui.selected) {
-        send({ type: 'equip', id: ui.selected, slot });
+        equip(ui.selected, slot);
         ui.selected = null;
       } else ui.selected = ui.selected === item?.id ? null : item?.id;
       return render(true);
@@ -872,7 +879,7 @@ root.addEventListener('drop', event => {
   const target = event.target.closest('[data-act="run-slot"]');
   if (!target || state.phase !== 'map') return;
   event.preventDefault();
-  send({ type: 'equip', id: Number(event.dataTransfer.getData('text/plain')), slot: Number(target.dataset.index) });
+  equip(Number(event.dataTransfer.getData('text/plain')), Number(target.dataset.index));
 });
 
 function localInput() {
