@@ -79,9 +79,16 @@ h3 { font-size: .94rem; }
 .weapon-list { display: grid; gap: .33rem; }
 .weapon-list button, .bag-item { text-align: left; display: flex; justify-content: space-between; align-items: center; gap: .55rem; padding: .45rem .58rem; }
 .weapon-list small, .bag-item small { color: var(--mute); font-size: .68rem; }
-.ammo-pack { border-style: dashed; }
-.ammo-pack.active { border-color: var(--green); }
-.ammo-targets { display: grid; gap: .3rem; margin: -.1rem 0 .1rem .6rem; padding-left: .5rem; border-left: 2px solid var(--green); }
+.bag-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .36rem; }
+.bag-cell { position: relative; display: grid; place-items: center; min-height: 3.18rem; padding: .25rem; }
+.bag-icon { display: block; }
+.bag-badge { position: absolute; right: .28rem; bottom: .16rem; font: 700 .68rem var(--mono); color: var(--paper); }
+.bag-empty { border: 1px dashed var(--line); border-radius: 3px; background: transparent; }
+.bag-cell[aria-disabled=true] { opacity: .52; cursor: default; }
+.bag-cell[aria-disabled=true]:hover { border-color: var(--line); background: #262a25; }
+.ammo-cell { border-style: dashed; }
+.ammo-dialog { width: min(24rem, calc(100vw - 1.6rem)); }
+.ammo-dialog .panel-body { display: grid; gap: .4rem; }
 .ammo-target { min-width: 0; }
 .ammo-target > span { display: grid; gap: .1rem; }
 .route-wait { margin: 0; padding: .4rem .65rem; border-bottom: 1px solid var(--line); background: var(--faint); }
@@ -110,7 +117,9 @@ h3 { font-size: .94rem; }
 .rule { border: none; border-top: 1px solid var(--line); width: 100%; margin: .27rem 0; }
 .hint { color: var(--mute); font-size: .77rem; line-height: 1.55; }
 .invite { display: flex; align-items: center; justify-content: space-between; gap: .35rem; padding: .4rem .5rem; border: 1px dashed #525d43; border-radius: 4px; }
-.invite strong { font: 800 1.15rem var(--mono); color: var(--green); letter-spacing: .16em; }
+.invite-code { padding: 0; border: 0; border-bottom: 1px dashed var(--green); border-radius: 0; background: none; font: inherit; color: var(--green); }
+.invite .invite-code { font: 800 1.15rem var(--mono); letter-spacing: .16em; }
+.invite-code:hover:not(:disabled) { background: none; border-color: var(--green); color: #e6f2b3; }
 .player-list { display: grid; gap: .5rem; padding: .15rem 0; }
 .player-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: center; font-size: .84rem; }
 .player-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

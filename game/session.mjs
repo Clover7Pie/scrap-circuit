@@ -77,7 +77,7 @@ export class Session {
       id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: CARS[car].hp, bonusHp: 0, gear: [], curses: [],
-      slots: Array(6).fill(null), bag: [], ammoPacks: [], options: [], done: false,
+      slots: Array(6).fill(null), bag: [], ammo: 0, options: [], done: false,
       intel: false, blessing: null, autoStarter: profile.auto !== false,
     };
     player.starterItem = this.starterItem(player);
@@ -174,7 +174,7 @@ export class Session {
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: CARS[player.car].hp, bonusHp: 0, gear: [], curses: [],
-        bag: [], ammoPacks: [], options: [], done: false, intel: false, blessing: null,
+        bag: [], ammo: 0, options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
       player.starterItem = this.starterItem(player);
@@ -285,19 +285,17 @@ export class Session {
 
   supply(player) {
     for (let index = 0; index < AMMO_REWARD_PACKS; index++) {
-      player.ammoPacks.push({ id: ++this.serial, rounds: AMMO_PACK_ROUNDS });
+      player.ammo += AMMO_PACK_ROUNDS;
     }
   }
 
-  useAmmo(player, packId, weaponId) {
-    const packIndex = player.ammoPacks.findIndex(pack => pack.id === packId);
+  // 通用彈藥合成單一總量：補給量取總量與武器缺口的較小值，用完歸零。
+  useAmmo(player, weaponId) {
     const weapon = [...player.slots, ...player.bag].find(item => item?.id === weaponId);
-    if (packIndex === -1 || !canRefillWeapon(weapon)) return;
-    const pack = player.ammoPacks[packIndex];
-    const rounds = Math.min(pack.rounds, WEAPONS[weapon.key].ammo - weapon.ammo);
+    if (!player.ammo || !canRefillWeapon(weapon)) return;
+    const rounds = Math.min(player.ammo, WEAPONS[weapon.key].ammo - weapon.ammo);
     weapon.ammo += rounds;
-    pack.rounds -= rounds;
-    if (!pack.rounds) player.ammoPacks.splice(packIndex, 1);
+    player.ammo -= rounds;
     this.touch();
   }
 
@@ -556,7 +554,7 @@ export class Session {
         else this.touch();
       }
       if (message.type === 'equip') this.equip(player, message.id, message.slot);
-      if (message.type === 'useAmmo') this.useAmmo(player, message.pack, message.weapon);
+      if (message.type === 'useAmmo') this.useAmmo(player, message.weapon);
       if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] && player.slots.filter(Boolean).length > 1) {
         player.bag.push(player.slots[message.slot]);
         player.slots[message.slot] = null;

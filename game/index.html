@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-icon" aria-hidden="true">▰</span><div>廢鐵戰鬥車<small>SCRAP CIRCUIT · <span id="game-version">v0.4.5</span></small></div></div>
+    <div class="brand"><span class="brand-icon" aria-hidden="true">▰</span><div>廢鐵戰鬥車<small>SCRAP CIRCUIT · <span id="game-version">v0.4.6</span></small></div></div>
     <div id="top-middle" class="top-middle"></div>
     <div class="top-actions"><button id="top-cheat" type="button" hidden>作弊背包</button><button id="top-quick" type="button" hidden>快捷訊息</button><button id="top-settings" type="button" aria-label="遊戲設定">⚙ <span>設定</span><kbd>ESC</kbd></button></div>
   </header>
@@ -18,6 +18,7 @@
   <div id="item-tooltip" class="item-tooltip" role="tooltip" hidden></div>
   <div id="toast"class="toast" role="status" aria-live="polite" hidden></div>
   <div id="pause-layer" class="pause-layer" hidden></div>
+  <dialog id="ammo-dialog" class="ammo-dialog" aria-labelledby="ammo-title"></dialog>
   <div id="quick-menu" class="quick-menu" hidden></div>
   <dialog id="settings" aria-labelledby="settings-title">
     <section class="dialog-shell">
@@ -29,7 +30,7 @@
     // 每個程式檔的網址都帶上版本號，換版本時瀏覽器一定會重新下載，不會混用快取裡的舊檔。
     (() => {
       const version = document.getElementById('game-version').textContent.trim();
-      const files = ['app', 'battle', 'catalog', 'network', 'paint', 'session', 'ui'];
+      const files = ['app', 'battle', 'catalog', 'icons', 'network', 'paint', 'session', 'ui'];
       const map = document.createElement('script');
       map.type = 'importmap';
       map.textContent = JSON.stringify({ imports: Object.fromEntries(files.map(name => [`./${name}.mjs`, `./${name}.mjs?v=${version}`])) });

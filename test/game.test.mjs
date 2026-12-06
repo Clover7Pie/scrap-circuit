@@ -4,14 +4,14 @@ import { Battle } from '../game/battle.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, MAX_WEAPON_LEVEL, WEAPONS, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
-import { battleHUD, campaign, cheatPanel, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
+import { ammoDialog, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
 const ownShots = view => view.battle.shots.filter(shot => shot.mode !== 'enemy');
 const uiFor = () => ({
   config: { mode: 'keys', volume: .3, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
-  selected: null, selectedAmmo: null, eraser: false,
+  selected: null, ammoOpen: false, eraser: false,
 });
 const autoToggle = (html, id) => html.match(new RegExp(`data-act="auto-fire" data-id="${id}"[^>]*aria-pressed="(true|false)"`))?.[1];
 function seeded(seed) {
@@ -294,44 +294,137 @@ test('戰鬥中可以救援，單人倒下則結束', () => {
 });
 
 
-test('通用彈藥包：補到上限、補不滿時留包，戰鬥中不能使用', () => {
+test('通用彈藥：多包自動併成一個總量，補到上限、用完歸零，戰鬥中不能使用', () => {
   const session = start();
   const player = session.players[0];
   session.supply(player);
-  assert.equal(player.ammoPacks.length, 2);
-  assert.ok(player.ammoPacks.every(pack => pack.rounds === 6));
-  const [first, second] = player.ammoPacks;
+  assert.equal(player.ammo, 12);
+  session.supply(player);
+  assert.equal(player.ammo, 24);
+  player.ammo = 12;
 
   const flare = session.item('flare');
   flare.ammo = 7;
   player.bag.push(flare);
-  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: flare.id });
+  session.dispatch('host', { type: 'useAmmo', weapon: flare.id });
   assert.equal(flare.ammo, 10);
-  assert.equal(first.rounds, 3);
-  assert.deepEqual(player.ammoPacks.map(pack => pack.id), [first.id, second.id]);
+  assert.equal(player.ammo, 9);
 
-  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: flare.id });
+  session.dispatch('host', { type: 'useAmmo', weapon: flare.id });
   assert.equal(flare.ammo, 10);
-  assert.equal(first.rounds, 3);
+  assert.equal(player.ammo, 9);
 
   const rotor = session.item('rotor');
   rotor.ammo = 0;
   player.bag.push(rotor);
-  session.dispatch('host', { type: 'useAmmo', pack: first.id, weapon: rotor.id });
-  assert.equal(rotor.ammo, 3);
-  assert.deepEqual(player.ammoPacks.map(pack => pack.id), [second.id]);
+  session.dispatch('host', { type: 'useAmmo', weapon: rotor.id });
+  assert.equal(rotor.ammo, 9);
+  assert.equal(player.ammo, 0);
 
+  session.supply(player);
   const starter = player.slots.find(Boolean);
-  session.dispatch('host', { type: 'useAmmo', pack: second.id, weapon: starter.id });
-  assert.equal(player.ammoPacks.length, 1);
-  assert.equal(second.rounds, 6);
+  session.dispatch('host', { type: 'useAmmo', weapon: starter.id });
+  assert.equal(player.ammo, 12);
 
   session.enter(session.route[3][0]);
   assert.equal(session.phase, 'battle');
   rotor.ammo = 0;
-  session.dispatch('host', { type: 'useAmmo', pack: second.id, weapon: rotor.id });
+  session.dispatch('host', { type: 'useAmmo', weapon: rotor.id });
   assert.equal(rotor.ammo, 0);
-  assert.equal(second.rounds, 6);
+  assert.equal(player.ammo, 12);
+});
+
+function bagOf(session) {
+  const player = session.players[0];
+  player.bag.length = 0;
+  player.ammo = 0;
+  const html = () => campaign(session.view('host'), '', uiFor());
+  const grid = () => html().match(/<div class="bag-grid"[^>]*>([\s\S]*?)<\/div>/)[1];
+  const cells = () => grid().match(/<(?:button|span)[^>]*class="[^"]*\bbag-cell\b[\s\S]*?<\/(?:button|span)>/g) ?? [];
+  return { player, html, cells };
+}
+
+test('背包：格狀排列，空背包也有一排三格，滿了就多一排', () => {
+  const session = start();
+  const { player, cells } = bagOf(session);
+  assert.equal(cells().length, 3);
+  assert.ok(cells().every(cell => cell.includes('bag-empty')));
+  for (const key of ['flare', 'rotor', 'shield']) player.bag.push(session.item(key));
+  assert.equal(cells().length, 3);
+  assert.ok(cells().every(cell => !cell.includes('bag-empty')));
+  player.bag.push(session.item('hound'));
+  assert.equal(cells().length, 6);
+  assert.equal(cells().filter(cell => cell.includes('bag-empty')).length, 2);
+});
+
+test('背包：武器格只有圖示，名稱在 aria-label，等級大於 1 才有「＋N」，每種武器都有圖示', () => {
+  const session = start();
+  const { player, cells } = bagOf(session);
+  for (const key of Object.keys(WEAPONS)) player.bag.push(session.item(key));
+  const hound = player.bag.find(item => item.key === 'hound');
+  hound.level = 3;
+  const all = cells();
+  assert.equal(all.filter(cell => cell.includes('<svg')).length, Object.keys(WEAPONS).length);
+  const cell = all.find(entry => entry.includes('獵犬錐'));
+  assert.match(cell, /aria-label="獵犬錐 ＋2"/);
+  assert.match(cell, new RegExp(`data-tooltip="weapon" data-item="${hound.id}"`));
+  assert.match(cell, /draggable="true"/);
+  assert.doesNotMatch(cell, />\s*獵犬錐\s*</);
+  assert.match(cell, /＋2<\/small>/);
+  assert.equal(all.filter(entry => entry.includes('＋')).length, 1);
+});
+
+test('背包：通用彈藥永遠只佔最後一格，圖示加「×總發數」', () => {
+  const session = start();
+  const { player, cells } = bagOf(session);
+  player.bag.push(session.item('flare'));
+  session.supply(player);
+  session.supply(player);
+  const all = cells();
+  assert.equal(all.filter(cell => cell.includes('data-act="ammo-open"')).length, 1);
+  const ammo = all.find(cell => cell.includes('data-act="ammo-open"'));
+  assert.equal(all.indexOf(ammo), 1);
+  assert.match(ammo, /<svg/);
+  assert.match(ammo, /×24<\/small>/);
+  assert.match(ammo, /aria-label="通用彈藥 ×24"/);
+  assert.match(ammo, /data-tooltip="ammo"/);
+});
+
+test('提示：通用彈藥顯示總發數與用法', () => {
+  const session = start();
+  const player = session.players[0];
+  player.ammo = 12;
+  const html = itemTooltip(session.view('host'), { dataset: { tooltip: 'ammo' } });
+  assert.match(html, /通用彈藥/);
+  assert.match(html, /共 12 發/);
+  assert.match(html, /點擊選擇要補給的武器/);
+});
+
+test('補給對話框：列出缺彈的武器，彈藥用完或沒有可補的武器就是空的', () => {
+  const session = start();
+  const { player } = bagOf(session);
+  const view = () => session.view('host');
+  assert.equal(ammoDialog(view()), '');
+  player.ammo = 12;
+  assert.equal(ammoDialog(view()), '');
+  const flare = session.item('flare');
+  flare.ammo = 7;
+  player.bag.push(flare);
+  const html = ammoDialog(view());
+  assert.match(html, /選擇要補給的武器/);
+  assert.match(html, new RegExp(`data-act="ammo-target"[^>]*data-item="${flare.id}"`));
+  assert.match(html, /7\/10 ＋3/);
+  assert.match(html, /data-act="ammo-close"/);
+  assert.match(html, /共 12 發/);
+  player.ammo = 0;
+  assert.equal(ammoDialog(view()), '');
+});
+
+test('邀請碼：大廳與斷線提示的邀請碼是點擊即複製的按鈕', () => {
+  assert.match(inviteCode('ROOM01'), /<button type="button" class="invite-code" data-act="copy" title="點擊複製">ROOM01<\/button>/);
+  const session = new Session(profile, 2, seeded(51));
+  const html = lobby(session.view('host'), 'ROOM01', uiFor());
+  assert.match(html, /class="invite-code" data-act="copy"[^>]*>ROOM01</);
 });
 
 test('選完的玩家在地圖等待，可先使用彈藥包與選路', () => {
@@ -355,8 +448,8 @@ test('選完的玩家在地圖等待，可先使用彈藥包與選路', () => {
   const weapon = session.item('rotor');
   weapon.ammo = 0;
   host.bag.push(weapon);
-  session.dispatch('host', { type: 'useAmmo', pack: host.ammoPacks[0].id, weapon: weapon.id });
-  assert.equal(weapon.ammo, 6);
+  session.dispatch('host', { type: 'useAmmo', weapon: weapon.id });
+  assert.equal(weapon.ammo, 12);
   const next = session.current.links[0];
   session.dispatch('host', { type: 'chooseNode', id: next });
   assert.equal(session.votes.host, next);
@@ -987,13 +1080,13 @@ test('獵犬錐：通用彈藥包能補充，試車場試射不扣真實彈藥',
   hound.ammo = 4;
   player.bag.push(hound);
   session.supply(player);
-  session.dispatch('host', { type: 'useAmmo', pack: player.ammoPacks[0].id, weapon: hound.id });
-  assert.equal(hound.ammo, 10);
+  session.dispatch('host', { type: 'useAmmo', weapon: hound.id });
+  assert.equal(hound.ammo, 12);
   session.dispatch('host', { type: 'equip', id: hound.id, slot: 0 });
   session.dispatch('host', { ...neutralInput, press: 1 });
   frames(session, 1);
   assert.equal(ownCar(session).guns[0].ammo, 11);
-  assert.equal(hound.ammo, 10);
+  assert.equal(hound.ammo, 12);
 });
 
 test('獵犬錐：不能當起始武器', async () => {
@@ -1245,17 +1338,17 @@ test('踏板雷：通用彈藥包能補充，不能當起始武器，戰鬥 HUD 
   mine.ammo = 3;
   player.bag.push(mine);
   session.supply(player);
-  session.dispatch('host', { type: 'useAmmo', pack: player.ammoPacks[0].id, weapon: mine.id });
-  assert.equal(mine.ammo, 9);
+  session.dispatch('host', { type: 'useAmmo', weapon: mine.id });
+  assert.equal(mine.ammo, 10);
   player.slots[4] = mine;
   session.dispatch('host', { type: 'autoFire', id: player.slots[1].id, on: false });
   fight(session);
   const hud = () => battleHUD(session.view('host'), uiFor().config.keys.keys.slots);
-  assert.match(hud(), /踏板雷<[\s\S]*?<small>9/);
+  assert.match(hud(), /踏板雷<[\s\S]*?<small>10/);
   assert.equal(autoToggle(hud(), mine.id), undefined);
   session.dispatch('host', { ...neutralInput, press: 1 << 4 });
   frames(session, 1);
-  assert.match(hud(), /踏板雷<[\s\S]*?<small>8/);
+  assert.match(hud(), /踏板雷<[\s\S]*?<small>9/);
   assert.equal(session.view('host').battle.mines.length, 1);
 });
 

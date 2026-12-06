@@ -2,11 +2,12 @@
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
-import { $, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
+import { $, ammoDialog, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, inviteCode, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
 const dialog = $('#settings');
+const ammoBox = $('#ammo-dialog');
 const quickMenu = $('#quick-menu');
 const tip = $('#item-tooltip');
 let tipQuery = '';
@@ -42,7 +43,7 @@ const underPointer = target => {
 
 function refreshTip() {
   if (!tipQuery) return;
-  const targets = dialog.open ? [] : [...root.querySelectorAll(tipQuery)];
+  const targets = dialog.open || ammoBox.open ? [] : [...root.querySelectorAll(tipQuery)];
   const target = targets.find(tipByFocus ? entry => entry === document.activeElement : underPointer);
   if (target) showTip(target, tipByFocus);
   else hideTip();
@@ -70,9 +71,10 @@ function readSettings() {
 }
 
 const { config, profile } = readSettings();
-const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false, chatDraft: '',
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, ammoOpen: false, eraser: false, chatDraft: '',
   cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null };
 let cheatHtml = '';
+let ammoShown = '';
 let session = new Session(profile);
 let state = session.view('host');
 let host = null;
@@ -216,7 +218,7 @@ function leave(message = '') {
   waitingLink = false;
   ui.connecting = false;
   ui.selected = null;
-  ui.selectedAmmo = null;
+  ui.ammoOpen = false;
   ui.chatDraft = '';
   if ($('#chat-input')) $('#chat-input').value = '';
   mapOffset = null;
@@ -263,7 +265,7 @@ function render(force = false) {
   if (changed) {
     pointer = null;
     ui.selected = null;
-    ui.selectedAmmo = null;
+    ui.ammoOpen = false;
     ui.cheatPick = null;
     routePointer = null;
     routeDraft = null;
@@ -281,6 +283,7 @@ function render(force = false) {
   $('#top-quick').hidden = state.phase === 'lobby' || state.phase === 'end' || !room;
   document.body.dataset.phase = state.phase;
   renderCheat();
+  renderAmmo();
   displayedPhase = state.phase;
   displayedRevision = state.revision;
   selectedRoom = room;
@@ -310,6 +313,24 @@ function render(force = false) {
   refreshTip();
 }
 
+// 通用彈藥補給對話框：地圖階段、還有彈藥、還有可補的武器時才開；補完一把後保持開著，沒得補就自動關。
+function renderAmmo() {
+  const html = ui.ammoOpen && state.phase === 'map' ? ammoDialog(state) : '';
+  if (!html) {
+    ui.ammoOpen = false;
+    if (ammoBox.open) ammoBox.close();
+    return;
+  }
+  if (ammoShown !== html) {
+    // 重建內容會弄丟焦點：補給後讓焦點留在同一把武器，那把補滿而消失時就落到第一個按鈕。
+    const focused = ammoBox.contains(document.activeElement) ? document.activeElement.dataset.item : null;
+    ammoBox.innerHTML = html;
+    ammoShown = html;
+    if (focused !== null) (ammoBox.querySelector(`[data-item="${focused}"]`) ?? ammoBox.querySelector('button'))?.focus({ preventScroll: true });
+  }
+  if (!ammoBox.open) { hideTip(); ammoBox.showModal(); }
+}
+
 function renderPause() {
   const layer = $('#pause-layer');
   const paused = state.paused || waitingLink;
@@ -319,7 +340,7 @@ function renderPause() {
   if (waitingLink) {
     if (endWaitDisplay === 'reconnecting') return;
     endWaitDisplay = 'reconnecting';
-    layer.innerHTML = '<section class="panel"><div class="panel-title"><h2>正嘗試重新連線</h2></div><div class="panel-body"><p>正在使用原邀請碼 ' + room + ' 恢復連線。</p><button type="button" class="ghost" data-act="leave">返回車庫</button></div></section>';
+    layer.innerHTML = '<section class="panel"><div class="panel-title"><h2>正嘗試重新連線</h2></div><div class="panel-body"><p>正在使用原邀請碼 ' + inviteCode(room) + ' 恢復連線。</p><button type="button" class="ghost" data-act="leave">返回車庫</button></div></section>';
     return;
   }
   const absent = state.players.filter(player => !player.connected);
@@ -336,8 +357,8 @@ function renderPause() {
   endWaitDisplay = stamp;
   const names = list => list.map(player => escape(player.name)).join('、');
   layer.innerHTML = `<section class="panel" aria-label="斷線投票"><div class="panel-title"><h2>是否結束等待？</h2></div><div class="panel-body">
-    ${closed.length ? `<p>${names(closed)}已斷線，可用原邀請碼 ${room} 重連。</p>` : ''}
-    ${taken.length ? `<p>${names(taken)}的席位開放中，任何人用邀請碼 ${room} 加入即可接手。</p>` : ''}
+    ${closed.length ? `<p>${names(closed)}已斷線，可用原邀請碼 ${inviteCode(room)} 重連。</p>` : ''}
+    ${taken.length ? `<p>${names(taken)}的席位開放中，任何人用邀請碼 ${inviteCode(room)} 加入即可接手。</p>` : ''}
     <p class="hint">仍在線的玩家須全員同意。結束等待 ${yes} / ${connected.length} 人${closed.length ? ' · 開放席位 ' + open + ' / ' + connected.length + ' 人' : ''}${no ? ' · ' + no + ' 人選擇等待' : ''}。</p>
     <div class="button-row"><button type="button" class="primary" data-act="exit-wait" data-answer="yes" ${mine === true ? 'disabled' : ''}>結束等待</button>
     ${closed.length ? `<button type="button" data-act="exit-wait" data-answer="open" ${mine === 'open' ? 'disabled' : ''}>開放席位</button>` : ''}
@@ -557,20 +578,19 @@ function actions(button) {
     case 'camp': return send({ type: 'camp', action: button.dataset.key, slot: Number(button.dataset.index) });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
-      ui.selectedAmmo = null;
+      ui.ammoOpen = false;
       return render(true);
-    case 'ammo-pack':
-      ui.selectedAmmo = ui.selectedAmmo === Number(button.dataset.item) ? null : Number(button.dataset.item);
+    case 'ammo-open':
+      if (!ammoDialog(state)) return notify('目前沒有可補給的武器。');
+      ui.ammoOpen = true;
       ui.selected = null;
       return render(true);
-    case 'ammo-target':
-      send({ type: 'useAmmo', pack: Number(button.dataset.pack), weapon: Number(button.dataset.item) });
-      ui.selectedAmmo = null;
-      return render(true);
+    case 'ammo-target': return send({ type: 'useAmmo', weapon: Number(button.dataset.item) });
+    case 'ammo-close': ui.ammoOpen = false; return render(true);
     case 'run-slot': {
       const slot = Number(button.dataset.index);
       const item = state.self.slots[slot];
-      ui.selectedAmmo = null;
+      ui.ammoOpen = false;
       if (ui.selected && item?.id !== ui.selected) {
         equip(ui.selected, slot);
         ui.selected = null;
@@ -579,7 +599,7 @@ function actions(button) {
     }
     case 'unequip':
       ui.selected = null;
-      ui.selectedAmmo = null;
+      ui.ammoOpen = false;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
     case 'cheat-close': ui.cheatOpen = false; return render(true);
     case 'cheat-weapon': {
@@ -627,8 +647,14 @@ function actions(button) {
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-act]');
-  if (button && !button.disabled) actions(button);
+  if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true') actions(button);
 });
+// 關閉後把焦點還給背包的彈藥格（原本的按鈕已隨畫面重繪而消失）。
+ammoBox.addEventListener('close', () => {
+  ui.ammoOpen = false;
+  setTimeout(() => $('.ammo-cell')?.focus({ preventScroll: true }));
+});
+ammoBox.addEventListener('click', event => { if (event.target === ammoBox) { ui.ammoOpen = false; render(true); } });
 $('#top-settings').addEventListener('click', openSettings);
 const tapVersion = tapCounter();
 $('#game-version').addEventListener('click', () => {
@@ -752,6 +778,7 @@ function textEntry(target) {
 window.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   if (attemptsBind(event)) return;
+  if (ammoBox.open) return; // ESC 由原生對話框關閉，其餘按鍵一律不處理。
   if (event.code === 'Escape' && !dialog.open) { event.preventDefault(); openSettings(); return; }
   if (typing(event.target) || dialog.open || state.paused || waitingLink) return;
   unlockAudio();
@@ -987,7 +1014,7 @@ cheatBox.addEventListener('drop', event => {
 function localInput() {
   const keys = config.keys[config.mode];
   const mouse = config.mode === 'mouse';
-  const frozen = dialog.open || !quickMenu.hidden || state.paused || waitingLink;
+  const frozen = dialog.open || ammoBox.open || !quickMenu.hidden || state.paused || waitingLink;
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   const aim = mouse && pointer && own ? Math.atan2(pointer.y - own.y, pointer.x - own.x) : null;
   const fire = keys.slots.reduce((mask, key, index) => down.has(key) ? mask | 1 << index : mask, 0);

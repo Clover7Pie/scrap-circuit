@@ -2,6 +2,7 @@
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS,
   MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, loadTotals, weaponModifiers, weaponStats,
 } from './catalog.mjs';
+import { AMMO_COLOR, icon } from './icons.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -9,6 +10,8 @@ const btn = (action, label, classes = '', attributes = '') =>
   `<button type="button" class="${classes}" data-act="${action}" ${attributes}>${label}</button>`;
 
 const disabled = value => value ? ' disabled' : '';
+// 邀請碼一律用這顆按鈕呈現，點一下就複製（data-act="copy"）。
+export const inviteCode = code => `<button type="button" class="invite-code" data-act="copy" title="點擊複製">${escape(code)}</button>`;
 const dot = color => `<span class="dot" style="--dot:${color}"></span>`;
 export const keyLabel = code => code?.replace(/^Key/, '').replace(/^Numpad/, 'Num ').replace(/^Digit/, '').replace('Arrow', '') || '—';
 
@@ -91,7 +94,7 @@ function roomSection(state, room, ui) {
     </div>`, 'room-panel', '<span>1–4 人合作</span>');
   const remaining = state.capacity - state.players.length;
   return panel('合作房間', `<div class="panel-body">
-    <div class="invite"><strong>${room}</strong>${btn('copy', '複製', 'ghost')}</div>
+    <div class="invite">${inviteCode(room)}${btn('copy', '複製', 'ghost')}</div>
     <div class="color-row" aria-label="玩家顏色">${COLORS.map(([label, color]) => {
       const taken = state.players.some(player => player.id !== p.id && player.color === color);
       return btn('color', taken ? '⊘' : color === p.color ? '✓' : '', 'color-button' + (color === p.color ? ' active' : ''), `data-color="${color}" style="--dot:${color}" aria-label="${label}" title="${label}"${disabled(taken || p.ready)}`);
@@ -125,7 +128,7 @@ function controlHint(config) {
     '游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器';
 }
 
-function runSide(state, room, { config, selected, selectedAmmo }) {
+function runSide(state, room, { config, selected }) {
   const p = state.self;
   const allowed = state.phase === 'map';
   const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
@@ -135,33 +138,48 @@ function runSide(state, room, { config, selected, selectedAmmo }) {
     ${allowed ? '<p class="hint">先選武器再選裝備格，也可以拖放。</p>' : ''}
     ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(p.slots.filter(Boolean).length <= 1)}`) : ''}
     </div>`);
-  const bag = panel('背包', `<div class="panel-body">
-    ${p.bag.map(item => btn('bag-item', `<strong>${WEAPONS[item.key].name}</strong><small>LV ${item.level}${item.ammo === null ? '' : ' · ' + item.ammo + ' 發'}</small>`,
-      'bag-item' + (item.id === selected ? ' active' : ''), `${weaponTip('weapon', item.id)} ${allowed ? 'draggable="true"' : 'disabled'}`)).join('')}
-    ${p.ammoPacks.map(pack => btn('ammo-pack', `<strong>通用彈藥包</strong><small>${pack.rounds} 發</small>`,
-      'bag-item ammo-pack' + (pack.id === selectedAmmo ? ' active' : ''), `data-item="${pack.id}" aria-expanded="${pack.id === selectedAmmo}"${disabled(!allowed)}`) +
-      (allowed && pack.id === selectedAmmo ? ammoTargets(p, pack) : '')).join('')}
-    ${!p.bag.length && !p.ammoPacks.length ? '<p class="hint">背包是空的。</p>' : ''}
-    </div>`);
+  const bag = panel('背包', `<div class="panel-body">${bagGrid(p, allowed, selected)}</div>`);
   const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car)}</div>`);
   const talk = room && state.phase !== 'map' ? `<section class="panel side-chat">${chat(state)}</section>` : '';
   return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status + talk) + '</aside>';
 }
 
-function ammoTargets(player, pack) {
+// 背包是 3 欄的格子：武器依取得順序，通用彈藥固定排最後；總格數補到 3 的倍數，至少一排。
+// 格子裡只放圖示，名稱、等級、發數都在 tooltip。
+function bagGrid(p, allowed, selected) {
+  const lock = allowed ? '' : ' aria-disabled="true"';
+  const cells = p.bag.map(item => {
+    const name = WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
+    return btn('bag-item', icon(item.key, WEAPONS[item.key].color) + (item.level > 1 ? `<small class="bag-badge">＋${item.level - 1}</small>` : ''),
+      'bag-cell' + (item.id === selected ? ' active' : ''), `aria-label="${name}" ${weaponTip('weapon', item.id)}${allowed ? ' draggable="true"' : lock}`);
+  });
+  if (p.ammo > 0) {
+    cells.push(btn('ammo-open', icon('ammo', AMMO_COLOR) + `<small class="bag-badge">×${p.ammo}</small>`, 'bag-cell ammo-cell',
+      `aria-label="通用彈藥 ×${p.ammo}" aria-haspopup="dialog" data-tooltip="ammo" aria-describedby="item-tooltip"${lock}`));
+  }
+  while (cells.length < Math.max(3, Math.ceil(cells.length / 3) * 3)) cells.push('<span class="bag-cell bag-empty" aria-hidden="true"></span>');
+  return `<div class="bag-grid" aria-label="背包格">${cells.join('')}</div>`;
+}
+
+// 通用彈藥補給對話框的內容。彈藥用完或沒有可補給的武器時回傳空字串（呼叫端據此關閉視窗）。
+export function ammoDialog(state) {
+  const player = state.self;
   const inventory = [
     ...player.slots.map((weapon, index) => [weapon, SLOTS[index]]),
     ...player.bag.map(weapon => [weapon, '背包']),
   ];
-  const targets = inventory.filter(([weapon]) => canRefillWeapon(weapon));
-  return `<div class="ammo-targets"><p class="hint">${targets.length ? '選擇要補給的武器' : '目前沒有可補給的武器。'}</p>
+  const targets = player.ammo > 0 ? inventory.filter(([weapon]) => canRefillWeapon(weapon)) : [];
+  if (!targets.length) return '';
+  return `<section class="dialog-shell"><div class="panel-title"><h2 id="ammo-title">選擇要補給的武器</h2><span>通用彈藥 共 ${player.ammo} 發</span></div>
+    <div class="panel-body ammo-targets">
     ${targets.map(([weapon, location]) => {
       const capacity = WEAPONS[weapon.key].ammo;
-      const rounds = Math.min(pack.rounds, capacity - weapon.ammo);
+      const rounds = Math.min(player.ammo, capacity - weapon.ammo);
       return btn('ammo-target', `<span>${WEAPONS[weapon.key].name} <small>${location} · LV ${weapon.level}</small></span>
-        <small>${weapon.ammo}/${capacity} ＋${rounds}</small>`, 'bag-item',
-      `data-pack="${pack.id}" ${weaponTip('weapon', weapon.id)}`);
-    }).join('')}</div>`;
+        <small>${weapon.ammo}/${capacity} ＋${rounds}</small>`, 'bag-item', `data-item="${weapon.id}"`);
+    }).join('')}
+    ${btn('ammo-close', '取消', 'ghost')}
+    </div></section>`;
 }
 
 function gearStrip(gear) {
@@ -333,6 +351,7 @@ function weaponRows(item, modifiers) {
 
 export function itemTooltip(state, target) {
   const { tooltip, item, key, weapon } = target.dataset;
+  if (tooltip === 'ammo') return `<strong>通用彈藥</strong><p>共 ${state.self.ammo} 發。點擊選擇要補給的武器。</p>`;
   if (tooltip === 'gear') {
     const gear = GEAR[key];
     return gear ? `<strong>${gear.name}</strong><p>${gear.desc}</p>` : '';
