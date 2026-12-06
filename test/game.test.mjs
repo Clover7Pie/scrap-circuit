@@ -249,6 +249,36 @@ test('選完的玩家在地圖等待，可先使用彈藥包與選路', () => {
   assert.equal(session.phase, 'traveler');
 });
 
+test('每位玩家依目前畫面取得戰場：大廳是試車場、選擇畫面沒有、戰鬥中是戰鬥', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', { ...profile, name: '車手-1' });
+  const carOf = (id, viewer = id) => session.view(viewer).battle.cars.find(car => car.id === id);
+  assert.equal(session.battleFor('host').type, 'test');
+  assert.equal(session.view('host').battle.type, 'test');
+  const lobbyStart = { ...carOf('host') };
+  const guestStart = { ...carOf('guest-1') };
+  session.dispatch('host', { type: 'input', throttle: 1, turn: 0, fire: 0, press: 0 });
+  for (let frame = 0; frame < 30; frame++) session.step(1 / 60);
+  assert.notEqual(carOf('host').x, lobbyStart.x);
+  assert.equal(carOf('guest-1').x, guestStart.x);
+
+  ['host', 'guest-1'].forEach(id => session.dispatch(id, { type: 'ready' }));
+  session.step(3.1);
+  assert.equal(session.phase, 'traveler');
+  assert.equal(session.battleFor('host'), null);
+  assert.equal(session.view('guest-1').battle, undefined);
+
+  session.enter(session.route[3][0]);
+  assert.equal(session.phase, 'battle');
+  assert.equal(session.battleFor('guest-1'), session.battle);
+  assert.notEqual(session.view('guest-1').battle.type, 'test');
+  session.battle.started = 0;
+  const battleStart = { ...carOf('guest-1') };
+  session.dispatch('guest-1', { type: 'input', throttle: 1, turn: 0, fire: 0, press: 0 });
+  for (let frame = 0; frame < 30; frame++) session.step(1 / 60);
+  assert.notEqual(carOf('guest-1').x, battleStart.x);
+});
+
 test('提示：武器數值、升級前後比較、設備說明與滿級', () => {
   const session = start();
   const player = session.players[0];

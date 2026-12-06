@@ -35,11 +35,15 @@ export class Session {
 
   get active() { return this.players.filter(player => player.connected); }
   get paused() { return this.phase !== 'lobby' && this.phase !== 'end' && this.players.some(player => !player.connected); }
-  get sim() { return this.phase === 'lobby' ? this.lobbyBattle : this.phase === 'battle' ? this.battle : null; }
   touch() { this.revision++; }
 
   phaseFor(player) {
     return player?.done && CHOICE_PHASES.includes(this.phase) ? 'map' : this.phase;
+  }
+
+  battleFor(id) {
+    const phase = this.phaseFor(this.players.find(player => player.id === id));
+    return phase === 'lobby' ? this.lobbyBattle : phase === 'battle' ? this.battle : null;
   }
 
   join(id, profile = {}) {
@@ -83,7 +87,7 @@ export class Session {
       this.lobbyBattle.syncTest(this.players);
     } else {
       player.connected = false;
-      for (const entry of this.players) this.sim?.setInput(entry.id, neutral());
+      for (const entry of this.players) this.battleFor(entry.id)?.setInput(entry.id, neutral());
     }
     this.touch();
   }
@@ -354,7 +358,7 @@ export class Session {
     }
     if (this.paused) return;
     if (message.type === 'input') {
-      this.sim?.setInput(id, {
+      this.battleFor(id)?.setInput(id, {
         throttle: Math.sign(safeNumber(message.throttle, -1, 1)), turn: Math.sign(safeNumber(message.turn, -1, 1)),
         aim: Number.isFinite(message.aim) ? safeNumber(message.aim, -Math.PI, Math.PI) : null,
         fire: Number.isInteger(message.fire) ? message.fire & 63 : 0, press: Number.isInteger(message.press) ? message.press & 63 : 0,
@@ -452,7 +456,7 @@ export class Session {
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,
       route: this.route, current: this.current, treasures: this.phase === 'treasure' ? this.treasures : undefined,
-      battle: this.sim?.view(), outcome: this.outcome,
+      battle: this.battleFor(id)?.view(), outcome: this.outcome,
       boss: this.bossRevealed || self?.intel ? BOSSES[this.boss] : undefined,
     };
   }

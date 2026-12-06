@@ -143,6 +143,8 @@ function unlockAudio() {
   } catch { /* Browser policy can disable audio. */ }
 }
 
+const arenaCanvas = () => state?.battle && state.self ? $('#arena') : null;
+
 function updateView() {
   if (session) state = session.view('host');
 }
@@ -577,7 +579,7 @@ window.addEventListener('keydown', event => {
   const keys = config.keys[config.mode];
   const slot = keys.slots.indexOf(event.code);
   if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right].includes(event.code)) {
-    if (state.battle) event.preventDefault();
+    if (arenaCanvas()) event.preventDefault();
     if (!down.has(event.code) && slot !== -1) pointerPress |= 1 << slot;
     down.add(event.code);
   }
@@ -777,7 +779,7 @@ function startHostClock() {
     const now = performance.now();
     const dt = Math.min(.12, Math.max(0, (now - frameTime) / 1000));
     frameTime = now;
-    if (state.battle) send(localInput(), false);
+    if (arenaCanvas()) send(localInput(), false);
     stepOwner(dt);
     updateView();
     if (now - netTime > 42) {
@@ -791,7 +793,8 @@ function frame(now) {
   const dt = Math.min(.075, Math.max(0, (now - frameTime) / 1000));
   frameTime = now;
   const net = now - netTime > 42;
-  if (state.battle && (session || net)) send(localInput(), false);
+  const canvas = arenaCanvas();
+  if (canvas && (session || net)) send(localInput(), false);
   if (session) {
     stepOwner(dt);
     updateView();
@@ -802,16 +805,14 @@ function frame(now) {
     netTime = now;
     renderCursors(state);
   }
-  if (hud < now && state.battle) { hud = now + 105; updateHUD(); }
-  if (state.battle && state.self) {
-    const canvas = $('#arena');
-    if (canvas) {
-      paintArena(canvas, state.battle, state.self.id, config.mode === 'mouse' ? pointer : null);
-      overlay();
-      if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
-        lastShotTime = state.battle.time;
-        sound(112 + Math.random() * 42, .075, .07, 'triangle');
-      }
+  if (hud < now && state.phase === 'battle') { hud = now + 105; updateHUD(); }
+  const painted = arenaCanvas();
+  if (painted) {
+    paintArena(painted, state.battle, state.self.id, config.mode === 'mouse' ? pointer : null);
+    overlay();
+    if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
+      lastShotTime = state.battle.time;
+      sound(112 + Math.random() * 42, .075, .07, 'triangle');
     }
   }
   requestAnimationFrame(frame);

@@ -106,7 +106,7 @@ function controlHint(config) {
 function runSide(state, { config, selected, selectedAmmo }) {
   const p = state.self;
   const allowed = state.phase === 'map';
-  const car = state.battle?.cars.find(entity => entity.id === p.id);
+  const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
   const slot = p.slots.findIndex(item => item?.id === selected);
   const equipped = panel('武器裝備區', `<div class="panel-body">
     ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected)}
