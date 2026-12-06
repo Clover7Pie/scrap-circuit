@@ -179,6 +179,9 @@ h3 { font-size: .94rem; }
 .end-screen .panel-body { padding: 2rem 1rem; }
 .end-screen p { margin: .75rem auto 1.1rem; }
 .end-screen h2 { font-size: 1.95rem; }
+.end-chat { max-width: 620px; margin: 0 auto 5vh; }
+.side-chat .chat, .end-chat .chat { border: 0; }
+.side-chat { grid-column: 1 / -1; min-width: 0; }
 .toast { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); padding: .66rem .92rem; background: #292f24; border: 1px solid #7b8965; z-index: 12; border-radius: 4px; max-width: calc(100vw - 2rem); }
 .equipment-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .equipment-strip > span:first-child { color: var(--mute); font-size: .75rem; margin-right: .1rem; }

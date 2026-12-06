@@ -70,7 +70,7 @@ function readSettings() {
 }
 
 const { config, profile } = readSettings();
-const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false };
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, selectedAmmo: null, eraser: false, chatDraft: '' };
 let session = new Session(profile);
 let state = session.view('host');
 let host = null;
@@ -182,6 +182,8 @@ function leave(message = '') {
   ui.connecting = false;
   ui.selected = null;
   ui.selectedAmmo = null;
+  ui.chatDraft = '';
+  if ($('#chat-input')) $('#chat-input').value = '';
   mapOffset = null;
   mapFloor = 0;
   session = new Session(profile);
@@ -218,8 +220,9 @@ function render(force = false) {
   if (scroll !== undefined) { mapOffset = scroll; mapFloor = state.layer; }
   const focus = document.activeElement;
   const focusedId = root.contains(focus) ? focus.id : '';
-  const draft = $('#chat-input')?.value;
   const chatScroll = $('.chat-log')?.scrollTop;
+  // 戰鬥畫面沒有聊天框，草稿先存在 ui，回到有聊天框的畫面再放回去。
+  if ($('#chat-input')) ui.chatDraft = $('#chat-input').value;
   const editingName = focusedId === 'pilot-name' ? focus.value : null;
   const editSelection = focusedId && typeof focus.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd] : null;
   if (changed) {
@@ -244,7 +247,7 @@ function render(force = false) {
   if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car);
   setScenePosition(oldPhase, scroll);
   if (state.phase === 'map') renderRoute(state, routeDraft && { color: state.self.color, points: routeDraft });
-  if ($('#chat-input') && draft) $('#chat-input').value = draft;
+  if ($('#chat-input')) $('#chat-input').value = ui.chatDraft;
   const log = $('.chat-log');
   if (log) log.scrollTop = state.messages.length ? log.scrollHeight : chatScroll || 0;
   const nextFocus = focusedId ? document.getElementById(focusedId) : null;

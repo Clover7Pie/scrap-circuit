@@ -110,7 +110,7 @@ function controlHint(config) {
     '游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器';
 }
 
-function runSide(state, { config, selected, selectedAmmo }) {
+function runSide(state, room, { config, selected, selectedAmmo }) {
   const p = state.self;
   const allowed = state.phase === 'map';
   const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
@@ -129,7 +129,8 @@ function runSide(state, { config, selected, selectedAmmo }) {
     ${!p.bag.length && !p.ammoPacks.length ? '<p class="hint">背包是空的。</p>' : ''}
     </div>`);
   const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car)}</div>`);
-  return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status) + '</aside>';
+  const talk = room && state.phase !== 'map' ? `<section class="panel side-chat">${chat(state)}</section>` : '';
+  return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status + talk) + '</aside>';
 }
 
 function ammoTargets(player, pack) {
@@ -204,7 +205,7 @@ function mapScreen(state, ui) {
 }
 
 function mapPractice(state, room, ui) {
-  return panel('試車場', `<div class="practice-layout">${arena()}</div>
+  return panel('試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
     <div class="practice-meta"><span>◆ 使用目前配裝　試射不消耗彈藥</span><span>${controlHint(ui.config)}</span></div>`,
   'practice-panel', `<span>${state.capacity > 1 ? '同在路線圖的隊友共用' : '操作測試'}</span>`);
 }
@@ -292,12 +293,12 @@ export function campaign(state, room, ui) {
     const win = state.outcome === 'win';
     return `<div class="end-screen panel"><div class="panel-body"><p class="eyebrow">第一大關 · 第 ${state.layer} 層</p>
       <h2>${win ? '第一大關通關' : '攻塔結束'}</h2><p class="muted">${win ? '已擊敗' + (state.boss?.name || ' BOSS') + '。' : '隊伍在第 ' + state.layer + ' 層倒下。'}</p>
-      ${btn('return', '返回車庫', 'primary')}</div></div>`;
+      ${btn('return', '返回車庫', 'primary')}</div></div>${room ? '<section class="panel end-chat">' + chat(state) + '</section>' : ''}`;
   }
   const contents = state.phase === 'map' ? mapScreen(state, ui) + mapPractice(state, room, ui) : state.phase === 'battle' ? battleScreen(state, ui.config) : selection(state);
   return `<div class="heading run-heading"><div><p class="eyebrow">第一大關</p><h1>廢鐵塔</h1>${gearStrip(state.self.gear)}</div>
     <div class="run-status"><strong>${String(state.layer).padStart(2, '0')} / 15</strong><span>${room ? '合作 ' + room : '單人攻塔'}</span></div></div>
-    <div class="run-grid"><div class="run-main">${contents}</div>${runSide(state, ui)}</div>`;
+    <div class="run-grid"><div class="run-main">${contents}</div>${runSide(state, room, ui)}</div>`;
 }
 
 const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });

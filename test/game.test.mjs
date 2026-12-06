@@ -633,3 +633,54 @@ test('路線圖畫面包含試車場畫布', () => {
   assert.match(html, /id="route-board"/);
   assert.match(html, /<canvas id="arena"/);
 });
+
+function screens() {
+  const session = new Session(profile, 1, seeded(51));
+  const html = {};
+  const ui = uiFor();
+  const take = name => {
+    const view = session.view('host');
+    html[name] = view.phase === 'lobby' ? lobby(view, 'ROOM01', ui) : campaign(view, 'ROOM01', ui);
+    html[name + '-solo'] = view.phase === 'lobby' ? lobby(view, '', ui) : campaign(view, '', ui);
+  };
+  take('lobby');
+  session.dispatch('host', { type: 'ready' });
+  assert.equal(session.phase, 'traveler');
+  take('traveler');
+  const host = session.players[0];
+  session.dispatch('host', { type: 'gift', id: host.options[0] });
+  if (host.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  take('map');
+  session.enter(session.route[7][0]);
+  assert.equal(session.phase, 'treasure');
+  take('treasure');
+  session.enter(session.route.flat().find(node => node.type === 'camp'));
+  take('camp');
+  const battle = fight(session);
+  take('battle');
+  for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
+  frames(session, 1);
+  assert.equal(session.phase, 'reward');
+  take('reward');
+  fight(session).cars.find(car => car.id === 'host').hp = 0;
+  frames(session, 1);
+  assert.equal(session.phase, 'end');
+  take('end');
+  return html;
+}
+
+test('聊天室：有房間時，大廳、路線圖、選擇畫面與結算畫面都有聊天室', () => {
+  const html = screens();
+  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'camp', 'reward', 'end']) {
+    assert.equal(html[name].match(/id="chat-form"/g)?.length, 1, name);
+  }
+  assert.match(html.map, /practice-layout has-chat/);
+});
+
+test('聊天室：戰鬥中和單人時不顯示', () => {
+  const html = screens();
+  assert.doesNotMatch(html.battle, /id="chat-form"/);
+  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'camp', 'reward', 'battle', 'end']) {
+    assert.doesNotMatch(html[name + '-solo'], /id="chat-form"/, name);
+  }
+});
