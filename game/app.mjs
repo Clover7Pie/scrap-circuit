@@ -610,13 +610,14 @@ window.addEventListener('keydown', event => {
   if (event.code === 'Escape' && !dialog.open) { event.preventDefault(); openSettings(); return; }
   if (typing(event.target) || dialog.open || state.paused || waitingLink) return;
   unlockAudio();
+  const arrow = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'].indexOf(event.code);
+  const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+  if (room && arrow >= 0 && !modified) {
+    if (!event.repeat) quick(arrow);
+    event.preventDefault();
+    return;
+  }
   if (room && state.phase !== 'lobby' && state.phase !== 'end') {
-    const arrow = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'].indexOf(event.code);
-    if (arrow >= 0 && config.mode === 'keys') {
-      if (!event.repeat) quick(arrow);
-      event.preventDefault();
-      return;
-    }
     if (/^Digit[1-6]$/.test(event.code)) {
       if (!event.repeat) send({ type: 'quick', text: event.code.slice(-1) });
       event.preventDefault();
