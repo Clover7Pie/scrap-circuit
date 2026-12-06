@@ -14,7 +14,7 @@ export function versionMismatch(hostVersion, guestVersion) {
 export function joinRefusal(knownSeat) {
   return knownSeat
     ? '這個席位仍在線，請數秒後再試。'
-    : '房間已滿或戰局已開始。掉線的玩家須在原本的分頁，用原邀請碼重連。';
+    : '房間已滿或戰局已開始。掉線的玩家須在原本的分頁，用原邀請碼重連；分頁若已關閉，可按 Ctrl + Shift + T 還原。';
 }
 
 const gameVersion = () => document.getElementById('game-version')?.textContent.trim() || '';
