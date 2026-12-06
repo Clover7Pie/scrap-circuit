@@ -10,6 +10,13 @@ export function versionMismatch(hostVersion, guestVersion) {
   return `版本不同：房主是 ${hostVersion}，你是 ${guestVersion || '舊版'}。請雙方按 Ctrl + F5 重新整理，確認頂部列版本相同後再加入。`;
 }
 
+// 席位憑證存在分頁的 sessionStorage，所以掉線玩家只能在原分頁重連；新分頁會被當成新玩家。
+export function joinRefusal(knownSeat) {
+  return knownSeat
+    ? '這個席位仍在線，請數秒後再試。'
+    : '房間已滿或戰局已開始。掉線的玩家須在原本的分頁，用原邀請碼重連。';
+}
+
 const gameVersion = () => document.getElementById('game-version')?.textContent.trim() || '';
 
 export function roomCode() {
@@ -117,9 +124,10 @@ export class HostRoom {
           return;
         }
         const token = data.token;
-        const seat = this.seats.get(token) || 'p-' + ++this.nextSeat;
+        const known = this.seats.get(token);
+        const seat = known || 'p-' + ++this.nextSeat;
         if (!this.session.join(seat, data.profile || {})) {
-          connection.send({ type: 'reject', text: '房間已滿、戰局已開始，或這個席位仍在線。' });
+          connection.send({ type: 'reject', text: joinRefusal(Boolean(known)) });
           setTimeout(() => connection.close(), 650);
           return;
         }
@@ -200,8 +208,9 @@ export class GuestRoom {
       const fail = text => {
         clear();
         if (!ready) {
-          connection.close();
+          // 先 reject 再 close：close() 會同步觸發 close 事件，後者若先 reject，房主給的拒絕原因就被蓋掉。
           reject(new Error(text));
+          connection.close();
         } else if (this.connection === connection) {
           this.connection = null;
           this.reconnect();

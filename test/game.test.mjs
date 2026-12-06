@@ -757,6 +757,57 @@ test('加入房間時版本不同會被擋下並說明原因', () => {
   assert.match(versionMismatch('v0.1.2', undefined), /你是 舊版/);
 });
 
+test('加入被房主拒絕時，畫面要顯示房主給的原因，不能被「已與房主斷線」蓋掉', async () => {
+  const { GuestRoom, HostRoom, joinRefusal } = await import('../game/network.mjs');
+  const saved = ['window', 'document', 'sessionStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  const peers = new Map();
+  class Link {
+    constructor() { this.open = false; this.bufferSize = 0; this.handlers = {}; this.other = null; }
+    on(name, fn) { this.handlers[name] = fn; }
+    emit(name, ...args) { this.handlers[name]?.(...args); }
+    send(data) { const copy = structuredClone(data); setTimeout(() => this.other?.emit('data', copy), 1); }
+    // 與 PeerJS 相同：open 時 close() 會同步觸發自己的 close 事件。
+    close() { if (!this.open) return; this.open = false; this.emit('close'); setTimeout(() => { this.other.open = false; this.other.emit('close'); }, 1); }
+  }
+  class FakePeer {
+    constructor(id) { this.id = id || 'guest-' + peers.size; this.handlers = {}; this.destroyed = false; peers.set(this.id, this); setTimeout(() => this.handlers.open?.(), 1); }
+    on(name, fn) { this.handlers[name] = fn; }
+    off() {}
+    connect(id) {
+      const mine = new Link();
+      const theirs = new Link();
+      mine.other = theirs; theirs.other = mine;
+      setTimeout(() => { mine.open = theirs.open = true; peers.get(id).handlers.connection(theirs); mine.emit('open'); }, 1);
+      return mine;
+    }
+    destroy() { this.destroyed = true; }
+  }
+  const storage = new Map();
+  Object.assign(globalThis, {
+    window: { Peer: FakePeer },
+    document: { getElementById: () => ({ textContent: 'v9.9.9' }) },
+    sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+  });
+  try {
+    const session = new Session(profile, 2);
+    const host = await HostRoom.open('ABCDEF', session);
+    const callbacks = { state() {}, waiting() {}, ended() {} };
+    const first = await GuestRoom.open('ABCDEF', profile, callbacks);
+    session.dispatch('host', { type: 'ready' });
+    session.dispatch('p-1', { type: 'ready' });
+    session.step(3.1);
+    assert.notEqual(session.phase, 'lobby');
+    // 新分頁 = 新的席位憑證，戰局已開始，只能被拒絕。
+    storage.clear();
+    await assert.rejects(GuestRoom.open('ABCDEF', profile, callbacks), { message: joinRefusal(false) });
+    assert.match(joinRefusal(false), /原本的分頁/);
+    first.close();
+    host.close();
+  } finally {
+    for (const [key, descriptor] of saved) descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key];
+  }
+});
+
 test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
   const { readFile } = await import('node:fs/promises');
   const html = await readFile(new URL('../game/index.html', import.meta.url), 'utf8');
