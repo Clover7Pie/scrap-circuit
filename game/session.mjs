@@ -64,9 +64,10 @@ export class Session {
       id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: CARS[car].hp, bonusHp: 0, gear: [], curses: [],
-      starterItem: this.item(starter), slots: Array(6).fill(null), bag: [], ammoPacks: [], options: [], done: false,
-      intel: false, blessing: null,
+      slots: Array(6).fill(null), bag: [], ammoPacks: [], options: [], done: false,
+      intel: false, blessing: null, autoStarter: profile.auto !== false,
     };
+    player.starterItem = this.starterItem(player);
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
     player.slots[slot] = player.starterItem;
     this.players.push(player);
@@ -98,6 +99,20 @@ export class Session {
     return item;
   }
 
+  starterItem(player) {
+    const item = this.item(player.starter);
+    item.auto = player.autoStarter;
+    return item;
+  }
+
+  setAutoStarter(player, on) {
+    if (player.ready || typeof on !== 'boolean') return;
+    player.autoStarter = on;
+    player.starterItem.auto = on;
+    this.lobbyBattle.syncTest(this.players);
+    this.touch();
+  }
+
   setAutoFire(player, id, on) {
     if (typeof on !== 'boolean') return;
     const owned = [...player.slots, ...player.bag].find(item => item?.id === id);
@@ -124,7 +139,7 @@ export class Session {
         bag: [], ammoPacks: [], options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
-      player.starterItem = this.item(player.starter);
+      player.starterItem = this.starterItem(player);
       player.slots = Array(6).fill(null);
       player.slots[player.slot] = player.starterItem;
     }
@@ -381,8 +396,7 @@ export class Session {
     }
     const phase = this.phaseFor(player);
     if (message.type === 'autoFire') {
-      if (phase === 'map' || phase === 'battle') this.setAutoFire(player, message.id, message.on);
-      return;
+      if (phase === 'map' || phase === 'battle') return this.setAutoFire(player, message.id, message.on);
     }
     if (message.type === 'cursor') {
       if ((phase !== 'map' && phase !== 'treasure') || message.surface !== phase || message.node !== this.current.id) return;
@@ -392,14 +406,16 @@ export class Session {
       return;
     }
     if (this.phase === 'lobby') {
+      if (message.type === 'autoFire' && message.id === player.starterItem.id) this.setAutoStarter(player, message.on);
       if (message.type === 'profile' && !player.ready && message.profile && typeof message.profile === 'object') {
         const profile = message.profile;
         if (Object.hasOwn(CARS, profile.car)) player.car = profile.car;
         if (STARTERS.includes(profile.starter) && player.starter !== profile.starter) {
           player.starter = profile.starter;
-          player.starterItem = this.item(profile.starter);
+          player.starterItem = this.starterItem(player);
         }
         if (isSlot(profile.slot)) player.slot = profile.slot;
+        if (typeof profile.auto === 'boolean') player.autoStarter = player.starterItem.auto = profile.auto;
         if (shortText(profile.name, 16)) player.name = shortText(profile.name, 16);
         if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
         player.slots.fill(null);

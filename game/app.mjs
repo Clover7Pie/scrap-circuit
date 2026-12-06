@@ -529,6 +529,7 @@ function actions(button) {
       ui.selectedAmmo = null;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
     case 'auto-fire':
+      if (state.phase === 'lobby') return updateProfile({ auto: button.getAttribute('aria-pressed') !== 'true' });
       return send({ type: 'autoFire', id: Number(button.dataset.id), on: button.getAttribute('aria-pressed') !== 'true' });
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);

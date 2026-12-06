@@ -53,7 +53,7 @@ function slotButtons(p, keys, phase, selected, locks = false) {
     `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small><strong>${item ? WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') : '空位'}</strong>`,
     'slot' + (item ? '' : ' slot-empty') + (item && (item.id === selected || phase === 'lobby') ? ' active' : ''),
     `data-index="${index}" ${item ? weaponTip('weapon', item.id) : ''} ${item && phase === 'map' ? 'draggable="true"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`) +
-    autoToggle(item, locks || phase !== 'map') + '</div>').join('')}</div>`;
+    autoToggle(item, locks || phase !== 'lobby' && phase !== 'map') + '</div>').join('')}</div>`;
 }
 
 function loadSection(p, keys, locked) {

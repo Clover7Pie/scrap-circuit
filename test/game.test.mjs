@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
-import { battleHUD, campaign, itemTooltip, quickDirection, quickWheel, settings } from '../game/ui.mjs';
+import { battleHUD, campaign, itemTooltip, lobby, quickDirection, quickWheel, settings } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
@@ -498,4 +498,43 @@ test('自動開火開關：裝備格與戰鬥 HUD 的無限彈藥武器有開關
   assert.equal(autoToggle(hud, scatter.id), 'false');
   assert.equal(autoToggle(hud, flare.id), undefined);
   assert.equal(hud.match(/data-act="auto-fire"/g).length, 2);
+});
+
+test('大廳起始武器的自動開火偏好：預設開啟，個人設定關閉後開局維持關閉', () => {
+  const plain = start();
+  assert.equal(plain.players[0].slots[1].auto, true);
+
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', { ...profile, name: '車手-1', auto: false });
+  session.dispatch('host', { type: 'profile', profile: { ...profile, auto: false } });
+  session.dispatch('host', { type: 'profile', profile: { ...profile, starter: 'scatter' } });
+  session.dispatch('host', neutralInput);
+  session.step(1 / 60);
+  assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[1].auto, false);
+  ['host', 'guest-1'].forEach(id => session.dispatch(id, { type: 'ready' }));
+  session.step(3.1);
+  assert.equal(session.phase, 'traveler');
+  for (const player of session.players) assert.equal(player.slots.find(Boolean).auto, false);
+  assert.equal(session.players[0].slots[1].key, 'scatter');
+});
+
+test('大廳起始武器的自動開火偏好：已準備的玩家不能再修改', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.dispatch('host', { type: 'ready' });
+  session.dispatch('host', { type: 'profile', profile: { ...profile, auto: false } });
+  session.dispatch('host', { type: 'autoFire', id: session.players[0].starterItem.id, on: false });
+  assert.equal(session.players[0].starterItem.auto, true);
+  assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[1].auto, true);
+});
+
+test('大廳起始武器格有自動開火開關，並反映目前的偏好', () => {
+  const session = new Session(profile, 1, seeded(51));
+  const ui = uiFor();
+  const id = session.players[0].starterItem.id;
+  assert.equal(autoToggle(lobby(session.view('host'), '', ui), id), 'true');
+  session.dispatch('host', { type: 'profile', profile: { ...profile, auto: false } });
+  const html = lobby(session.view('host'), '', ui);
+  assert.equal(autoToggle(html, id), 'false');
+  assert.equal(html.match(/data-act="auto-fire"/g).length, 1);
+  assert.doesNotMatch(html.match(/<button[^>]*data-act="auto-fire"[^>]*>/)[0], /disabled/);
 });
