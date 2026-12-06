@@ -203,6 +203,12 @@ function mapScreen(state, ui) {
     '', '<span>第一大關 · 15 層</span>');
 }
 
+function mapPractice(state, room, ui) {
+  return panel('試車場', `<div class="practice-layout">${arena()}</div>
+    <div class="practice-meta"><span>◆ 使用目前配裝　試射不消耗彈藥</span><span>${controlHint(ui.config)}</span></div>`,
+  'practice-panel', `<span>${state.capacity > 1 ? '同在路線圖的隊友共用' : '操作測試'}</span>`);
+}
+
 function rewardDetails(key) {
   return WEAPONS[key] || GEAR[key] || {
     name: '彈藥補給', desc: `獲得 ${AMMO_REWARD_PACKS} 包通用彈藥，每包 ${AMMO_PACK_ROUNDS} 發。從背包選擇要補給的武器。`, rarity: '補給',
@@ -288,10 +294,10 @@ export function campaign(state, room, ui) {
       <h2>${win ? '第一大關通關' : '攻塔結束'}</h2><p class="muted">${win ? '已擊敗' + (state.boss?.name || ' BOSS') + '。' : '隊伍在第 ' + state.layer + ' 層倒下。'}</p>
       ${btn('return', '返回車庫', 'primary')}</div></div>`;
   }
-  const contents = state.phase === 'map' ? mapScreen(state, ui) : state.phase === 'battle' ? battleScreen(state, ui.config) : selection(state);
+  const contents = state.phase === 'map' ? mapScreen(state, ui) + mapPractice(state, room, ui) : state.phase === 'battle' ? battleScreen(state, ui.config) : selection(state);
   return `<div class="heading run-heading"><div><p class="eyebrow">第一大關</p><h1>廢鐵塔</h1>${gearStrip(state.self.gear)}</div>
     <div class="run-status"><strong>${String(state.layer).padStart(2, '0')} / 15</strong><span>${room ? '合作 ' + room : '單人攻塔'}</span></div></div>
-    <div class="run-grid"><div>${contents}</div>${runSide(state, ui)}</div>`;
+    <div class="run-grid"><div class="run-main">${contents}</div>${runSide(state, ui)}</div>`;
 }
 
 const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });

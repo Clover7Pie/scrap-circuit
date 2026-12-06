@@ -73,6 +73,7 @@ export class Battle {
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);
+      if (changed) Object.assign(current, { x: car.x, y: car.y, angle: car.angle, speed: car.speed });
       current.color = player.color;
       current.name = player.name;
       current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });

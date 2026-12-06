@@ -30,12 +30,24 @@ export class Session {
     this.countdown = 0;
     this.refillCarry = 0;
     this.lobbyBattle = new Battle([], 1, 'test', 0, random);
+    this.mapBattle = null;
     this.join('host', profile);
   }
 
   get active() { return this.players.filter(player => player.connected); }
   get paused() { return this.phase !== 'lobby' && this.phase !== 'end' && this.players.some(player => !player.connected); }
-  touch() { this.revision++; }
+  touch() {
+    this.revision++;
+    this.syncMap();
+  }
+
+  // 路線圖試車場只放目前畫面是路線圖的玩家；沒有人在路線圖時丟掉，下次有人回來就是全新的場地。
+  syncMap() {
+    const members = this.active.filter(player => this.phaseFor(player) === 'map');
+    if (!members.length) this.mapBattle = null;
+    else if (this.mapBattle) this.mapBattle.syncTest(members);
+    else this.mapBattle = new Battle(members, 1, 'test', 0, this.random);
+  }
 
   phaseFor(player) {
     return player?.done && CHOICE_PHASES.includes(this.phase) ? 'map' : this.phase;
@@ -43,7 +55,7 @@ export class Session {
 
   battleFor(id) {
     const phase = this.phaseFor(this.players.find(player => player.id === id));
-    return phase === 'lobby' ? this.lobbyBattle : phase === 'battle' ? this.battle : null;
+    return phase === 'lobby' ? this.lobbyBattle : phase === 'map' ? this.mapBattle : phase === 'battle' ? this.battle : null;
   }
 
   join(id, profile = {}) {
@@ -190,16 +202,23 @@ export class Session {
         this.countdown -= dt;
         if (this.countdown <= 0) this.start();
       }
-      this.refillCarry += dt;
-      if (this.refillCarry > 2) {
-        this.refillCarry = 0;
-        for (const car of this.lobbyBattle.cars.filter(entry => entry.team === 0)) {
-          for (const gun of car.guns.filter(item => item?.ammo === 0)) gun.ammo = WEAPONS[gun.key].ammo;
-        }
-      }
+      this.refillPractice(this.lobbyBattle, dt);
     } else if (this.phase === 'battle' && !this.paused && !locallyPaused) {
       this.battle.step(dt);
       if (this.battle.result) this.finishBattle();
+    }
+    if (this.mapBattle && !this.paused) {
+      this.mapBattle.step(dt);
+      this.refillPractice(this.mapBattle, dt);
+    }
+  }
+
+  refillPractice(battle, dt) {
+    this.refillCarry += dt;
+    if (this.refillCarry <= 2) return;
+    this.refillCarry = 0;
+    for (const car of battle.cars.filter(entry => entry.team === 0)) {
+      for (const gun of car.guns.filter(item => item?.ammo === 0)) gun.ammo = WEAPONS[gun.key].ammo;
     }
   }
 

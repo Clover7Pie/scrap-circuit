@@ -538,3 +538,98 @@ test('大廳起始武器格有自動開火開關，並反映目前的偏好', ()
   assert.equal(html.match(/data-act="auto-fire"/g).length, 1);
   assert.doesNotMatch(html.match(/<button[^>]*data-act="auto-fire"[^>]*>/)[0], /disabled/);
 });
+
+const ownCar = (session, id = 'host', viewer = id) => session.view(viewer).battle?.cars.find(car => car.id === id);
+
+test('路線圖試車場：路線圖畫面有測試戰場，輸入能讓自己的車移動', () => {
+  const session = start();
+  const view = session.view('host');
+  assert.equal(view.phase, 'map');
+  assert.equal(view.battle.type, 'test');
+  const from = { ...ownCar(session) };
+  session.dispatch('host', { ...neutralInput, throttle: 1 });
+  frames(session, 30);
+  assert.notEqual(ownCar(session).x, from.x);
+});
+
+test('路線圖試車場：試射重型武器不扣真實彈藥', () => {
+  const session = start();
+  const player = session.players[0];
+  const flare = session.item('flare');
+  player.bag.push(flare);
+  session.dispatch('host', { type: 'equip', id: flare.id, slot: 0 });
+  session.dispatch('host', { ...neutralInput, press: 1 });
+  frames(session, 1);
+  assert.equal(ownCar(session).guns[0].ammo, 9);
+  assert.equal(flare.ammo, 10);
+});
+
+test('路線圖試車場：多人時只有已回到路線圖的玩家在場上，暫停時停止推進', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', { ...profile, name: '車手-1' });
+  ['host', 'guest-1'].forEach(id => session.dispatch(id, { type: 'ready' }));
+  session.step(3.1);
+  const finish = id => {
+    const player = session.players.find(entry => entry.id === id);
+    session.dispatch(id, { type: 'gift', id: player.options[0] });
+    if (player.pendingGift) session.dispatch(id, { type: 'giftItem', group: 0, index: 0 });
+  };
+  finish('host');
+  assert.equal(session.phase, 'traveler');
+  assert.ok(ownCar(session, 'host'));
+  assert.equal(ownCar(session, 'guest-1', 'host'), undefined);
+  assert.equal(session.view('guest-1').battle, undefined);
+
+  session.dispatch('host', { ...neutralInput, throttle: 1 });
+  frames(session, 20);
+  const moved = { ...ownCar(session, 'host') };
+  session.disconnect('guest-1');
+  frames(session, 20);
+  assert.equal(ownCar(session, 'host').x, moved.x);
+  assert.equal(session.join('guest-1'), true);
+
+  finish('guest-1');
+  assert.equal(session.phase, 'map');
+  assert.equal(ownCar(session, 'host').x, moved.x);
+  assert.ok(ownCar(session, 'guest-1', 'host'));
+  assert.ok(ownCar(session, 'guest-1'));
+});
+
+test('路線圖試車場：進入下一層再回到路線圖時重置車的位置', () => {
+  const session = start();
+  const from = { ...ownCar(session) };
+  session.dispatch('host', { ...neutralInput, throttle: 1 });
+  frames(session, 30);
+  assert.notEqual(ownCar(session).x, from.x);
+  session.enter(session.route.flat().find(node => node.type === 'camp'));
+  assert.equal(session.view('host').battle, undefined);
+  session.dispatch('host', { type: 'camp', action: 'repair' });
+  assert.equal(session.phase, 'map');
+  assert.equal(ownCar(session).x, from.x);
+  assert.equal(ownCar(session).y, from.y);
+});
+
+test('路線圖試車場：換裝後試車場裡的車武器同步更新', () => {
+  const session = start();
+  const player = session.players[0];
+  const scatter = session.item('scatter');
+  player.bag.push(scatter);
+  session.dispatch('host', { ...neutralInput, throttle: 1 });
+  frames(session, 30);
+  const moved = { ...ownCar(session) };
+  session.dispatch('host', { type: 'equip', id: scatter.id, slot: 3 });
+  assert.equal(ownCar(session).guns[3].id, scatter.id);
+  assert.equal(ownCar(session).x, moved.x);
+  assert.equal(ownCar(session).y, moved.y);
+  session.dispatch('host', { type: 'autoFire', id: scatter.id, on: false });
+  assert.equal(ownCar(session).guns[3].auto, false);
+  session.dispatch('host', { type: 'unequip', slot: 3 });
+  assert.equal(ownCar(session).guns[3], null);
+});
+
+test('路線圖畫面包含試車場畫布', () => {
+  const session = start();
+  const html = campaign(session.view('host'), '', uiFor());
+  assert.match(html, /id="route-board"/);
+  assert.match(html, /<canvas id="arena"/);
+});

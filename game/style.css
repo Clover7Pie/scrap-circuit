@@ -132,6 +132,8 @@ h3 { font-size: .94rem; }
 .run-status span { font-size: .78rem; color: var(--mute); }
 .run-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 318px); gap: .8rem; align-items: start; }
 .run-side { display: grid; gap: .75rem; }
+.run-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; min-width: 0; }
+.run-main .practice-panel { grid-column: 1; }
 .run-side .panel-body { display: grid; gap: .42rem; }
 .crew-hp { display: grid; gap: .27rem; padding: .23rem 0; }
 .crew-hp .track { height: 7px; }
