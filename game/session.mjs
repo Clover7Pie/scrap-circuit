@@ -10,7 +10,7 @@ const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
-const treasurePool = ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', 'flare', 'rotor', 'shield'];
+const treasurePool = ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', 'flare', 'rotor', 'shield', 'hound'];
 const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
 
 export class Session {

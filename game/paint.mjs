@@ -178,6 +178,7 @@ export function paintArena(canvas, battle, self) {
     if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 27);
   }
   for (const shot of battle.shots) {
+    if (shot.mode === 'homing') { drawMissile(context, shot, battle.time); continue; }
     const length = shot.mode === 'pierce' ? 18 : shot.mode === 'blast' ? 12 : 8;
     context.beginPath();
     context.moveTo(shot.x - Math.cos(shot.angle) * length, shot.y - Math.sin(shot.angle) * length);
@@ -230,3 +231,26 @@ export function drawGarage(canvas, kind) {
   drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: CARS[kind].color, hp: 1 }, 2.3);
 }
 
+function drawMissile(context, shot, time) {
+  context.save();
+  context.translate(shot.x, shot.y);
+  context.rotate(shot.angle);
+  const flame = 9 + Math.sin(time * 90 + shot.id) * 3;
+  context.beginPath();
+  context.moveTo(-8, -2.5);
+  context.lineTo(-8 - flame, 0);
+  context.lineTo(-8, 2.5);
+  context.fillStyle = '#ff6a3dcc';
+  context.fill();
+  context.beginPath();
+  context.moveTo(11, 0);
+  context.lineTo(-8, -4.5);
+  context.lineTo(-8, 4.5);
+  context.closePath();
+  context.fillStyle = shot.color;
+  context.fill();
+  context.strokeStyle = '#2b1b10';
+  context.lineWidth = 1;
+  context.stroke();
+  context.restore();
+}

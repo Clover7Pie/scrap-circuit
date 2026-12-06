@@ -766,3 +766,133 @@ test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
   assert.ok(shown, '頂部列找不到版本號');
   assert.equal(shown, latest);
 });
+
+function houndFight(enemyAt, houndSlot = 0) {
+  const session = start();
+  const player = session.players[0];
+  const hound = session.item('hound');
+  player.slots[houndSlot] = hound;
+  session.dispatch('host', { type: 'autoFire', id: player.slots[1].id, on: false });
+  const battle = fight(session);
+  const [enemy] = battle.cars.filter(car => car.team === 1);
+  battle.cars = battle.cars.filter(car => car.team === 0 || car === enemy);
+  Object.assign(enemy, enemyAt);
+  session.dispatch('host', neutralInput);
+  const press = { ...neutralInput, press: 1 << houndSlot };
+  const enemyHp = () => session.view('host').battle.cars.find(car => car.team === 1).hp;
+  const gunAmmo = () => ownCar(session).guns[houndSlot].ammo;
+  return { session, hound, enemy, press, enemyHp, gunAmmo };
+}
+
+test('獵犬錐：朝前射出後會轉向偏離車頭的敵人並命中', () => {
+  const { session, enemy, press, enemyHp } = houndFight({ x: 240, y: 340 });
+  const before = enemyHp();
+  session.dispatch('host', press);
+  frames(session, 40);
+  assert.equal(enemyHp(), before - 34);
+  assert.ok(enemy.hp > 0);
+  assert.equal(ownShots(session.view('host')).length, 0);
+});
+
+test('獵犬錐：後排往後射，也會轉向前方的敵人', () => {
+  const { session, press, enemyHp } = houndFight({ x: 240, y: 190 }, 4);
+  const before = enemyHp();
+  session.dispatch('host', press);
+  frames(session, 1);
+  assert.ok(ownShots(session.view('host')).some(shot => Math.cos(shot.angle) < 0));
+  frames(session, 60);
+  assert.equal(enemyHp(), before - 34);
+});
+
+test('獵犬錐：追不到敵人時約 0.7 秒後從戰場畫面消失', () => {
+  const { session, press } = houndFight({ x: 880, y: 60 });
+  session.dispatch('host', press);
+  frames(session, 1);
+  const [shot] = ownShots(session.view('host'));
+  assert.equal(shot.mode, 'homing');
+  frames(session, 30);
+  assert.equal(ownShots(session.view('host')).length, 1);
+  frames(session, 15);
+  assert.equal(ownShots(session.view('host')).length, 0);
+});
+
+test('獵犬錐：沒有自動開火開關，按住不會連射，每發扣 1 發彈藥', () => {
+  const { session, hound, press, gunAmmo } = houndFight({ x: 880, y: 60 });
+  assert.notEqual(hound.auto, true);
+  session.dispatch('host', { ...neutralInput, fire: 1 });
+  frames(session, 90);
+  assert.equal(ownShots(session.view('host')).length, 0);
+  assert.equal(gunAmmo(), 12);
+  session.dispatch('host', press);
+  frames(session, 1);
+  session.dispatch('host', press);
+  frames(session, 1);
+  assert.equal(gunAmmo(), 11);
+  frames(session, 40);
+  session.dispatch('host', press);
+  frames(session, 1);
+  assert.equal(gunAmmo(), 10);
+});
+
+test('獵犬錐：寶箱、一般獎勵與菁英獎勵都可能出現', () => {
+  const found = { treasure: false, normal: false, elite: false };
+  for (let seed = 1; seed <= 200; seed++) {
+    const session = new Session(profile, 1, seeded(seed));
+    session.dispatch('host', { type: 'ready' });
+    session.enter(session.route.flat().find(node => node.type === 'treasure'));
+    if (session.view('host').treasures.some(item => item.key === 'hound')) found.treasure = true;
+    for (const type of ['normal', 'elite']) {
+      const node = session.route.flat().find(entry => entry.type === type);
+      session.phase = 'map';
+      session.current = session.route[0][0];
+      session.enter(node);
+      session.battle.started = 0;
+      for (const car of session.battle.cars.filter(car => car.team === 1)) car.hp = 0;
+      session.step(1 / 60);
+      assert.equal(session.phase, 'reward');
+      if (session.view('host').self.options.includes('hound')) found[type] = true;
+    }
+  }
+  assert.deepEqual(found, { treasure: true, normal: true, elite: true });
+});
+
+test('提示：獵犬錐顯示傷害、彈數、間隔與說明', () => {
+  const session = start();
+  const html = itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon-offer', weapon: 'hound' } });
+  assert.match(html, /獵犬錐/);
+  assert.match(html, /<dt>傷害<\/dt><dd>34<\/dd>/);
+  assert.match(html, /<dd>12 \/ 12 發<\/dd>/);
+  assert.match(html, /<dd>0\.6 秒<\/dd>/);
+  assert.match(html, /追/);
+});
+
+test('獵犬錐：通用彈藥包能補充，試車場試射不扣真實彈藥', () => {
+  const session = start();
+  const player = session.players[0];
+  const hound = session.item('hound');
+  hound.ammo = 4;
+  player.bag.push(hound);
+  session.supply(player);
+  session.dispatch('host', { type: 'useAmmo', pack: player.ammoPacks[0].id, weapon: hound.id });
+  assert.equal(hound.ammo, 10);
+  session.dispatch('host', { type: 'equip', id: hound.id, slot: 0 });
+  session.dispatch('host', { ...neutralInput, press: 1 });
+  frames(session, 1);
+  assert.equal(ownCar(session).guns[0].ammo, 11);
+  assert.equal(hound.ammo, 10);
+});
+
+test('獵犬錐：不能當起始武器', async () => {
+  const { STARTERS } = await import('../game/catalog.mjs');
+  assert.ok(!STARTERS.includes('hound'));
+});
+
+test('獵犬錐：戰鬥 HUD 顯示彈數並隨發射減少，且沒有自動開火開關', () => {
+  const { session, hound, press } = houndFight({ x: 880, y: 60 });
+  const hud = () => battleHUD(session.view('host'), uiFor().config.keys.keys.slots);
+  assert.match(hud(), /獵犬錐<[\s\S]*?<small>12/);
+  assert.equal(autoToggle(hud(), hound.id), undefined);
+  session.dispatch('host', press);
+  frames(session, 1);
+  assert.match(hud(), /獵犬錐<[\s\S]*?<small>11/);
+});

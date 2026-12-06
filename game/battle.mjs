@@ -208,7 +208,7 @@ export class Battle {
       return;
     }
     const spread = spec.mode === 'spread' ? [-.23, -.11, 0, .11, .23] : [0];
-    for (const delta of spread) this.launch(car, { x, y, angle: angle + delta, color: spec.color, speed: spec.speed, damage, mode: spec.mode, life: spec.mode === 'spread' ? .32 : 1.28 });
+    for (const delta of spread) this.launch(car, { x, y, angle: angle + delta, color: spec.color, speed: spec.speed, damage, mode: spec.mode, turn: spec.turn, life: spec.life ?? (spec.mode === 'spread' ? .32 : 1.28) });
     this.effects.push({ kind: 'flash', x, y, angle, size: 17, life: .10, color: spec.color });
   }
 
@@ -275,6 +275,7 @@ export class Battle {
     for (const shot of this.shots) {
       shot.life -= dt;
       if (shot.life <= 0) continue;
+      if (shot.mode === 'homing') this.steer(shot, dt);
       shot.x += Math.cos(shot.angle) * shot.speed * dt;
       shot.y += Math.sin(shot.angle) * shot.speed * dt;
       if (this.blocked(shot.x, shot.y, 2)) { if (shot.mode === 'blast') this.blast(shot); shot.life = 0; continue; }
@@ -286,7 +287,18 @@ export class Battle {
         if (shot.mode !== 'pierce') { shot.life = 0; break; }
       }
     }
+    for (const shot of this.shots) {
+      if (shot.mode === 'homing' && shot.life <= 0) this.effects.push({ kind: 'ring', x: shot.x, y: shot.y, size: 26, life: .3, color: shot.color });
+    }
     this.shots = this.shots.filter(shot => shot.life > 0);
+  }
+
+  // 追蹤彈每一步轉向最近且還活著的敵方單位，沒有目標就直飛。
+  steer(shot, dt) {
+    const targets = this.cars.filter(car => car.team !== shot.team && car.hp > 0);
+    if (!targets.length) return;
+    const target = targets.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest);
+    shot.angle += clamp(angleDelta(angleTo(shot, target), shot.angle), -shot.turn * dt, shot.turn * dt);
   }
 
   blast(shot) {
