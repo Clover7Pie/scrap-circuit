@@ -359,6 +359,7 @@ async function createRoom() {
   render(true);
   try {
     const owned = new Session(profile, ui.roomSize);
+    owned.dispatch('host', { type: 'loadLimit', on: session.loadLimit === true });
     const link = await HostRoom.open(code, owned);
     if (attempt !== flow) { link.close(); return; }
     host = link;
