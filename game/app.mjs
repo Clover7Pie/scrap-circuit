@@ -2,7 +2,7 @@
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
-import { $, battleHUD, campaign, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
+import { $, battleHUD, campaign, cursorBoard, escape, healthPanel, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
@@ -99,7 +99,7 @@ let pointerPress = 0;
 let routePointer = null;
 let routeDraft = null;
 let suppressedClick = 0;
-let lastCursorSend = 0;
+let sharedCursor = '';
 let mapOffset = null;
 let mapFloor = 0;
 let endWaitDisplay = '';
@@ -178,6 +178,7 @@ function leave(message = '') {
   host = null;
   guest = null;
   room = '';
+  sharedCursor = '';
   waitingLink = false;
   ui.connecting = false;
   ui.selected = null;
@@ -237,6 +238,9 @@ function render(force = false) {
     if (state.phase !== 'lobby' && state.phase !== 'battle') down.clear();
   }
   root.innerHTML = state.phase === 'lobby' ? lobby(state, room, ui) : campaign(state, room, ui);
+  if (room && state.phase !== 'map' && state.phase !== 'treasure') {
+    root.insertAdjacentHTML('beforeend', '<div class="cursor-layer" aria-hidden="true"></div>');
+  }
   $('#top-middle').innerHTML = state.phase === 'lobby' ?
     `<button type="button" data-act="mode" data-key="keys" class="${config.mode === 'keys' ? 'active' : ''}">鍵盤操作</button><button type="button" data-act="mode" data-key="mouse" class="${config.mode === 'mouse' ? 'active' : ''}">滑鼠操作</button><button type="button" data-act="settings">修改按鍵</button>` : '';
   $('#top-quick').hidden = state.phase === 'lobby' || state.phase === 'end' || !room;
@@ -378,6 +382,7 @@ async function joinRoom(code) {
       waiting(value) {
         if (attempt !== flow) return;
         waitingLink = value;
+        if (value) sharedCursor = '';
         renderPause();
       },
       ended(text) { if (attempt === flow) leave(text); },
@@ -705,7 +710,15 @@ window.addEventListener('blur', () => {
   pointerPress = 0;
   routePointer = null;
   routeDraft = null;
+  clearSharedPointer();
 });
+document.documentElement.addEventListener('pointerleave', clearSharedPointer);
+
+function clearSharedPointer() {
+  pointerAt = { x: -1, y: -1 };
+  shareCursor();
+  if (!tipByFocus) hideTip();
+}
 
 function arenaPoint(event, canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -719,6 +732,24 @@ function boardPoint(event, board) {
   const rect = board.getBoundingClientRect();
   const round = value => Math.round(clamp(value, 0, 1) * 10000) / 10000;
   return [round((event.clientX - rect.left) / rect.width), round((event.clientY - rect.top) / rect.height)];
+}
+
+function shareCursor() {
+  if (!room || state.paused || waitingLink) return;
+  const surface = state.phase;
+  const node = state.current?.id ?? null;
+  const board = cursorBoard(surface);
+  const visible = surface === 'map' ? $('#route-viewport') : board;
+  if (!visible) return;
+  const rect = visible.getBoundingClientRect();
+  const { x, y } = pointerAt;
+  const inside = !dialog.open && x >= rect.left && x < rect.left + visible.clientWidth &&
+    y >= rect.top && y < rect.top + visible.clientHeight;
+  const [nx, ny] = inside ? boardPoint({ clientX: x, clientY: y }, board) : [null, null];
+  const signature = [surface, node, nx, ny].join(':');
+  if (signature === sharedCursor) return;
+  sharedCursor = signature;
+  send({ type: 'cursor', surface, node, x: nx, y: ny }, false);
 }
 
 window.addEventListener('pointerdown', trackMiddle, true);
@@ -788,13 +819,6 @@ window.addEventListener('pointermove', event => {
         viewport.scrollLeft = routePointer.scroll - shift;
       }
     }
-  }
-  if (room && performance.now() - lastCursorSend >= 48) {
-    const board = state.phase === 'map' ? $('#route-board') : state.phase === 'treasure' ? $('.selection-panel') : null;
-    if (!board) return;
-    const [x, y] = board.contains(event.target) ? boardPoint(event, board) : [null, null];
-    send({ type: 'cursor', surface: state.phase, node: state.current.id, x, y }, false);
-    lastCursorSend = performance.now();
   }
 });
 
@@ -927,12 +951,13 @@ function frame(now) {
   }
   if (net) {
     netTime = now;
+    shareCursor();
     renderCursors(state);
   }
   if (hud < now && state.phase === 'battle') { hud = now + 105; updateHUD(); }
   const painted = arenaCanvas();
   if (painted) {
-    paintArena(painted, state.battle, state.self.id, config.mode === 'mouse' ? pointer : null);
+    paintArena(painted, state.battle, state.self.id);
     overlay();
     if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
       lastShotTime = state.battle.time;

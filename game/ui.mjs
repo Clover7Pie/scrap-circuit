@@ -1,6 +1,6 @@
 ﻿import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, weaponModifiers, weaponStats,
+  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
@@ -399,6 +399,12 @@ export function projectRouteCursor(x, y, width, height) {
   return { x: centerX + dx * scale, y: centerY + dy * scale, angle: Math.atan2(dy, dx) * 180 / Math.PI, edge: true };
 }
 
+export function cursorBoard(phase) {
+  if (phase === 'map') return $('#route-board');
+  if (phase === 'treasure') return $('.selection-panel');
+  return $('#app');
+}
+
 export function renderCursors(state) {
   const layer = $('.cursor-layer');
   if (!layer) return;
@@ -415,7 +421,7 @@ export function renderCursors(state) {
         cursor.y * board.clientHeight - viewport.scrollTop, viewport.clientWidth, viewport.clientHeight) :
         { x: cursor.x * layer.clientWidth, y: cursor.y * layer.clientHeight, angle: -135, edge: false };
       const right = point.edge && point.x > viewport.clientWidth / 2;
-      return `<div class="remote-cursor${point.edge ? ' cursor-edge' : ''}${right ? ' cursor-edge-right' : ''}" style="left:${point.x}px;top:${point.y}px;--dot:${player.color};--cursor-angle:${point.angle}deg"><span>➤</span> ${escape(player.name)}</div>`;
+      return `<div class="remote-cursor${point.edge ? ' cursor-edge' : ''}${right ? ' cursor-edge-right' : ''}" style="left:${point.x}px;top:${point.y}px;--dot:${player.color};--cursor-angle:${point.angle}deg"><i class="cursor-shape" aria-hidden="true"></i><span>${escape(player.name)}</span></div>`;
     }).join('');
 }
 

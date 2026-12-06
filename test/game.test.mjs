@@ -4,7 +4,7 @@ import { Battle } from '../game/battle.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
-import { battleHUD, campaign, itemTooltip, lobby, quickDirection, quickWheel, settings } from '../game/ui.mjs';
+import { battleHUD, campaign, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
@@ -128,6 +128,38 @@ test('共用寶箱先到先得，每人限一件，保留兩件', () => {
   session.dispatch(three, { type: 'treasure', id: 3 });
   assert.equal(session.treasures.filter(treasure => !treasure.claimant).length, 2);
   assert.equal(session.phase, 'map');
+});
+
+test('房主同步車庫與戰鬥游標，並忽略前一個畫面的資料', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', profile);
+  const sendCursor = (surface, node, x, y) => session.dispatch('host', { type: 'cursor', surface, node, x, y });
+  sendCursor('lobby', null, .25, .65);
+  assert.deepEqual(session.view('guest-1').cursor.host, { surface: 'lobby', x: .25, y: .65 });
+
+  session.start();
+  const traveler = session.current.id;
+  sendCursor('traveler', traveler, .4, .5);
+  sendCursor('lobby', null, 0, 0);
+  assert.deepEqual(session.view('guest-1').cursor.host, { surface: 'traveler', x: .4, y: .5 });
+
+  session.enter(session.route[1][0]);
+  const battle = session.current.id;
+  sendCursor('battle', traveler, .7, .4);
+  assert.equal(session.view('guest-1').cursor.host, undefined);
+  sendCursor('battle', battle, .7, .4);
+  assert.deepEqual(session.view('guest-1').cursor.host, { surface: 'battle', x: .7, y: .4 });
+  sendCursor('battle', battle, null, null);
+  assert.equal(session.view('guest-1').cursor.host, undefined);
+});
+
+test('地圖游標回到視野後使用左上指標，視野外的箭頭朝向隊友', () => {
+  assert.deepEqual(projectRouteCursor(80, 75, 280, 150), { x: 80, y: 75, angle: -135, edge: false });
+  assert.deepEqual(projectRouteCursor(390, 75, 280, 150), { x: 267, y: 75, angle: 0, edge: true });
+  assert.deepEqual(projectRouteCursor(-60, 75, 280, 150), { x: 13, y: 75, angle: 180, edge: true });
+
+  const upperRight = projectRouteCursor(330, -40, 280, 150);
+  assert.ok(upperRight.edge && upperRight.x > 140 && upperRight.y < 75 && upperRight.angle < 0);
 });
 
 test('掉線清除選路，重連恢復戰鬥，結束等待要剩餘玩家全部同意', () => {

@@ -140,7 +140,7 @@ function arenaBackground(map) {
   return canvas;
 }
 
-export function paintArena(canvas, battle, self, pointer) {
+export function paintArena(canvas, battle, self) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
   context.drawImage(arenaBackground(battle.map), 0, 0);
@@ -206,11 +206,6 @@ export function paintArena(canvas, battle, self, pointer) {
       circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
     }
     context.restore();
-  }
-  if (pointer) {
-    context.lineWidth = 1.4;
-    circle(context, pointer.x, pointer.y, 8, '#eef1cbaa', true);
-    circle(context, pointer.x, pointer.y, 1.5, '#eef1cb');
   }
 }
 

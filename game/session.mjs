@@ -418,7 +418,7 @@ export class Session {
       if (phase === 'map' || phase === 'battle') return this.setAutoFire(player, message.id, message.on);
     }
     if (message.type === 'cursor') {
-      if ((phase !== 'map' && phase !== 'treasure') || message.surface !== phase || message.node !== this.current.id) return;
+      if (message.surface !== phase || message.node !== (this.current?.id ?? null)) return;
       if (Number.isFinite(message.x) && Number.isFinite(message.y)) {
         this.cursor[id] = { surface: phase, x: safeNumber(message.x, 0, 1), y: safeNumber(message.y, 0, 1) };
       } else delete this.cursor[id];
