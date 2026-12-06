@@ -1324,3 +1324,60 @@ test('配裝容量的共用判斷：回報超過容量的是前排還是後排�
   assert.equal(equipOverflow('dart', slots, [item(3, 'hound')], 3, 4), 'rear');
   assert.equal(equipOverflow('dart', slots, [item(3, 'hound')], 3, 3), null);
 });
+
+const counts = html => [html.match(/前排 \d+\/\d+/)?.[0], html.match(/後排 \d+\/\d+/)?.[0]];
+const setCar = (session, car) => session.dispatch('host', { type: 'profile', profile: { ...profile, car } });
+
+test('容量計數：限制開啟時，大廳配裝區顯示前排與後排的佔格與容量，換車後容量跟著變', () => {
+  const session = new Session(profile, 1, seeded(51));
+  session.dispatch('host', { type: 'loadLimit', on: true });
+  const html = () => lobby(session.view('host'), '', uiFor());
+  assert.deepEqual(counts(html()), ['前排 1/2', '後排 0/2']);
+  setCar(session, 'axle');
+  assert.deepEqual(counts(html()), ['前排 1/3', '後排 0/2']);
+  setCar(session, 'ram');
+  assert.deepEqual(counts(html()), ['前排 1/3', '後排 0/3']);
+  session.dispatch('host', { type: 'profile', profile: { ...profile, car: 'ram', slot: 4 } });
+  assert.deepEqual(counts(html()), ['前排 0/3', '後排 1/3']);
+});
+
+test('容量計數：限制開啟時，路線圖裝備區的計數隨裝備即時更新', () => {
+  const session = limitedMap('dart');
+  const html = () => campaign(session.view('host'), '', uiFor());
+  assert.deepEqual(counts(html()), ['前排 1/2', '後排 0/2']);
+  assert.equal(put(session, 'flare', 4), true);
+  assert.deepEqual(counts(html()), ['前排 1/2', '後排 2/2']);
+  session.dispatch('host', { type: 'unequip', slot: 4 });
+  assert.deepEqual(counts(html()), ['前排 1/2', '後排 0/2']);
+});
+
+test('容量計數：計數不在裝備格按鈕與自動開火開關裡', () => {
+  const session = limitedMap('axle');
+  const html = campaign(session.view('host'), '', uiFor());
+  assert.doesNotMatch(html, /<button[^>]*>(?:(?!<\/button>)[\s\S])*(?:前排|後排) \d/);
+  assert.match(html, /data-act="auto-fire"/);
+});
+
+test('容量計數：限制關閉時大廳與路線圖都不顯示計數', () => {
+  const lobbySession = new Session(profile, 1, seeded(51));
+  assert.deepEqual(counts(lobby(lobbySession.view('host'), '', uiFor())), [undefined, undefined]);
+  const session = limitedMap('dart', false);
+  assert.deepEqual(counts(campaign(session.view('host'), '', uiFor())), [undefined, undefined]);
+});
+
+test('提示：所有武器顯示佔格，升級比較也顯示且不變', () => {
+  const session = start();
+  const player = session.players[0];
+  const tip = (tooltip, item) => itemTooltip(session.view('host'), { dataset: { tooltip, item: String(item.id) } });
+  const sizes = { rivet: 1, scatter: 1, arc: 1, flare: 2, rotor: 2, shield: 1, hound: 2, mine: 1 };
+  for (const [key, size] of Object.entries(sizes)) {
+    const item = session.item(key);
+    player.bag.push(item);
+    assert.match(tip('weapon', item), new RegExp(`佔 ${size} 格`), key);
+    assert.match(tip('upgrade', item), new RegExp(`<td>佔 ${size} 格</td><td>佔 ${size} 格</td>`), key);
+  }
+  assert.match(itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon-offer', weapon: 'flare' } }), /佔 2 格/);
+  session.enter(session.route[3][0]);
+  const gun = session.view('host').battle.cars.find(car => car.id === 'host').guns.find(Boolean);
+  assert.match(itemTooltip(session.view('host'), { dataset: { tooltip: 'battle-weapon', item: String(gun.id) } }), /佔 1 格/);
+});

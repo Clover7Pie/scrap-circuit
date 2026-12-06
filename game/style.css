@@ -94,6 +94,7 @@ h3 { font-size: .94rem; }
 .slot small { font-size: .67rem; color: var(--mute); }
 .slot strong { font-size: .75rem; }
 .slot-empty { border-style: dashed; }
+.load-count { grid-column: 1 / -1; margin-bottom: -.12rem; color: var(--mute); font-size: .72rem; }
 .slot-cell { position: relative; display: grid; min-width: 0; }
 .slot-cell > .slot { min-width: 0; }
 .auto-toggle { position: absolute; top: 2px; right: 2px; padding: .02rem .2rem; font-size: .58rem; line-height: 1.2; color: var(--off); background: #1b1f1b; }

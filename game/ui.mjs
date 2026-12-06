@@ -1,6 +1,6 @@
 ﻿import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, weaponModifiers, weaponStats,
+  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, loadTotals, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
@@ -48,20 +48,25 @@ function autoToggle(item, locked = false) {
   return btn('auto-fire', '自動', 'auto-toggle', `data-id="${item.id}" aria-pressed="${on}" aria-label="自動開火" title="自動開火：${on ? '開' : '關'}"${disabled(locked)}`);
 }
 
-function slotButtons(p, keys, phase, selected, locks = false) {
-  return `<div class="slots">${p.slots.map((item, index) => '<div class="slot-cell">' + btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
+function loadCount(p, row) {
+  const key = row ? 'rear' : 'front';
+  return `<span class="load-count">${row ? '後排' : '前排'} ${loadTotals(p.slots)[key]}/${CARS[p.car][key]}</span>`;
+}
+
+function slotButtons(p, keys, phase, selected, locks = false, limit = false) {
+  return `<div class="slots">${p.slots.map((item, index) => (limit && index % 3 === 0 ? loadCount(p, index / 3) : '') + '<div class="slot-cell">' + btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
     `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small><strong>${item ? WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') : '空位'}</strong>`,
     'slot' + (item ? '' : ' slot-empty') + (item && (item.id === selected || phase === 'lobby') ? ' active' : ''),
     `data-index="${index}" ${item ? weaponTip('weapon', item.id) : ''} ${item && phase === 'map' ? 'draggable="true"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`) +
     autoToggle(item, locks || phase !== 'lobby' && phase !== 'map') + '</div>').join('')}</div>`;
 }
 
-function loadSection(p, keys, locked) {
+function loadSection(p, keys, locked, limit) {
   return panel('起始武器', `<div class="panel-body">
     <div class="weapon-list">${STARTERS.map(key => btn('starter', `<strong>${WEAPONS[key].name}</strong><small>${key === 'rivet' ? '連射' : key === 'scatter' ? '散射' : '近距離'}</small>`, key === p.starter ? 'active' : '', `data-key="${key}"${disabled(locked)}`)).join('')}</div>
     <div class="weapon-spec">${WEAPONS[p.starter].desc}</div>
     <div class="slot-heading"><h3>武器裝備格</h3><span>起始裝備 1 件</span></div>
-    ${slotButtons(p, keys, 'lobby', null, locked)}
+    ${slotButtons(p, keys, 'lobby', null, locked, limit)}
     </div>`, 'load-panel', '<span>任選一格</span>');
 }
 
@@ -106,7 +111,7 @@ export function lobby(state, room, ui) {
       <div class="ident"><label for="pilot-name">遊戲 ID</label><input id="pilot-name" maxlength="16" autocomplete="off" value="${escape(p.name)}"${disabled(p.ready)}></div>
       ${room ? crewList(state) : ''}</div>
     </section>
-    <div class="lobby-grid">${carSection(p, p.ready)}${loadSection(p, keys, p.ready)}${roomSection(state, room, ui)}
+    <div class="lobby-grid">${carSection(p, p.ready)}${loadSection(p, keys, p.ready, state.loadLimit)}${roomSection(state, room, ui)}
     ${panel('即時試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
       <div class="practice-meta"><span>◆ 左側為玩家出發區　◎ 兩座標靶可重生</span><span>${controlHint(ui.config)}</span></div>`,
       'practice-panel', '<span>操作測試</span>')}
@@ -126,7 +131,7 @@ function runSide(state, room, { config, selected, selectedAmmo }) {
   const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
   const slot = p.slots.findIndex(item => item?.id === selected);
   const equipped = panel('武器裝備區', `<div class="panel-body">
-    ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected)}
+    ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected, false, state.loadLimit)}
     ${allowed ? '<p class="hint">先選武器再選裝備格，也可以拖放。</p>' : ''}
     ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(p.slots.filter(Boolean).length <= 1)}`) : ''}
     </div>`);
@@ -316,7 +321,7 @@ const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 function weaponRows(item, modifiers) {
   const spec = WEAPONS[item.key];
   const { damage, cooldown, shieldDuration } = weaponStats(item, modifiers);
-  const rows = [['等級', String(item.level)]];
+  const rows = [['等級', String(item.level)], ['空間', `佔 ${spec.size} 格`]];
   if (shieldDuration === null) {
     rows.push([spec.mode === 'spread' ? '每枚碎片傷害' : '傷害', statNumber.format(damage)]);
   } else rows.push(['護罩持續時間', statNumber.format(shieldDuration) + ' 秒']);
