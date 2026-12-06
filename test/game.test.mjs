@@ -1055,6 +1055,21 @@ test('踏板雷：試車場換裝重建車子後，已放下的地雷保留', ()
   assert.deepEqual(mines(), before);
 });
 
+test('踏板雷：玩家離開試車場時，他放的地雷一起移除', () => {
+  const { session, battle, mines, place } = mineLab(4, 2);
+  const guest = session.players[1];
+  const mine = session.item('mine');
+  guest.bag.push(mine);
+  session.dispatch('guest-1', { type: 'equip', id: mine.id, slot: 4 });
+  Object.assign(battle.cars.find(car => car.id === 'guest-1'), { x: 300, y: 400, angle: 0, speed: 0 });
+  session.dispatch('guest-1', { ...neutralInput, press: 1 << 4 });
+  place(300, 270);
+  assert.equal(mines().length, 2);
+  session.disconnect('guest-1');
+  assert.equal(mines().length, 1);
+  assert.ok(mines()[0].y < 300);
+});
+
 test('踏板雷：沒有自動開火開關，按住不會連射，每顆扣 1 發彈藥，間隔 0.5 秒', () => {
   const { session, mine, mines, place } = mineLab(4);
   const ammo = () => session.view('host').battle.cars.find(car => car.id === 'host').guns[4].ammo;

@@ -68,6 +68,7 @@ export class Battle {
   syncTest(players) {
     const ids = new Set(players.map(player => player.id));
     this.cars = this.cars.filter(car => car.team === 1 || ids.has(car.id));
+    this.mines = this.mines.filter(mine => ids.has(mine.owner));
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
       const changed = car && (car.kind !== player.car || player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
