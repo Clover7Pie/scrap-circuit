@@ -1,4 +1,4 @@
-﻿import { arenaFor, CARS, WEAPONS, BOSSES, clamp, weaponModifiers, weaponStats } from './catalog.mjs';
+﻿import { arenaFor, CARS, WEAPONS, BOSSES, canAutoFire, clamp, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
@@ -75,6 +75,7 @@ export class Battle {
       const current = this.cars.find(entry => entry.id === player.id);
       current.color = player.color;
       current.name = player.name;
+      current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });
     }
   }
 
@@ -160,7 +161,7 @@ export class Battle {
       gun.cd = Math.max(0, gun.cd - dt);
       const spec = WEAPONS[gun.key];
       const bit = 1 << index;
-      const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit));
+      const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit)) || (gun.auto === true && canAutoFire(gun));
       if (triggered && gun.cd === 0 && gun.ammo !== 0) this.attack(car, gun, spec, index);
     });
     car.input.press = 0;

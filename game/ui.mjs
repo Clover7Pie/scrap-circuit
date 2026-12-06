@@ -1,6 +1,6 @@
 ﻿import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canRefillWeapon, clamp, weaponModifiers, weaponStats,
+  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
@@ -42,11 +42,18 @@ function carSection(p, locks) {
     </div>`, 'vehicle-panel', '<span>車身性能</span>');
 }
 
+function autoToggle(item, locked = false) {
+  if (!canAutoFire(item)) return '';
+  const on = item.auto === true;
+  return btn('auto-fire', '自動', 'auto-toggle', `data-id="${item.id}" aria-pressed="${on}" aria-label="自動開火" title="自動開火：${on ? '開' : '關'}"${disabled(locked)}`);
+}
+
 function slotButtons(p, keys, phase, selected, locks = false) {
-  return `<div class="slots">${p.slots.map((item, index) => btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
+  return `<div class="slots">${p.slots.map((item, index) => '<div class="slot-cell">' + btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
     `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small><strong>${item ? WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') : '空位'}</strong>`,
     'slot' + (item ? '' : ' slot-empty') + (item && (item.id === selected || phase === 'lobby') ? ' active' : ''),
-    `data-index="${index}" ${item ? weaponTip('weapon', item.id) : ''} ${item && phase === 'map' ? 'draggable="true"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`)).join('')}</div>`;
+    `data-index="${index}" ${item ? weaponTip('weapon', item.id) : ''} ${item && phase === 'map' ? 'draggable="true"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`) +
+    autoToggle(item, locks || phase !== 'map') + '</div>').join('')}</div>`;
 }
 
 function loadSection(p, keys, locked) {
@@ -267,11 +274,11 @@ function battleScreen(state, config) {
 export function battleHUD(state, keys) {
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   if (!own) return '';
-  return own.guns.map((gun, index) => `<div class="slot${gun ? '' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
+  return own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? '' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
     <small><kbd>${keyLabel(keys[index])}</kbd> ${SLOTS[index]}</small>
     <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
     ${gun ? `<small>${gun.ammo === null ? '∞' : gun.ammo}${gun.cd > 0 ? '　等候 ' + gun.cd.toFixed(1) + 's' : '　就緒'}</small>` : ''}
-    </div>`).join('');
+    </div>${autoToggle(gun, state.paused)}</div>`).join('');
 }
 
 export function campaign(state, room, ui) {

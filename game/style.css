@@ -92,6 +92,10 @@ h3 { font-size: .94rem; }
 .slot small { font-size: .67rem; color: var(--mute); }
 .slot strong { font-size: .75rem; }
 .slot-empty { border-style: dashed; }
+.slot-cell { position: relative; display: grid; min-width: 0; }
+.slot-cell > .slot { min-width: 0; }
+.auto-toggle { position: absolute; top: 2px; right: 2px; padding: .02rem .2rem; font-size: .58rem; line-height: 1.2; color: var(--off); background: #1b1f1b; }
+.auto-toggle[aria-pressed=true] { background: #30372a; }
 .room-panel .panel-body { display: grid; gap: .61rem; }
 .room-panel input { width: 100%; }
 .join-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .34rem; }
@@ -165,7 +169,8 @@ h3 { font-size: .94rem; }
 .intel p { color: var(--mute); font-size: .79rem; }
 .battle-hud { display: flex; flex-wrap: wrap; gap: .38rem; align-items: stretch; padding: .52rem; border-top: 1px solid var(--line); }
 .battle-panel .arena { max-height: min(56vh, 540px); object-fit: contain; }
-.battle-hud .slot { flex: 1; min-width: 63px; background: #202621; border: 1px solid var(--line); }
+.battle-hud .slot-cell { flex: 1; min-width: 63px; }
+.battle-hud .slot { background: #202621; border: 1px solid var(--line); }
 .countdown { pointer-events: none; display: grid; place-items: center; position: absolute; inset: 0; background: #12191366; }
 .countdown strong { font: 800 clamp(3rem, 11vw, 7.5rem) var(--mono); color: #e4efac; text-shadow: 0 4px 20px #161a0b; }
 .end-screen { max-width: 620px; margin: 5vh auto; text-align: center; }

@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, makeRoute } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
-import { itemTooltip, quickDirection, quickWheel, settings } from '../game/ui.mjs';
+import { battleHUD, campaign, itemTooltip, quickDirection, quickWheel, settings } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
+const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
+const ownShots = view => view.battle.shots.filter(shot => shot.mode !== 'enemy');
+const uiFor = () => ({
+  config: { mode: 'keys', volume: .3, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
+  selected: null, selectedAmmo: null, eraser: false,
+});
+const autoToggle = (html, id) => html.match(new RegExp(`data-act="auto-fire" data-id="${id}"[^>]*aria-pressed="(true|false)"`))?.[1];
 function seeded(seed) {
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -30,6 +37,18 @@ function start(size = 1) {
   }
   assert.equal(session.phase, 'map');
   return session;
+}
+
+function fight(session) {
+  session.enter(session.route.flat().find(node => node.type === 'normal'));
+  assert.equal(session.phase, 'battle');
+  session.battle.started = 0;
+  for (const car of session.battle.cars.filter(car => car.team === 1)) car.attack = 99;
+  return session.battle;
+}
+
+function frames(session, count) {
+  for (let frame = 0; frame < count; frame++) session.step(1 / 60);
 }
 
 test('15 層地圖可從每條岔路抵達固定寶箱、據點和 BOSS', () => {
@@ -366,4 +385,117 @@ test('設定頁說明快捷訊息的新操作：方向鍵、中鍵或 F 鍵輪�
     assert.match(html, /F/);
     assert.doesNotMatch(html, /再按左鍵傳送/);
   }
+});
+
+test('自動開火：無限彈藥武器預設開啟，不按鍵也朝前後排各自的方向射擊', () => {
+  const session = start();
+  const player = session.players[0];
+  const back = session.item('scatter');
+  player.slots[4] = back;
+  assert.equal(player.slots[1].auto, true);
+  assert.equal(back.auto, true);
+  fight(session);
+  session.dispatch('host', neutralInput);
+  frames(session, 3);
+  const shots = ownShots(session.view('host'));
+  assert.ok(shots.some(shot => Math.cos(shot.angle) > 0));
+  assert.ok(shots.some(shot => Math.cos(shot.angle) < 0));
+});
+
+test('自動開火：關閉後不按鍵不開火，按鍵仍可開火', () => {
+  const session = start();
+  const starter = session.players[0].slots[1];
+  fight(session);
+  session.dispatch('host', { type: 'autoFire', id: starter.id, on: false });
+  session.dispatch('host', neutralInput);
+  frames(session, 20);
+  assert.equal(ownShots(session.view('host')).length, 0);
+  session.dispatch('host', { ...neutralInput, press: 1 << 1 });
+  frames(session, 1);
+  assert.equal(ownShots(session.view('host')).length, 1);
+});
+
+test('自動開火：重型武器不會自動開火，切換訊息對它無效', () => {
+  const session = start();
+  const player = session.players[0];
+  const flare = session.item('flare');
+  player.slots[0] = flare;
+  session.dispatch('host', { type: 'autoFire', id: flare.id, on: true });
+  assert.notEqual(flare.auto, true);
+  session.dispatch('host', { type: 'autoFire', id: player.slots[1].id, on: false });
+  const battle = fight(session);
+  session.dispatch('host', { type: 'autoFire', id: flare.id, on: true });
+  session.dispatch('host', neutralInput);
+  frames(session, 60);
+  assert.equal(ownShots(session.view('host')).length, 0);
+  assert.equal(battle.cars.find(car => car.id === 'host').guns[0].ammo, 10);
+});
+
+test('自動開火：開關跟著武器走，換格、收進背包、戰鬥中切換都保留', () => {
+  const session = start();
+  const player = session.players[0];
+  const starter = player.slots[1];
+  const spare = session.item('scatter');
+  player.bag.push(spare);
+  session.dispatch('host', { type: 'autoFire', id: starter.id, on: false });
+  assert.equal(starter.auto, false);
+  session.dispatch('host', { type: 'equip', id: starter.id, slot: 4 });
+  assert.equal(player.slots[4].auto, false);
+  session.dispatch('host', { type: 'equip', id: spare.id, slot: 0 });
+  session.dispatch('host', { type: 'unequip', slot: 4 });
+  assert.equal(player.bag.find(item => item.id === starter.id).auto, false);
+  session.dispatch('host', { type: 'autoFire', id: spare.id, on: false });
+  session.dispatch('host', { type: 'equip', id: starter.id, slot: 2 });
+  assert.equal(player.slots[2].auto, false);
+  assert.equal(player.slots[0].auto, false);
+
+  const battle = fight(session);
+  session.dispatch('host', { type: 'autoFire', id: starter.id, on: true });
+  assert.equal(battle.cars.find(car => car.id === 'host').guns[2].auto, true);
+  session.dispatch('host', neutralInput);
+  frames(session, 2);
+  assert.equal(ownShots(session.view('host')).length, 1);
+  for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
+  frames(session, 1);
+  assert.equal(session.phase, 'reward');
+  assert.equal(player.slots[2].auto, true);
+  assert.equal(player.slots[0].auto, false);
+});
+
+test('自動開火：斷線暫停時不推進，切換訊息被忽略', () => {
+  const session = start(2);
+  const starter = session.players[0].slots[1];
+  const battle = fight(session);
+  session.disconnect('guest-1');
+  assert.equal(session.paused, true);
+  session.dispatch('host', { type: 'autoFire', id: starter.id, on: false });
+  assert.equal(starter.auto, true);
+  assert.equal(battle.cars.find(car => car.id === 'host').guns[1].auto, true);
+  const pausedAt = battle.time;
+  frames(session, 20);
+  assert.equal(battle.time, pausedAt);
+  assert.equal(ownShots(session.view('host')).length, 0);
+});
+
+test('自動開火開關：裝備格與戰鬥 HUD 的無限彈藥武器有開關並反映狀態，重型武器沒有', () => {
+  const session = start();
+  const player = session.players[0];
+  const flare = session.item('flare');
+  const scatter = session.item('scatter');
+  player.slots[0] = flare;
+  player.slots[4] = scatter;
+  session.dispatch('host', { type: 'autoFire', id: scatter.id, on: false });
+  const ui = uiFor();
+  const map = campaign(session.view('host'), '', ui);
+  assert.equal(autoToggle(map, player.slots[1].id), 'true');
+  assert.equal(autoToggle(map, scatter.id), 'false');
+  assert.equal(autoToggle(map, flare.id), undefined);
+  assert.equal(map.match(/data-act="auto-fire"/g).length, 2);
+
+  fight(session);
+  const hud = battleHUD(session.view('host'), ui.config.keys.keys.slots);
+  assert.equal(autoToggle(hud, player.slots[1].id), 'true');
+  assert.equal(autoToggle(hud, scatter.id), 'false');
+  assert.equal(autoToggle(hud, flare.id), undefined);
+  assert.equal(hud.match(/data-act="auto-fire"/g).length, 2);
 });

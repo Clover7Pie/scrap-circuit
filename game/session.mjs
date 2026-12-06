@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canRefillWeapon, clamp, makeRoute, pick, sample,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, makeRoute, pick, sample,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -93,7 +93,21 @@ export class Session {
   }
 
   item(key) {
-    return { id: ++this.serial, key, level: 1, ammo: WEAPONS[key].ammo ?? null };
+    const item = { id: ++this.serial, key, level: 1, ammo: WEAPONS[key].ammo ?? null };
+    if (canAutoFire(item)) item.auto = true;
+    return item;
+  }
+
+  setAutoFire(player, id, on) {
+    if (typeof on !== 'boolean') return;
+    const owned = [...player.slots, ...player.bag].find(item => item?.id === id);
+    if (!canAutoFire(owned)) return;
+    owned.auto = on;
+    if (this.phaseFor(player) === 'battle') {
+      const gun = this.battle.cars.find(car => car.id === player.id)?.guns.find(entry => entry?.id === id);
+      if (gun) gun.auto = on;
+    }
+    this.touch();
   }
 
   resetLobby() {
@@ -366,6 +380,10 @@ export class Session {
       return;
     }
     const phase = this.phaseFor(player);
+    if (message.type === 'autoFire') {
+      if (phase === 'map' || phase === 'battle') this.setAutoFire(player, message.id, message.on);
+      return;
+    }
     if (message.type === 'cursor') {
       if ((phase !== 'map' && phase !== 'treasure') || message.surface !== phase || message.node !== this.current.id) return;
       if (Number.isFinite(message.x) && Number.isFinite(message.y)) {

@@ -23,6 +23,10 @@ export const AMMO_PACK_ROUNDS = 6;
 export const AMMO_REWARD_PACKS = 2;
 export const MAX_WEAPON_LEVEL = 5;
 
+export function canAutoFire(item) {
+  return item != null && WEAPONS[item.key]?.ammo === undefined;
+}
+
 export function canRefillWeapon(item) {
   return item != null && WEAPONS[item.key].ammo > item.ammo;
 }

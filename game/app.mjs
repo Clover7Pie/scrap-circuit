@@ -108,6 +108,7 @@ let lastErase = 0;
 let composing = false;
 let deferredRender = null;
 let pressing = false;
+let pressTarget = null;
 let wheel = null;
 let middleHeld = false;
 
@@ -307,7 +308,8 @@ function updateHUD() {
   const focused = [bars, arms].some(area => area?.contains(document.activeElement));
   const keepFocus = focused && tipByFocus ? tipQuery : '';
   if (bars) bars.innerHTML = healthPanel(state);
-  if (arms) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
+  // 按住 HUD 時不重繪，否則按下與放開落在不同元素上，開關的 click 不會觸發。
+  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
   if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
   refreshTip();
 }
@@ -526,6 +528,8 @@ function actions(button) {
       ui.selected = null;
       ui.selectedAmmo = null;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
+    case 'auto-fire':
+      return send({ type: 'autoFire', id: Number(button.dataset.id), on: button.getAttribute('aria-pressed') !== 'true' });
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
     case 'clear-marks': return send({ type: 'clearMarks' });
@@ -589,6 +593,7 @@ document.addEventListener('focusout', event => {
 
 document.addEventListener('pointerdown', event => {
   pressing = true;
+  pressTarget = event.target;
   const field = document.activeElement;
   if (!textEntry(field) || field.contains(event.target) || field.form?.contains(event.target)) return;
   field.blur();
