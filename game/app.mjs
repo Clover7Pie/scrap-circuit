@@ -105,6 +105,9 @@ let mapFloor = 0;
 let endWaitDisplay = '';
 let hostClock;
 let lastErase = 0;
+let composing = false;
+let deferredRender = null;
+let pressing = false;
 
 function remember() {
   try { localStorage.setItem(STORE, JSON.stringify({ ...config, profile })); } catch { /* Storage can be disabled. */ }
@@ -198,6 +201,11 @@ function render(force = false) {
   if (!state?.self) return;
   const changed = displayedPhase !== state.phase;
   if (!force && !changed && displayedRevision === state.revision && selectedRoom === room) {
+    renderPause();
+    return;
+  }
+  if (composing) {
+    deferredRender = Boolean(deferredRender) || force;
     renderPause();
     return;
   }
@@ -507,11 +515,52 @@ document.addEventListener('submit', event => {
   }
 });
 
+function rename(field) {
+  const name = field.value.trim().slice(0, 16);
+  if (name && name !== profile.name) updateProfile({ name });
+}
+
+function flushDeferredRender() {
+  setTimeout(() => {
+    if (composing || pressing || deferredRender === null) return;
+    const force = deferredRender;
+    deferredRender = null;
+    render(force);
+  });
+}
+
+function endComposition() {
+  if (!composing) return;
+  composing = false;
+  flushDeferredRender();
+}
+
+document.addEventListener('compositionstart', event => {
+  if (textEntry(event.target)) composing = true;
+}, true);
+document.addEventListener('compositionend', event => {
+  if (event.target.id === 'pilot-name') rename(event.target);
+  endComposition();
+}, true);
+document.addEventListener('focusout', event => {
+  if (textEntry(event.target)) endComposition();
+}, true);
+
+document.addEventListener('pointerdown', event => {
+  pressing = true;
+  const field = document.activeElement;
+  if (!textEntry(field) || field.contains(event.target) || field.form?.contains(event.target)) return;
+  field.blur();
+}, true);
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => {
+    pressing = false;
+    flushDeferredRender();
+  }, true);
+}
+
 document.addEventListener('input', event => {
-  if (event.target.id === 'pilot-name') {
-    const name = event.target.value.trim().slice(0, 16);
-    if (name) updateProfile({ name });
-  }
+  if (event.target.id === 'pilot-name' && !event.isComposing) rename(event.target);
   if (event.target.id === 'invite-code') ui.inviteEntry = event.target.value.toUpperCase();
   if (event.target.id === 'room-size') ui.roomSize = Number(event.target.value);
   if (event.target.id === 'volume') {
@@ -549,7 +598,14 @@ function typing(target) {
   return target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
 }
 
+const nonTextInputs = ['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'];
+function textEntry(target) {
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable ||
+    target instanceof HTMLInputElement && !nonTextInputs.includes(target.type);
+}
+
 window.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (attemptsBind(event)) return;
   if (event.code === 'Escape' && !dialog.open) { event.preventDefault(); openSettings(); return; }
   if (typing(event.target) || dialog.open || state.paused || waitingLink) return;
@@ -591,6 +647,7 @@ window.addEventListener('keyup', event => {
 });
 
 window.addEventListener('blur', () => {
+  pressing = false;
   down.clear();
   buttons.clear();
   pointerPress = 0;
