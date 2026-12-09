@@ -1,6 +1,6 @@
 # 改用原作數值的車、武器與場地（爬塔玩法不變）
 
-標籤：`needs-research`（等 `.scratch/original-research/issues/` 的 07～11 完成才開始實作；完成後補齊使用者故事與票券，改成 `ready-for-agent`）
+標籤：`ready-for-agent`（部分）。研究已收尾，票券在 `issues/`：01、02 可開工；03～06 被未決定事項或使用者選擇擋住。
 
 ## 問題陳述
 
