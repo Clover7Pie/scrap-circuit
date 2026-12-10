@@ -3,6 +3,7 @@ import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, WEAPONS, canAutoFire, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor, mountProblem, mountsFor, pick,
   profileFrom, sample, usableWeapon,
+  canCarry,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -12,8 +13,13 @@ const shortText = (value, limit) => typeof value === 'string' ? Array.from(value
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
 // 獎勵只出現已做出行為的裝備（目前只有 30mm 火神砲）。
-const rewardKeys = () => Object.keys(WEAPONS).filter(key => WEAPONS[key].ready);
-const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...rewardKeys()] : rewardKeys();
+const readyKeys = () => Object.keys(WEAPONS).filter(key => WEAPONS[key].ready);
+// 只給 cars（車種清單）裡至少一台裝得上的；金手指把容量調到什麼都裝不下時照樣給。
+const rewardKeys = (cars, tuning) => {
+  const fitting = readyKeys().filter(key => cars.some(car => canCarry(car, key, tuning)));
+  return fitting.length ? fitting : readyKeys();
+};
+const treasureKeys = (cars, tuning) => [...(LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive'] : []), ...rewardKeys(cars, tuning)];
 const rewardLabel = key => (GEAR[key] || WEAPONS[key]).name;
 
 export class Session {
@@ -238,7 +244,8 @@ export class Session {
     } else if (node.type === 'treasure') {
       // 寶箱件數 ＝ 人數 ＋ 2；可選的東西不夠多樣時重複出現。
       const keys = [];
-      while (keys.length < this.active.length + 2) keys.push(...sample(treasureKeys(), this.active.length + 2 - keys.length, this.random));
+      const pool = treasureKeys(this.active.map(player => player.car), this.tuning);
+      while (keys.length < this.active.length + 2) keys.push(...sample(pool, this.active.length + 2 - keys.length, this.random));
       this.treasures = keys.map((key, index) => ({ id: index, key, claimant: null }));
     } else if (node.type === 'camp') {
       if (node.floor === 14) this.bossRevealed = true;
@@ -290,17 +297,18 @@ export class Session {
         const heal = Math.ceil(car.maxHp * postBattleHealFraction) + (LEGACY_GROWTH && player.gear.includes('coil') ? 8 : 0);
         player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * postBattleMinHpFraction)) + heal);
         player.done = false;
-        player.options = this.rollReward(this.current.type === 'elite');
+        player.options = this.rollReward(this.current.type === 'elite', player);
       }
     }
     this.touch();
   }
 
-  rollReward(elite = false) {
+  rollReward(elite, player) {
     // 最多兩件不同的裝備；停用舊成長系統前，另一格是設備。
-    if (!LEGACY_GROWTH) return sample(rewardKeys(), 2, this.random);
+    const keys = rewardKeys([player.car], this.tuning);
+    if (!LEGACY_GROWTH) return sample(keys, 2, this.random);
     const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
-    return [pick(rewardKeys(), this.random), gear];
+    return [pick(keys, this.random), gear];
   }
 
   grant(player, key) {
@@ -335,7 +343,7 @@ export class Session {
     const high = Object.keys(GEAR).filter(key => GEAR[key].rarity === '高等');
     const low = Object.keys(GEAR).filter(key => GEAR[key].rarity === '低等');
     if (selected === 0 || selected === 1 || selected === 6) {
-      const groups = selected === 0 ? [this.rollReward(), this.rollReward(true)] : [selected === 1 ? high : low];
+      const groups = selected === 0 ? [this.rollReward(false, player), this.rollReward(true, player)] : [selected === 1 ? high : low];
       if (selected === 1) player.curses.push(pick(Object.keys(CURSES), this.random));
       player.giftGroups = groups;
       player.pendingGift = 'item';

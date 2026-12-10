@@ -1,5 +1,5 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, canAutoFire, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers, weaponStats } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, canAutoFire, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -34,6 +34,7 @@ export class Battle {
     this.time = 0;
     this.sequence = 0;
     this.shots = [];
+    this.blasts = [];
     this.effects = [];
     this.cars = [];
     this.contacts = new Set();
@@ -101,7 +102,7 @@ export class Battle {
   buildCar({ id, name, team, kind, color, x, y, angle, guns, rule, hpScale = 1, mods = {} }) {
     const car = {
       id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
-      input: { ...STOP }, guns, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
+      input: { ...STOP }, guns, turret: 0, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
@@ -263,6 +264,7 @@ export class Battle {
     }
     this.collideCars(alive);
     this.updateShots();
+    this.updateBlasts();
     for (const car of this.cars) if (car.invuln > 0) car.invuln--;
     for (const effect of this.effects) effect.life -= STEP;
     this.effects = this.effects.filter(effect => effect.life > 0);
@@ -353,6 +355,7 @@ export class Battle {
   control(car) {
     const { input } = car;
     this.drive(car, input);
+    this.aimTurret(car);
     car.guns.forEach((gun, index) => {
       // 還沒做出行為的裝備只佔重量與容量。
       if (!usableWeapon(gun)) return;
@@ -362,8 +365,24 @@ export class Battle {
       const auto = gun.auto === true && canAutoFire(gun, this.tuning);
       const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit)) || auto;
       if (triggered && gun.cd === 0 && (auto || gun.ammo !== 0)) this.attack(car, gun, spec, index);
+      // 連發打到一半停手超過一組的冷卻時間，下次重新從第一發算起。
+      else if (gun.fired && gun.cd === 0 && !(input.fire & bit) && ++gun.idle >= spec.cooldown) gun.fired = 0;
     });
     car.input.press = 0;
+  }
+
+  // 裝著 T 級主砲的車，砲塔自己轉（car.turret 是相對車頭的角度）：對準最近的敵人，沒有敵人就轉回車頭；
+  // 按住那把武器的發射鍵時停住不轉（原作 0x0605D03C）。
+  aimTurret(car) {
+    const slot = car.guns.findIndex(gun => gun && WEAPONS[gun.key].turret);
+    if (slot < 0) { car.turret = 0; return; }
+    if (car.input.fire & 1 << slot) return;
+    const enemies = this.cars.filter(other => other.team !== car.team && other.hp > 0 && !other.removed);
+    const target = enemies.length ? enemies.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest) : null;
+    const { turretTurn, turretReturn } = this.tuning.battle;
+    const rate = (target ? turretTurn : turretReturn) * DEG;
+    const wanted = target ? angleTo(car, target) - car.angle : 0;
+    car.turret = angleDelta(car.turret + clamp(angleDelta(wanted, car.turret), -rate, rate), 0);
   }
 
   // 行駛方式依車種（CARS 的 move）：先各自算出這一步的車頭、速度與行進方向，再一起往前走。
@@ -493,16 +512,47 @@ export class Battle {
   }
 
   attack(car, gun, spec, index) {
-    const backwards = gun.mount === 'rear';
-    const angle = car.angle + (backwards ? Math.PI : 0);
-    const offset = (index % 3 - 1) * 8;
-    const x = car.x + Math.cos(angle) * 26 - Math.sin(car.angle) * offset;
-    const y = car.y + Math.sin(angle) * 26 + Math.cos(car.angle) * offset;
+    const angle = car.angle + (gun.mount === 'rear' ? Math.PI : 0) + (WEAPONS[gun.key].turret ? car.turret : 0);
+    // 主砲的砲口在車前方，距離隨車身大小；其他武器在固定的距離，依槽位左右錯開。
+    const { size, scale } = this.tuning.cars[car.kind].hit;
+    const forward = spec.muzzle ? spec.muzzle * size * scale / 256 / 65536 : 26;
+    const side = spec.muzzle ? 0 : (index % 3 - 1) * 8;
+    const x = car.x + Math.cos(angle) * forward - Math.sin(car.angle) * side;
+    const y = car.y + Math.sin(angle) * forward + Math.cos(car.angle) * side;
     const { damage, cooldown } = weaponStats(gun, car, this.tuning);
     gun.cd = Math.round(cooldown);
-    if (gun.ammo !== null && gun.auto !== true) gun.ammo--;
-    this.shots.push({ ...spec, id: ++this.sequence, owner: car.id, team: car.team, key: gun.key, x, y, angle, damage, pitch: spec.speed / 60, flown: 0 });
-    this.effects.push({ kind: 'flash', x, y, angle, size: 17, life: .10, color: spec.color });
+    if (spec.burst) {
+      gun.fired = (gun.fired ?? 0) + 1;
+      gun.idle = 0;
+      if (gun.fired < spec.burst) gun.cd = spec.burstInterval;
+      else gun.fired = 0;
+    }
+    // 砲口伸在車身外面：車身和砲口之間隔著牆時打在牆上，不能從牆的另一側飛出去。車不在這裡檢查，
+    // 貼得比砲口近的目標本來就打不到（原作的戰車砲塔也是）。
+    const wall = this.wallBetween(car, { x, y });
+    // 自動發射與電腦車（ammo: null）彈藥無限；霰彈一顆耗 1 彈，剩不到一整組就射剩下的。
+    const spends = gun.ammo !== null && gun.auto !== true;
+    const pellets = Math.min(spec.pellets ?? 1, spends ? gun.ammo : Infinity);
+    if (spends) gun.ammo -= pellets;
+    for (let pellet = 0; pellet < pellets; pellet++) {
+      // 第一顆正前，之後左、右各偏 spread 度。
+      const turned = angle + (pellet ? (pellet % 2 ? -1 : 1) * Math.ceil(pellet / 2) * spec.spread * DEG : 0);
+      const shot = { ...spec, id: ++this.sequence, owner: car.id, team: car.team, key: gun.key, x, y, angle: turned, damage, pitch: spec.speed / 60, flown: 0 };
+      if (wall) this.explode({ ...shot, ...wall }, false);
+      else this.shots.push(shot);
+    }
+    this.effects.push({ kind: 'flash', ...(wall ?? { x, y }), angle, size: 17, life: .10, color: spec.color });
+  }
+
+  // from 走到 to（含 to）路上第一個在牆裡的點；沒有牆是 null。
+  wallBetween(from, to) {
+    const count = Math.ceil(distance(from, to) / SHOT_PITCH);
+    for (let i = 1; i <= count; i++) {
+      const x = from.x + (to.x - from.x) * i / count;
+      const y = from.y + (to.y - from.y) * i / count;
+      if (this.blocked(x, y, 0)) return { x, y };
+    }
+    return null;
   }
 
   // 電腦車（A 型打法的簡化版）：只打最近的玩家車；目標在正前方 fireAngle 度內才開火；
@@ -517,8 +567,12 @@ export class Battle {
     const range = distance(car, target);
     const toTarget = angleTo(car, target);
     const aligned = Math.abs(angleDelta(toTarget, car.angle)) <= rules.fireAngle * DEG;
-    const fire = car.attack <= 0 && aligned && range <= rules.fireRange && this.clearSegment(car, target);
-    if (fire) input.fire = car.guns.reduce((mask, gun, index) => gun && gun.mount !== 'rear' ? mask | 1 << index : mask, 0);
+    const ready = car.attack <= 0 && range <= rules.fireRange && this.clearSegment(car, target);
+    // 戰車砲塔自己瞄準，只看砲塔有沒有對準；它只給「新按下」不給「按住」，按住會讓砲塔停住。
+    const turretAimed = Math.abs(angleDelta(toTarget, car.angle + car.turret)) <= rules.turretFireAngle * DEG;
+    const slots = pick => car.guns.reduce((mask, gun, index) => gun && pick(gun) ? mask | 1 << index : mask, 0);
+    if (ready && aligned) input.fire = slots(gun => gun.mount !== 'rear' && !WEAPONS[gun.key].turret);
+    input.press = input.fire | (ready && turretAimed ? slots(gun => WEAPONS[gun.key].turret) : 0);
     if (car.role === 'turret') {
       car.angle += clamp(angleDelta(toTarget, car.angle), -3 * DEG, 3 * DEG);
       return;
@@ -544,16 +598,40 @@ export class Battle {
         travel -= part;
         shot.x += Math.cos(shot.angle) * part;
         shot.y += Math.sin(shot.angle) * part;
-        if (this.blocked(shot.x, shot.y, 0)) { shot.range = 0; break; }
+        if (this.blocked(shot.x, shot.y, 0)) { this.explode(shot, false); shot.range = 0; break; }
         const struck = this.cars.some(car => {
           if (car.id === shot.owner || car.hp <= 0 || car.removed) return false;
           const side = this.touchSide(car, shot.x, shot.y, shot.shotRadius);
           return side !== null && this.strike(car, shot, side, shot);
         });
-        if (struck) { shot.range = 0; break; }
+        if (struck) { this.explode(shot, true); shot.range = 0; break; }
       }
+      // 飛到射程盡頭就是落地，高爆彈照樣爆炸。
+      if (shot.range && shot.flown >= shot.range) this.explode(shot, false);
     }
     this.shots = this.shots.filter(shot => shot.flown < shot.range);
+  }
+
+  // 高爆彈引爆：留下一個爆風。direct 表示砲彈直接打中車（不是落地或撞牆）。
+  explode(shot, direct) {
+    const blast = this.tuning.blasts[shot.blast];
+    if (!blast) return;
+    const { x, y } = shot;
+    this.blasts.push({ ...blast, x, y, left: direct ? shot.blastSteps ?? blast.steps : blast.groundSteps });
+    this.effects.push({ kind: 'blast', level: shot.blast, air: direct, x, y, size: blast.radius, life: .35, color: '#ffb347' });
+  }
+
+  // 爆風在有效期間每一步打所有碰到的車（敵我與射手自己），停頓或無敵中的打不到。
+  updateBlasts() {
+    for (const blast of this.blasts) {
+      for (const car of this.cars) {
+        if (car.hp <= 0 || car.removed) continue;
+        const side = this.touchSide(car, blast.x, blast.y, blast.radius);
+        if (side !== null) this.strike(car, blast, side, blast);
+      }
+      blast.left--;
+    }
+    this.blasts = this.blasts.filter(blast => blast.left > 0);
   }
 
   circlesOf(car) {
@@ -709,8 +787,8 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, guns })),
+      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, guns }) =>
+        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, guns })),
       shots: this.shots.map(({ id, x, y, angle, color, team, key, flown, flight }) => ({ id, x, y, angle, color, team, key, drop: flown > flight })),
       effects: this.effects,
     };

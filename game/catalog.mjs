@@ -3,6 +3,13 @@
   ['黃', '#f5cc68'], ['紫', '#c9a2ff'], ['棕', '#ca9674'],
 ];
 
+// 同一類砲彈共用的欄位：停頓、擊退照原作攻擊資料表（0x0606DF18 起）；穿甲彈分三級，高爆彈的直擊都一樣。
+const SHELL = { shotRadius: 5, color: '#ffe2a8', invuln: 0 };
+const AP_SMALL = { ...SHELL, hitStop: 2, knockSteps: 6, knockForce: 160 };
+const AP_MEDIUM = { ...SHELL, hitStop: 2, knockSteps: 7, knockForce: 208 };
+const AP_LARGE = { ...SHELL, hitStop: 4, knockSteps: 10, knockForce: 256 };
+const HE = { ...SHELL, damage: 1024, hitStop: 1, knockSteps: 6, knockForce: 160 };
+
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
 // 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
@@ -112,6 +119,8 @@ const TUNING = {
   },
   // 裝備依原作零件編號 1～60 排列。size：小型武器佔用的容量（1～3）、主砲尺寸（1＝S、2＝M、3＝L、4＝T）、特殊裝備 0。
   // 用電池的裝備沒有 ammo。還沒做出行為的裝備只有容量、重量與彈數；攻擊力等數值在做行為時補。
+  // mode 'auto' 按住連發，沒寫的要重新按下才有下一發。muzzle 是主砲砲口在車前方的距離（原作單位，隨車身大小換算）；
+  // blast 是高爆彈的爆炸等級（見下面的 blasts）。攻擊力、冷卻、彈數、彈速、射程照攻略的武器資料表。
   weapons: {
     pilebunker: { size: 1, weight: 10, ammo: 100 },
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
@@ -120,7 +129,11 @@ const TUNING = {
       size: 1, weight: 5, damage: 896, cooldown: 14, ammo: 100, speed: 750, flight: 180, range: 240, shotRadius: 2, color: '#ffd9a0', mode: 'auto',
       hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
-    chaingun: { size: 1, weight: 8, ammo: 150 },
+    // 鏈砲：按住時三發一組（burst），組內隔 burstInterval 步、組與組隔 cooldown 步，每發耗 1 彈。
+    chaingun: {
+      size: 1, weight: 8, damage: 896, cooldown: 20, burst: 3, burstInterval: 4, ammo: 150, speed: 720, flight: 180, range: 240, shotRadius: 2,
+      color: '#ffd9a0', mode: 'auto', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
+    },
     bomb1lb: { size: 1, weight: 5, ammo: 30 },
     flameBomb: { size: 1, weight: 8, ammo: 20 },
     timeBomb: { size: 1, weight: 4, ammo: 15 },
@@ -136,7 +149,11 @@ const TUNING = {
     particleGun: { size: 1, weight: 3 },
     fireGun: { size: 1, weight: 6, ammo: 20 },
     napalm: { size: 2, weight: 9, ammo: 30 },
-    shotgun: { size: 2, weight: 8, ammo: 150 },
+    // 霰彈：一次射 pellets 顆（正前與左右各 spread 度），每顆耗 1 彈。
+    shotgun: {
+      size: 2, weight: 8, damage: 896, cooldown: 25, pellets: 3, spread: 12, ammo: 150, speed: 675, flight: 130, range: 186, shotRadius: 2,
+      color: '#ffd9a0', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
+    },
     firebird: { size: 2, weight: 10, ammo: 16 },
     seagull: { size: 2, weight: 9, ammo: 12 },
     remoteBomb: { size: 2, weight: 4, ammo: 15 },
@@ -147,25 +164,26 @@ const TUNING = {
     changeLaser: { size: 2, weight: 6 },
     laserBlade: { size: 2, weight: 3 },
     albatross: { size: 3, weight: 13, ammo: 24 },
-    ap88: { size: 1, weight: 8, ammo: 20 },
-    he88: { size: 1, weight: 9, ammo: 15 },
+    ap88: { size: 1, weight: 8, ...AP_SMALL, damage: 2304, cooldown: 30, ammo: 20, speed: 1200, flight: 284, range: 284, muzzle: 11776 },
+    he88: { size: 1, weight: 9, ...HE, cooldown: 50, ammo: 15, speed: 1020, flight: 238, range: 238, muzzle: 11776, blast: 'small' },
     albatrossEx: { size: 1, weight: 13, ammo: 16 },
     clusterA: { size: 1, weight: 14, ammo: 4 },
     neutron: { size: 1, weight: 6 },
-    ap105: { size: 2, weight: 10, ammo: 20 },
-    he105: { size: 2, weight: 13, ammo: 15 },
+    ap105: { size: 2, weight: 10, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
+    he105: { size: 2, weight: 13, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
     clusterB: { size: 2, weight: 26, ammo: 8 },
     blackhole: { size: 2, weight: 14, ammo: 2 },
     waveMid: { size: 2, weight: 10 },
-    ap125: { size: 3, weight: 17, ammo: 30 },
-    he125: { size: 3, weight: 20, ammo: 20 },
+    ap125: { size: 3, weight: 17, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
+    he125: { size: 3, weight: 20, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
     parachute: { size: 3, weight: 23, ammo: 10 },
     gorgon: { size: 3, weight: 22, ammo: 1 },
     waveLarge: { size: 3, weight: 20 },
-    apt120: { size: 4, weight: 15, ammo: 40 },
-    het120: { size: 4, weight: 19, ammo: 30 },
-    apt140: { size: 4, weight: 22, ammo: 40 },
-    het155: { size: 4, weight: 26, ammo: 30 },
+    apt120: { size: 4, weight: 15, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 40, speed: 960, flight: 361, range: 361, muzzle: 15360 },
+    // blastSteps 蓋掉爆炸等級的有效步數：同樣是 1 級爆炸，實測 105mm 扣兩次、戰車的 120mm 只扣一次。
+    het120: { size: 4, weight: 19, ...HE, cooldown: 60, ammo: 30, speed: 960, flight: 361, range: 361, muzzle: 13824, blast: 'medium', blastSteps: 8 },
+    apt140: { size: 4, weight: 22, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 40, speed: 900, flight: 360, range: 360, muzzle: 16384 },
+    het155: { size: 4, weight: 26, ...HE, cooldown: 70, ammo: 30, speed: 900, flight: 360, range: 360, muzzle: 13824, blast: 'large' },
     clusterT: { size: 4, weight: 31, ammo: 8 },
     godbird: { size: 4, weight: 33, ammo: 10 },
     waveT: { size: 4, weight: 20 },
@@ -179,14 +197,25 @@ const TUNING = {
     spinLeft: { size: 0, weight: 17 },
     spinRight: { size: 0, weight: 17 },
   },
+  // 爆炸四個等級（攻擊力、停頓、擊退照原作攻擊資料表 0x0606DF48 起，半徑照爆風碰撞資料 0x060722F0 起），敵我與自己都打得到。
+  // 爆風持續 steps 步（砲彈直接打中車）或 groundSteps 步（落地、撞牆），期間車只要停頓和無敵過了就會再扣一次。
+  // 原作的有效更新次數是 6／9／7（落地 6／7／12），但原作停頓一結束就能再被打，本作多隔一、兩步，所以步數照「一發扣幾次」換算。
+  blasts: {
+    small: { damage: 1152, radius: 14.6, steps: 8, groundSteps: 8, hitStop: 8, invuln: 1, knockSteps: 6, knockForce: 1152 },
+    medium: { damage: 1600, radius: 21.1, steps: 14, groundSteps: 8, hitStop: 9, invuln: 1, knockSteps: 11, knockForce: 1312 },
+    large: { damage: 2080, radius: 42.7, steps: 10, groundSteps: 12, hitStop: 9, invuln: 1, knockSteps: 14, knockForce: 1440 },
+    huge: { damage: 5376, radius: 46.3, steps: 10, groundSteps: 12, hitStop: 12, invuln: 1, knockSteps: 20, knockForce: 1712 },
+  },
   // 電腦對手（A 型打法的簡化版）：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
-  // fireRange 是本作補的開火距離上限（比子彈射程多一點）。
+  // fireRange 是本作補的開火距離上限（比子彈射程多一點）。戰車砲塔不看車頭，砲塔和目標差 turretFireAngle 度內就開火。
   enemy: {
-    color: '#e5604a', fireAngle: 40, chargeDistance: 60, keepDistance: 180, fireRange: 300, firstShot: .8,
+    color: '#e5604a', fireAngle: 40, turretFireAngle: 10, chargeDistance: 60, keepDistance: 180, fireRange: 300, firstShot: .8,
     turnSlowAngle: 75, turnSlowThrottle: .25,
   },
   battle: {
     startDelay: 1.35, shieldDamageFactor: .25,
+    // T 級砲塔：有敵人時每步最多轉 turretTurn 度對準最近的一台，沒有時每步 turretReturn 度轉回車頭。
+    turretTurn: 2, turretReturn: 1,
     reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
     wallSlowdown: .83, ramStopDivisor: 32,
     // 單人一場的敵車數：從 1 台起，樓層每到 enemyCountFloors 的一個門檻多 1 台；菁英戰再加 enemyCountElite；每多一位玩家加 enemyCountPerExtraPlayer。
@@ -242,12 +271,12 @@ const CAR_INFO = {
 };
 
 // 裝備的身分（不放進可調的數值表）：type 是種類（small 小型武器、main 主砲、special 特殊裝備）；
-// ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。
+// ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。turret 是戰車砲塔（T 級）：自己轉向敵人。
 const GRADES = { small: '小型武器', main: '主砲', special: '特殊裝備' };
 const WEAPON_INFO = {
   pilebunker: { name: '打樁槍', type: 'small', desc: '近身戰用打擊武器' },
   vulcan: { name: '30mm 火神砲', type: 'small', ready: true, desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
-  chaingun: { name: '20mm 鏈砲', type: 'small', desc: '三連發機槍' },
+  chaingun: { name: '20mm 鏈砲', type: 'small', ready: true, desc: '三連發機砲：按住時三發一組射出，每發耗 1 彈。先直飛約 180 點再落下，約 240 點消失。' },
   bomb1lb: { name: '1 磅炸彈', type: 'small', desc: '以拋物線射出的炸彈' },
   flameBomb: { name: '火焰炸彈', type: 'small', desc: '命中後會燃燒的炸彈' },
   timeBomb: { name: '定時炸彈', type: 'small', desc: '小型自動定時炸彈' },
@@ -263,7 +292,7 @@ const WEAPON_INFO = {
   particleGun: { name: '粒子光束槍', type: 'small', battery: true, desc: '中口徑光束槍，有貫穿力' },
   fireGun: { name: '火焰槍', type: 'small', desc: '火焰噴射器' },
   napalm: { name: '汽油彈砲', type: 'small', desc: '中距離火焰彈' },
-  shotgun: { name: '50mm 霰彈槍', type: 'small', desc: '同時向 3 個方向發射的霰彈槍' },
+  shotgun: { name: '50mm 霰彈槍', type: 'small', ready: true, desc: '按一下射出三顆（正前與左右各偏 12 度）、耗 3 彈。先直飛約 130 點再落下，約 186 點消失。' },
   firebird: { name: '火鳥飛彈', type: 'small', desc: '小型自動追蹤飛彈' },
   seagull: { name: '海鷗飛彈', type: 'small', desc: '低速手動追蹤飛彈' },
   remoteBomb: { name: '1kg 遙控炸彈', type: 'small', desc: '小型、可以隨時引爆的炸彈' },
@@ -274,28 +303,28 @@ const WEAPON_INFO = {
   changeLaser: { name: '換位雷射', type: 'small', battery: true, desc: '互換自己和對手的位置' },
   laserBlade: { name: '雷射劍', type: 'small', battery: true, desc: '大型雷射劍，有貫穿力' },
   albatross: { name: '信天翁飛彈', type: 'small', desc: '中型自動追蹤飛彈' },
-  ap88: { name: '88mm 穿甲彈', type: 'main', desc: '射程長的超高速砲彈' },
-  he88: { name: '88mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  ap88: { name: '88mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，按一下射一發，射程約 284 點。' },
+  he88: { name: '88mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 238 點時爆炸；爆風敵我和自己都傷得到。按一下射一發。' },
   albatrossEx: { name: '信天翁 EX', type: 'main', desc: '裝在外部的信天翁飛彈' },
   clusterA: { name: '多彈頭彈 A', type: 'main', desc: '撒出大量子彈的炸彈' },
   neutron: { name: '中子光束', type: 'main', battery: true, desc: '大威力光束槍，有貫穿力' },
-  ap105: { name: '105mm 穿甲彈', type: 'main', desc: '射程長的超高速砲彈' },
-  he105: { name: '105mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  ap105: { name: '105mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，威力比 88mm 大。按一下射一發，射程約 293 點。' },
+  he105: { name: '105mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 242 點時爆炸，直接打中時爆風扣兩次；自己也傷得到。' },
   clusterB: { name: '多彈頭彈 B', type: 'main', desc: '多彈頭彈 A 的兩倍' },
   blackhole: { name: '黑洞彈', type: 'main', desc: '爆炸後產生超重力場的炸彈' },
   waveMid: { name: '中型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
-  ap125: { name: '125mm 穿甲彈', type: 'main', desc: '射程長、威力大的超高速砲彈' },
-  he125: { name: '125mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  ap125: { name: '125mm 穿甲彈', type: 'main', ready: true, desc: '威力最大的穿甲彈。按一下射一發，射程約 295 點。' },
+  he125: { name: '125mm 高爆彈', type: 'main', ready: true, desc: '大範圍爆炸，打中、撞牆或飛到約 243 點時引爆；自己也傷得到。' },
   parachute: { name: '降落傘炸彈', type: 'main', desc: '撒出附降落傘子彈的炸彈' },
   gorgon: { name: '戈爾貢飛彈', type: 'main', desc: '波及大範圍的超大型飛彈' },
   waveLarge: { name: '大型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
-  apt120: { name: '120mm 穿甲彈（T）', type: 'main', desc: '戰車專用，射程長、威力大' },
-  het120: { name: '120mm 高爆彈（T）', type: 'main', desc: '戰車專用，射程長、會爆炸' },
-  apt140: { name: '140mm 穿甲彈（T）', type: 'main', desc: '戰車專用，射程長、威力大' },
-  het155: { name: '155mm 高爆彈（T）', type: 'main', desc: '戰車專用，射程長、會爆炸' },
-  clusterT: { name: '多彈頭砲', type: 'main', desc: '戰車用多彈頭飛彈' },
-  godbird: { name: '神鳥飛彈', type: 'main', desc: '在空中撒出子彈的飛彈' },
-  waveT: { name: 'T 型波導砲', type: 'main', battery: true, desc: '戰車用大威力光束砲' },
+  apt120: { name: '120mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '戰車砲塔自己轉向最近的敵人，按住發射鍵時停住。射程約 361 點。' },
+  het120: { name: '120mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；砲彈會爆炸，射程約 361 點。按住發射鍵時砲塔停住。' },
+  apt140: { name: '140mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔，威力大。射程約 360 點。按住發射鍵時砲塔停住。' },
+  het155: { name: '155mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；大範圍爆炸，射程約 360 點。按住發射鍵時砲塔停住。' },
+  clusterT: { name: '多彈頭砲', type: 'main', turret: true, desc: '戰車用多彈頭飛彈' },
+  godbird: { name: '神鳥飛彈', type: 'main', turret: true, desc: '在空中撒出子彈的飛彈' },
+  waveT: { name: 'T 型波導砲', type: 'main', battery: true, turret: true, desc: '戰車用大威力光束砲' },
   horn: { name: '喇叭', type: 'special', desc: '喇叭' },
   shield: { name: '護盾', type: 'special', desc: '開啟時讓所有攻擊無效' },
   energyShield: { name: '能量護盾', type: 'special', desc: '吸收光束武器的能量' },
@@ -374,6 +403,9 @@ export function mountFor(car, slots, item, slot, tuning = TUNING) {
   }
   return { mount: null, problem: first };
 }
+
+// 這台車裝得下這件嗎（身上什麼都沒裝時）。獎勵和寶箱只給裝得上的，不會抽到永遠用不到的主砲。
+export const canCarry = (car, key, tuning = TUNING) => mountsFor(key).some(mount => !loadProblem(car, [{ key, mount }], tuning));
 
 // 把 slot 那件改成 mount 掛載會違反什麼；不是這件能用的掛載方式回傳 'mount'。
 export function mountProblem(car, slots, slot, mount, tuning = TUNING) {

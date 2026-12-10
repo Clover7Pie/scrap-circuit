@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
-import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, canAutoFire, configFrom, defaultTuning, loadProblem, makeRoute, mergeTuning, profileFrom } from '../game/catalog.mjs';
+import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -104,9 +104,11 @@ test('單人從旅人出發，經 15 層通關並可返回車庫', () => {
       const player = session.players[0];
       session.dispatch('host', { type: 'reward', key: player.options[0] });
       if (player.bag.length) {
-        const id = player.bag[0].id;
-        session.dispatch('host', { type: 'equip', id, slot: 1 });
-        assert.equal(player.slots[1].id, id);
+        const [item] = player.bag;
+        const slot = WEAPONS[item.key].type === 'main' ? player.slots.findIndex(entry => entry?.mount === 'main') : 1;
+        const refused = Boolean(mountFor(player.car, player.slots, item, slot, session.tuning).problem) || disarms(player.slots, item, slot);
+        session.dispatch('host', { type: 'equip', id: item.id, slot });
+        assert.equal(player.slots[slot].id === item.id, !refused, item.key);
       }
     } else if (session.phase === 'camp') {
       session.dispatch('host', { type: 'camp', action: 'repair' });
@@ -995,7 +997,10 @@ const angleGap = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))
 
 // 只留火神砲（槽 2），量行駛與傷害時車重不受各車預設裝備影響。
 function bare(session) {
-  for (const player of session.players) player.slots = player.slots.map(item => item?.key === 'vulcan' ? item : null);
+  for (const player of session.players) {
+    player.slots = player.slots.map(item => item?.key === 'vulcan' ? item : null);
+    if (!player.slots.some(Boolean)) player.slots[1] = session.item('vulcan', player.auto);
+  }
 }
 // 練習場：一台玩家車（自動發射關閉，按鍵才開火）和一台不動不打的靶車，其他車都移走；兩台都放在出生點附近的空地。
 function lab(patch, seed = 9, kind = 'buggy', full = false) {
@@ -1999,12 +2004,12 @@ test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與
   // 重量 ＝ 車體基本重量 ＋ 預設裝備（還沒做出行為的武器有一件暫代成火神砲）；半徑是兩個碰撞圓裡大的那個。
   assert.deepEqual(crew.map(car => [car.kind, car.hp, car.maxHp, car.weight, car.radius.toFixed(2)]), [
     ['rally', 32768, 32768, 257, '15.81'], ['roller', 32768, 32768, 436, '20.95'],
-    ['trike', 32768, 32768, 303, '14.63'], ['bus', 32768, 32768, 548, '23.99'],
+    ['trike', 32768, 32768, 306, '14.63'], ['bus', 32768, 32768, 548, '23.99'],
   ]);
   for (const id of ids) {
     const view = session.view(id);
     assert.match(healthPanel(view, session.battleFor(id).view().cars.find(car => car.id === id)), /32768 \/ 32768/);
-    assert.match(battleHUD(view, DEFAULT_KEYS.keys.slots), /30mm 火神砲/);
+    assert.ok(battleHUD(view, DEFAULT_KEYS.keys.slots).includes(WEAPONS[id === 'guest-2' ? 'chaingun' : 'vulcan'].name), id);
     assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
   }
   for (const [index, id] of ALL_CARS.entries()) {
@@ -2035,7 +2040,7 @@ test('敵人車種：每台敵車用戰鬥的亂數從 9 台車裡挑並帶那�
     const parts = guns => guns.map(item => item && `${item.key}:${item.mount}`);
     assert.deepEqual(parts(car.guns), parts(mine.slots), car.kind);
     assert.deepEqual([car.maxHp, car.hp, car.armor], [32768, 32768, cars[car.kind].armor]);
-    assert.equal(car.weight, { buggy: 272, rally: 257, mbt: 611, mcannon: 326, hover: 256, roller: 436, tkreis: 307, trike: 303, bus: 548 }[car.kind], car.kind);
+    assert.equal(car.weight, { buggy: 272, rally: 257, mbt: 619, mcannon: 326, hover: 259, roller: 436, tkreis: 307, trike: 306, bus: 548 }[car.kind], car.kind);
   }
   // 試車場的靶只帶火神砲。
   assert.deepEqual(enemiesOf(7, 'test').map(car => [car.kind, car.weight]), [['buggy', 225], ['buggy', 225]]);
@@ -2617,7 +2622,8 @@ test('停用舊成長系統：單人整局從第 1 層到 BOSS，不出現設備
   }
   assert.ok(['traveler', 'reward', 'treasure', 'camp', 'battle', 'map'].every(phase => every.phases.has(phase)));
   assert.deepEqual([...every.camp], ['repair']);
-  assert.deepEqual([...every.reward], ['vulcan']);
+  assert.ok(every.reward.size > 1);
+  assert.ok([...every.reward].every(key => WEAPONS[key].ready && canCarry('buggy', key)));
 });
 
 test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 人數＋2 件', () => {
@@ -2631,14 +2637,37 @@ test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 �
   }
 });
 
-test('停用舊成長系統：戰後獎勵只有已做出行為的裝備（目前只有 30mm 火神砲），菁英戰也一樣', () => {
-  const session = new Session(profile, 1, seeded(7));
-  for (let round = 0; round < 40; round++) {
-    for (const elite of [false, true]) {
-      const reward = session.rollReward(elite);
-      assert.deepEqual(reward, ['vulcan']);
+test('停用舊成長系統：戰後獎勵是兩件不同、做出行為而且這台車裝得上的武器', () => {
+  for (const car of ['buggy', 'trike', 'mbt']) {
+    const session = new Session({ ...profile, car }, 1, seeded(7));
+    const seen = new Set();
+    for (let round = 0; round < 200; round++) {
+      const reward = session.rollReward(round % 2 === 1, session.players[0]);
+      assert.equal(new Set(reward).size, 2);
+      reward.forEach(key => seen.add(key));
     }
+    const expected = Object.keys(WEAPONS).filter(key => WEAPONS[key].ready && canCarry(car, key));
+    assert.deepEqual([...seen].sort(), expected.sort(), car);
   }
+  // 越野車主砲上限 M，戰車砲塔只有主力戰車裝得上。
+  assert.deepEqual([canCarry('buggy', 'ap105'), canCarry('buggy', 'ap125'), canCarry('buggy', 'apt120'), canCarry('mbt', 'apt120')], [true, false, false, true]);
+});
+
+test('寶箱只開出至少一位在場玩家裝得上的東西', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const session = new Session(profile, 1, seeded(seed));
+    session.start();
+    session.enter(session.route.flat().find(node => node.type === 'treasure'));
+    for (const { key } of session.treasures) assert.ok(canCarry('buggy', key), key);
+  }
+});
+
+test('金手指把容量全調成 0 時，獎勵與寶箱照樣給得出東西', () => {
+  const session = new Session(profile, 1, seeded(7), { cars: { buggy: { front: 0, rear: 0, main: 0 } } });
+  assert.equal(session.rollReward(false, session.players[0]).length, 2);
+  session.start();
+  session.enter(session.route.flat().find(node => node.type === 'treasure'));
+  assert.equal(session.treasures.length, 3);
 });
 
 test('停用舊成長系統：寶箱最多 4 人也湊得出 人數＋2 件，且全是武器', () => {
@@ -2711,7 +2740,7 @@ test('停用舊成長系統：戰後獎勵與據點畫面只有武器與維修',
   assert.equal(session.phase, 'reward');
   const reward = campaign(session.view('host'), '', uiFor());
   for (const item of Object.values(GEAR)) assert.equal(reward.includes(item.name), false);
-  assert.equal(reward.match(/data-act="reward"/g).length, 1);
+  assert.equal(reward.match(/data-act="reward"/g).length, 2);
 });
 
 test('新玩家的配樂音量預設為 0，已存的設定與其他預設值不變', () => {
@@ -3503,7 +3532,7 @@ test('金手指畫面：表單包含每個欄位，改過的欄位有標示並�
 test('金手指分類：每台車、每把能用的武器各一顆按鈕，其他裝備合成一類，加上電腦敵車、戰鬥規則、回復，每個欄位組都歸得到類', async () => {
   const { tuningCategories, tuningFormHtml, tuningTabsHtml } = await tuningData();
   const defaults = defaultTuning();
-  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).filter(key => WEAPONS[key].ready).map(key => 'weapons.' + key), 'weapons.pending', 'enemy', 'battle', 'economy'];
+  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).filter(key => WEAPONS[key].ready).map(key => 'weapons.' + key), 'weapons.pending', 'blasts', 'enemy', 'battle', 'economy'];
   assert.deepEqual(tuningCategories(defaults).map(category => category.id), ids);
   assert.deepEqual(tuningCategories(defaults)[0], { id: 'cars.buggy', title: '越野車', subtitle: '輪胎車' });
   for (const { title, subtitle } of tuningCategories(defaults)) assert.match(title + subtitle, /[一-鿿]/);
@@ -4045,20 +4074,25 @@ test('預設裝備：9 台車開局帶原作配置，全部合法，含裝備重
   }
 });
 
-test('預設裝備：沒有能用武器的 7 台車，第一件朝前小型武器暫時換成火神砲，每台車都打得出子彈', () => {
+test('預設裝備：沒有能用武器的 4 台車，第一件朝前小型武器暫時換成火神砲，每台車都打得出子彈', () => {
   const standIns = {};
+  const fired = {};
   for (const car of Object.keys(DEFAULT_PARTS)) {
     const { battle, own, spawn } = lab(undefined, 9, car, true);
     battle.cars = [own];
     place(own, spawn.x, spawn.y, 0);
     standIns[car] = own.guns.flatMap((gun, index) => gun.standsFor ? [index + ':' + gun.standsFor + '→' + gun.key] : []);
-    battle.setInput('host', press);
+    battle.setInput('host', { ...press, fire: 63, press: 63 });
     battle.step();
-    assert.deepEqual(battle.shots.map(shot => shot.key), ['vulcan'], car);
+    fired[car] = [...new Set(battle.shots.map(shot => shot.key))];
   }
   assert.deepEqual(standIns, {
-    buggy: [], mbt: ['1:albatross→vulcan'], rally: [], mcannon: ['1:triLaser→vulcan'], hover: ['1:chaingun→vulcan'],
-    roller: ['1:laserVulcan→vulcan'], tkreis: ['1:particleGun→vulcan'], trike: ['1:chaingun→vulcan'], bus: ['1:particleGun→vulcan'],
+    buggy: [], mbt: [], rally: [], mcannon: ['1:triLaser→vulcan'], hover: [],
+    roller: ['1:laserVulcan→vulcan'], tkreis: ['1:particleGun→vulcan'], trike: [], bus: ['1:particleGun→vulcan'],
+  });
+  assert.deepEqual(fired, {
+    buggy: ['vulcan'], mbt: ['het155'], rally: ['vulcan'], mcannon: ['vulcan'], hover: ['chaingun'],
+    roller: ['vulcan'], tkreis: ['vulcan'], trike: ['chaingun'], bus: ['vulcan'],
   });
 });
 
@@ -4149,8 +4183,7 @@ test('彈藥每場重置：下一場戰鬥是滿的，沒有通用彈藥包', ()
   for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
   frames(session, 1);
   assert.equal(session.phase, 'reward');
-  assert.deepEqual(session.players[0].options, ['vulcan']);
-  session.dispatch('host', { type: 'reward', key: 'vulcan' });
+  session.dispatch('host', { type: 'reward', key: session.players[0].options[0] });
   battle = fight(session);
   assert.equal(gun().ammo, 100);
   assert.equal(session.players[0].ammo, undefined);
@@ -4173,10 +4206,9 @@ test('裝備畫面：大廳與路線圖看得出每件的掛載方式，不能�
 
 test('獎勵只出現已做出行為的裝備；寶箱、神秘人、據點都沒有彈藥', () => {
   const session = mapSession();
-  assert.deepEqual(session.rollReward(), ['vulcan']);
-  assert.deepEqual(session.rollReward(true), ['vulcan']);
+  for (const elite of [false, true]) assert.ok(session.rollReward(elite, session.players[0]).every(key => WEAPONS[key].ready));
   session.enter(session.route.flat().find(node => node.type === 'treasure'));
-  assert.deepEqual([...new Set(session.treasures.map(item => item.key))], ['vulcan']);
+  assert.ok(session.treasures.every(item => WEAPONS[item.key].ready));
   session.enter(session.route.flat().find(node => node.type === 'camp'));
   assert.deepEqual(session.players[0].options, ['repair']);
   assert.doesNotMatch(campaign(session.view('host'), '', uiFor()), /彈藥/);
@@ -4193,10 +4225,10 @@ test('大廳：換車換成那台車的預設裝備；自動開火可整組開�
   assert.equal(slots()[1].auto, true, '改名不蓋掉逐件的設定');
   session.dispatch('host', { type: 'profile', profile: { ...profile, car: 'mbt', auto: false } });
   assert.deepEqual(loadoutOf(session)[2], 'het155:main');
-  assert.equal(slots()[1].auto, false);
+  assert.equal(slots()[2].auto, false);
   session.dispatch('host', { type: 'profile', profile: { ...profile, car: 'mbt', auto: true } });
-  assert.equal(slots()[1].auto, true);
-  assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[1].auto, true);
+  assert.equal(slots()[2].auto, true);
+  assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[2].auto, true);
 });
 
 test('換裝不能讓身上一件能用的武器都不剩：不可用的裝備蓋不掉唯一的火神砲', () => {
@@ -4235,3 +4267,414 @@ test('金手指調低上限後：原本超過的裝備留著，只擋會超得�
   assert.equal(session.players[0].slots[5].mount, 'rear', '切到朝前會超得更多');
 });
 
+
+// ---- 實彈與砲彈武器、爆炸、自動砲塔（票券 10） ----
+
+// 攻略武器表（vatlva_analysis/weapons.csv、attack_table.csv）：攻擊力、冷卻（步）、彈數、彈速（點／秒）、射程（點）、停頓、擊退步數、擊退力。
+const SHELL_DATA = {
+  chaingun: [896, 20, 150, 720, 240, 1, 3, 160],
+  shotgun: [896, 25, 150, 675, 186, 1, 3, 160],
+  ap88: [2304, 30, 20, 1200, 284, 2, 6, 160],
+  he88: [1024, 50, 15, 1020, 238, 1, 6, 160],
+  ap105: [2816, 40, 20, 1200, 293, 2, 7, 208],
+  he105: [1024, 60, 15, 1020, 242, 1, 6, 160],
+  ap125: [3584, 50, 30, 1200, 295, 4, 10, 256],
+  he125: [1024, 70, 20, 1020, 243, 1, 6, 160],
+  apt120: [2816, 40, 40, 960, 361, 2, 7, 208],
+  het120: [1024, 60, 30, 960, 361, 1, 6, 160],
+  apt140: [3584, 50, 40, 900, 360, 4, 10, 256],
+  het155: [1024, 70, 30, 900, 360, 1, 6, 160],
+};
+
+// 練習場，玩家車只裝一件 key（槽 2，自動發射關）；弧度 0 朝東。open 會拿掉牆和場地邊界，量遠距離用。
+function armed(key, { kind = 'buggy', patch, open = false } = {}) {
+  const room = lab(patch, 9, kind, true);
+  const { battle, own } = room;
+  const spec = battle.tuning.weapons[key];
+  own.guns = [null, { id: 900, key, level: 1, mount: WEAPONS[key].type === 'main' ? 'main' : 'front', ammo: spec.ammo, cd: 0, auto: false }, null, null, null, null];
+  battle.applyCarStats(own);
+  if (open) battle.blocked = () => false;
+  return room;
+}
+const hold = (battle, steps, press = true, onStep = () => {}) => {
+  for (let step = 0; step < steps; step++) {
+    battle.setInput('host', { throttle: 0, turn: 0, aim: null, fire: 1 << 1, press: press && step === 0 ? 1 << 1 : 0 });
+    const before = battle.sequence;
+    battle.step();
+    onStep(step, battle.shots.filter(shot => shot.id > before && shot.team === 0));
+  }
+};
+// 發射時刻（第幾步）清單。
+const shotSteps = (battle, steps, press) => {
+  const fired = [];
+  hold(battle, steps, press, (step, shots) => { for (const shot of shots) fired.push(step); });
+  return fired;
+};
+const DEG1 = Math.PI / 180;
+const idle = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
+
+test('實彈與砲彈：攻擊力、冷卻、彈數、彈速、射程、停頓與擊退照攻略資料', () => {
+  const { weapons } = defaultTuning();
+  for (const [key, [damage, cooldown, ammo, speed, range, hitStop, knockSteps, knockForce]] of Object.entries(SHELL_DATA)) {
+    const spec = weapons[key];
+    assert.deepEqual([spec.damage, spec.cooldown, spec.ammo, spec.speed, spec.range, spec.hitStop, spec.knockSteps, spec.knockForce, spec.invuln],
+      [damage, cooldown, ammo, speed, range, hitStop, knockSteps, knockForce, 0], key);
+    assert.equal(WEAPONS[key].ready, true, `${key} 要可以使用`);
+  }
+  assert.deepEqual([weapons.chaingun.burst, weapons.chaingun.burstInterval], [3, 4]);
+  assert.deepEqual([weapons.shotgun.pellets, weapons.shotgun.spread], [3, 12]);
+  assert.deepEqual(['he88', 'he105', 'he125', 'het120', 'het155'].map(key => weapons[key].blast), ['small', 'medium', 'large', 'medium', 'large']);
+  assert.deepEqual(['ap88', 'ap105', 'ap125', 'apt120', 'apt140', 'chaingun', 'shotgun'].map(key => weapons[key].blast), Array(7).fill(undefined));
+});
+
+test('爆炸四個等級：攻擊力、停頓、擊退、無敵照攻擊資料表，半徑照原作的爆風碰撞資料', () => {
+  const { blasts } = defaultTuning();
+  assert.deepEqual(['small', 'medium', 'large', 'huge'].map(level => {
+    const { damage, hitStop, knockSteps, invuln, knockForce, radius } = blasts[level];
+    return [damage, hitStop, knockSteps, invuln, knockForce, radius];
+  }), [[1152, 8, 6, 1, 1152, 14.6], [1600, 9, 11, 1, 1312, 21.1], [2080, 9, 14, 1, 1440, 42.7], [5376, 12, 20, 1, 1712, 46.3]]);
+});
+
+test('鏈砲：按住三發一組，組內隔 4 步、組間隔 20 步，每發耗 1 彈', () => {
+  const { battle, own } = armed('chaingun', { open: true });
+  assert.deepEqual(shotSteps(battle, 60), [0, 4, 8, 28, 32, 36, 56]);
+  assert.equal(own.guns[1].ammo, 143);
+});
+
+test('鏈砲：連點不會比按住快；停手超過冷卻後重新從第一發算起', () => {
+  const tapped = every => {
+    const { battle, own } = armed('chaingun', { open: true });
+    for (let step = 0; step < 120; step++) {
+      const bit = step % every === 0 ? 1 << 1 : 0;
+      battle.setInput('host', { throttle: 0, turn: 0, aim: null, fire: bit, press: bit });
+      battle.step();
+    }
+    return 150 - own.guns[1].ammo;
+  };
+  const { battle, own } = armed('chaingun', { open: true });
+  hold(battle, 120);
+  const held = 150 - own.guns[1].ammo;
+  for (const every of [2, 3, 5, 9]) assert.ok(tapped(every) <= held, `每 ${every} 步點一次：${tapped(every)} 發，按住 ${held} 發`);
+
+  // 打兩發後停手很久，再按住時仍是完整的三連發。
+  const again = armed('chaingun', { open: true });
+  hold(again.battle, 5);
+  again.battle.setInput('host', idle);
+  run(again.battle, 60);
+  assert.deepEqual(shotSteps(again.battle, 30), [0, 4, 8, 28]);
+});
+
+test('霰彈：一次三顆（正前與左右各 12 度）耗 3 彈，只在新按下時發射；彈數不足就射剩下的', () => {
+  const { battle, own } = armed('shotgun', { open: true });
+  const angles = [];
+  hold(battle, 60, true, (step, shots) => { for (const shot of shots) angles.push([step, Math.round(shot.angle / DEG1)]); });
+  assert.deepEqual(angles, [[0, 0], [0, -12], [0, 12]]);
+  assert.equal(own.guns[1].ammo, 147);
+  assert.equal(own.guns[1].cd, 0, '按住不放不會再射');
+
+  const last = armed('shotgun', { open: true });
+  last.own.guns[1].ammo = 2;
+  hold(last.battle, 3);
+  assert.equal(last.battle.shots.length, 2);
+  assert.equal(last.own.guns[1].ammo, 0);
+});
+
+test('主砲：按住只射一發，要重按才有下一發；自動發射開著時照冷卻連發', () => {
+  for (const key of ['ap88', 'he125', 'apt120']) {
+    const kind = key === 'apt120' ? 'mbt' : 'buggy';
+    const { battle } = armed(key, { kind, open: true });
+    assert.deepEqual(shotSteps(battle, 200), [0], key);
+    const auto = armed(key, { kind, open: true });
+    auto.own.guns[1].auto = true;
+    const cooldown = defaultTuning().weapons[key].cooldown;
+    assert.deepEqual(shotSteps(auto.battle, cooldown * 2 + 1, false), [0, cooldown, cooldown * 2], key);
+  }
+});
+
+test('射程抽樣：打得到靶車的最遠車距和實測相差 25 點以內', () => {
+  // [武器, 射手, 實測最遠車距]（docs/research/original-values-measured.md）
+  for (const [key, kind, measured] of [['ap88', 'buggy', 337], ['he88', 'buggy', 327], ['ap105', 'buggy', 355], ['he105', 'buggy', 335],
+    ['ap125', 'tkreis', 379], ['he125', 'tkreis', 367], ['apt120', 'mbt', 478], ['het120', 'mbt', 488], ['apt140', 'mbt', 467], ['het155', 'mbt', 498]]) {
+    const hits = gap => {
+      const { battle, own, dummy, spawn } = armed(key, { kind, open: true });
+      place(own, spawn.x, spawn.y, 0);
+      place(dummy, spawn.x + gap, spawn.y, Math.PI);
+      hold(battle, 40);
+      return dummy.hp < dummy.maxHp;
+    };
+    let reach = 560;
+    while (reach > 100 && !hits(reach)) reach -= 2;
+    assert.ok(Math.abs(reach - measured) <= 25, `${key}：本作 ${reach}、實測 ${measured}`);
+  }
+});
+
+// 兩面裝甲都設 100，總傷害才看得出直擊一次、爆風幾次。
+const EVEN = { cars: { buggy: { armor: { front: 100, rear: 100 } } } };
+function shellHit(key, kind, gap, patch = EVEN) {
+  const { battle, own, dummy, spawn } = armed(key, { kind, patch, open: true });
+  place(own, spawn.x, spawn.y, 0);
+  place(dummy, spawn.x + gap, spawn.y, Math.PI);
+  hold(battle, 90);
+  return { lost: dummy.maxHp - dummy.hp, self: own.maxHp - own.hp };
+}
+
+test('高爆彈：直擊加爆風；爆風扣幾次由停頓與無敵時間決定，和實測相符', () => {
+  // 實測：88mm 1024＋1152、105mm 1024＋1600×2、125mm 1024＋2080、120mm(T) 1024＋1600、155mm(T) 1024＋2080。
+  for (const [key, kind, blast, times] of [['he88', 'buggy', 1152, 1], ['he105', 'buggy', 1600, 2], ['he125', 'buggy', 2080, 1],
+    ['het120', 'mbt', 1600, 1], ['het155', 'mbt', 2080, 1]]) {
+    const { lost, self } = shellHit(key, kind, 200);
+    assert.equal(lost, 924 + (blast - 100) * times, key);
+    assert.equal(self, 0, `${key}：射手離爆炸點夠遠`);
+  }
+  // 穿甲彈沒有爆炸。
+  assert.equal(shellHit('ap125', 'buggy', 200).lost, 3484);
+});
+
+test('爆炸：飛到射程盡頭落地也會爆，爆風打得到比直擊遠一點的車；大爆炸在地上燒得久，沒被直擊的車扣兩次', () => {
+  const only = (key, gap) => shellHit(key, 'buggy', gap).lost;
+  // 砲彈打不到（射程 243 加砲口 34），爆風搆得到。
+  assert.equal(only('he125', 310), 1980 * 2);
+  assert.equal(only('he105', 310), 1500);
+  assert.equal(only('he88', 300), 1052);
+  assert.equal(only('ap125', 370), 0);
+});
+
+test('爆炸：撞牆會爆，爆風對射手自己和隊友都有效', () => {
+  const session = new Session(profile, 2, seeded(9));
+  session.join('guest', { ...profile, name: '隊友' });
+  bare(session);
+  const battle = new Battle(session.players, 1, 'test', 0, seeded(9));
+  const [own, friend] = battle.cars.filter(car => car.team === 0);
+  battle.cars = [own, friend];
+  const { spawn } = battle.arena;
+  place(own, spawn.x, spawn.y, 0);
+  place(friend, spawn.x + 10, spawn.y + 45, 0);
+  battle.blocked = x => x >= spawn.x + 45;
+  own.guns = [null, { id: 900, key: 'he125', level: 1, mount: 'main', ammo: 5, cd: 0, auto: false }, null, null, null, null];
+  hold(battle, 40);
+  assert.ok(own.hp < own.maxHp, '射手被自己的爆風打到');
+  assert.ok(friend.hp < friend.maxHp, '隊友也一樣');
+});
+
+test('砲口：主砲從車前方照原作距離出彈（隨車身大小），機槍類不變', () => {
+  const muzzle = (key, kind) => {
+    const { battle, own, spawn } = armed(key, { kind, open: true });
+    place(own, spawn.x, spawn.y, 0);
+    let first;
+    hold(battle, 1, true, (step, shots) => { first = shots[0]; });
+    // 發射那一步子彈已經往前走了一步。
+    return first.x - own.x - first.speed / 60;
+  };
+  assert.ok(Math.abs(muzzle('ap88', 'buggy') - 11776 * 230 * 208 / 256 / 65536) < .01);
+  assert.ok(Math.abs(muzzle('het155', 'mbt') - 13824 * 450 * 208 / 256 / 65536) < .01);
+  assert.ok(Math.abs(muzzle('chaingun', 'buggy') - 26) < .01);
+});
+
+// 主力戰車裝 155mm，靶車放在正南方 150 點。
+function turretRoom(patch) {
+  const room = armed('het155', { kind: 'mbt', patch, open: true });
+  const { own, dummy, spawn } = room;
+  place(own, spawn.x, spawn.y, 0);
+  place(dummy, spawn.x, spawn.y + 150, 0);
+  return room;
+}
+const degrees = value => Math.round(value / DEG1 * 10) / 10;
+
+test('T 級砲塔：自己轉向最近的敵人，每步最多 2 度；沒有敵人時每步 1 度轉回車頭', () => {
+  const { battle, own, dummy } = turretRoom();
+  assert.equal(own.turret, 0);
+  run(battle, 1);
+  assert.equal(degrees(own.turret), 2);
+  run(battle, 59);
+  assert.equal(degrees(own.turret), 90);
+  assert.equal(degrees(own.angle), 0, '車頭不跟著轉');
+  assert.equal(battle.view().cars.find(car => car.id === 'host').turret, own.turret);
+  dummy.removed = true;
+  run(battle, 30);
+  assert.equal(degrees(own.turret), 60);
+});
+
+test('T 級砲塔：砲彈照砲塔方向飛；按住那把的發射鍵時停住不轉', () => {
+  const { battle, own, dummy, spawn } = turretRoom();
+  run(battle, 60);
+  let shot;
+  hold(battle, 1, true, (step, shots) => { shot = shots[0]; });
+  assert.equal(degrees(shot.angle), 90);
+  place(dummy, spawn.x + 150, spawn.y, 0);
+  hold(battle, 20, false);
+  assert.equal(degrees(own.turret), 90);
+  battle.setInput('host', idle);
+  run(battle, 10);
+  assert.equal(degrees(own.turret), 70);
+});
+
+test('T 級砲塔：只有裝 T 級主砲的車有；一般主砲固定朝車頭', () => {
+  const { battle, own, dummy, spawn } = armed('ap88', { open: true });
+  place(own, spawn.x, spawn.y, 0);
+  place(dummy, spawn.x, spawn.y + 150, 0);
+  run(battle, 30);
+  assert.equal(own.turret, 0);
+  let shot;
+  hold(battle, 1, true, (step, shots) => { shot = shots[0]; });
+  assert.equal(shot.angle, own.angle);
+});
+
+test('電腦對手：只在新按下才發射的主砲也會開火；戰車砲塔不必車頭對準就打得到', () => {
+  const room = (kind, guns, angle) => {
+    const { battle, own, dummy, spawn } = lab();
+    const enemy = battle.enemy(kind, spawn.x + 200, spawn.y, 'floor');
+    battle.cars = [own, enemy];
+    battle.blocked = () => false;
+    place(own, spawn.x, spawn.y, 0);
+    place(enemy, spawn.x + 200, spawn.y, angle);
+    enemy.guns = guns.map((key, index) => key && { id: 800 + index, key, level: 1, mount: 'main', ammo: null, cd: 0, auto: false });
+    enemy.attack = 0;
+    return { battle, own, enemy };
+  };
+  const cannon = room('buggy', [null, 'ap88'], Math.PI);
+  let fired = 0;
+  for (let step = 0; step < 90; step++) {
+    const before = cannon.battle.sequence;
+    cannon.battle.step();
+    fired += cannon.battle.shots.filter(shot => shot.id > before && shot.team === 1).length;
+  }
+  assert.ok(fired >= 2, `88mm 開了 ${fired} 發`);
+
+  // 車頭背對玩家：靠砲塔轉過去打。
+  const tank = room('mbt', [null, 'apt120'], 0);
+  tank.enemy.turret = Math.PI;
+  tank.enemy.speed = 0;
+  let hit = false;
+  for (let step = 0; step < 30 && !hit; step++) {
+    tank.battle.step();
+    hit = tank.own.hp < tank.own.maxHp;
+  }
+  assert.ok(hit);
+});
+
+// 假的圖像（立刻載好）與記錄 drawImage 的畫布：記下畫了哪張圖、在哪裡，以及當時轉了幾度。
+async function drawing(run) {
+  const saved = globalThis.Image;
+  globalThis.Image = class { constructor() { Object.assign(this, { complete: true, naturalWidth: 1, naturalHeight: 1 }); } addEventListener() {} };
+  const drawn = [];
+  let turned = 0;
+  const stack = [];
+  const context = new Proxy({}, {
+    get: (_, name) => (...args) => {
+      if (name === 'save') stack.push(turned);
+      if (name === 'restore') turned = stack.pop();
+      if (name === 'rotate') turned += args[0];
+      if (name === 'drawImage') drawn.push({ file: args[0].src.split('/').at(-1), args: args.slice(1), turned });
+    },
+    set: () => true,
+  });
+  try {
+    await run({ context, canvas: { width: 960, height: 600, getContext: () => context }, drawn });
+  } finally {
+    if (saved === undefined) delete globalThis.Image; else globalThis.Image = saved;
+  }
+}
+const CANNON_KEYS = ['ap88', 'he88', 'ap105', 'he105', 'ap125', 'he125', 'apt120', 'het120', 'apt140', 'het155'];
+const close = (actual, expected, label) => actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9, `${label}：${actual} 對 ${expected}`));
+
+test('主砲圖：10 種主砲各有 32 方向的原作圖，戰車砲塔另有 6 種車身顏色；每台車的掛載點都落在車身上', async () => {
+  const { SPRITES } = await import('../game/sprites/index.mjs');
+  const { readFile } = await import('node:fs/promises');
+  const size = async file => {
+    const bytes = await readFile(new URL('../game/sprites/' + file, import.meta.url));
+    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  };
+  for (const key of CANNON_KEYS) {
+    const { image, cell, directions, colors, offsets } = SPRITES[key];
+    assert.ok(image.endsWith(`/${key}.png`), key);
+    assert.deepEqual([directions, colors, offsets.length], [32, WEAPONS[key].turret ? 6 : 1, 32], key);
+    assert.deepEqual(await size(`${key}.png`), [cell.width * 32, cell.height * colors], key);
+  }
+  // 掛載點（含原作往上抬的高度）落在車身圖的範圍內，而且車頭朝左和朝右的位置左右對稱。
+  for (const kind of ALL_CARS) {
+    const { mount, cell } = SPRITES[kind];
+    assert.equal(mount.length, 32, kind);
+    for (const [x, y] of mount) assert.ok(Math.abs(x) < cell.width / 2 && Math.abs(y) < cell.height / 2, `${kind} 的掛載點 ${x},${y} 在車身圖外`);
+    for (let d = 1; d < 16; d++) {
+      assert.ok(Math.abs(mount[d][0] + mount[32 - d][0]) <= 3 && Math.abs(mount[d][1] - mount[32 - d][1]) <= 3, `${kind} 方向 ${d} 不對稱`);
+    }
+  }
+  for (const name of ['shell', 'blast0air', 'blast0ground', 'blast1air', 'blast1ground', 'blast2air', 'blast2ground']) {
+    assert.deepEqual(await size(`${name}.png`), [SPRITES[name].width, SPRITES[name].height], name);
+  }
+});
+
+test('裝著主砲的車疊上主砲圖，掛在車身的掛載點；戰車砲塔朝砲塔的方向、跟車身同色', async () => {
+  const { SPRITES } = await import('../game/sprites/index.mjs');
+  const { drawVehicle, directionOf, paletteOf } = await import('../game/paint.mjs?cannon');
+  await drawing(async ({ context, drawn }) => {
+    const color = COLORS[2][1];
+    const car = { x: 300, y: 200, angle: 0, kind: 'mbt', color, radius: 15, hp: 1, turret: Math.PI / 2, guns: [null, null, { key: 'het155', mount: 'main' }] };
+    const hull = SPRITES.mbt;
+    for (const [key, turret] of [['het155', Math.PI / 2], ['ap105', 0]]) {
+      drawVehicle(context, { ...car, guns: [{ key: 'vulcan', mount: 'front' }, null, { key, mount: 'main' }] });
+      const [body, gun] = drawn.splice(0);
+      assert.deepEqual([body.file, gun.file], ['mbt.png', `${key}.png`]);
+      // 砲塔（T）跟著 car.turret 轉並用車身的顏色；固定主砲永遠朝車頭、只有一種顏色。
+      const art = SPRITES[key];
+      const direction = directionOf(car.angle + turret);
+      const [sx, sy, , , dx, dy] = gun.args;
+      assert.deepEqual([sx, sy], [direction * art.cell.width, (WEAPONS[key].turret ? paletteOf(color) : 0) * art.cell.height], key);
+      // 位置：車身圖的原點（圖左上角扣掉置中偏移）＋這個車身方向的掛載點＋主砲圖的偏移，都乘車身的縮放。
+      const zoom = body.args[6] / body.args[2];
+      const [hx, hy] = hull.offsets[directionOf(car.angle)];
+      const [mx, my] = hull.mount[directionOf(car.angle)];
+      const [gx, gy] = art.offsets[direction];
+      close([dx, dy], [body.args[4] + (mx + gx - hx) * zoom, body.args[5] + (my + gy - hy) * zoom], key);
+    }
+    // 沒有圖像的主砲（還沒做出行為的）不畫；沒帶 guns 的車（車庫）只畫車身。
+    drawVehicle(context, { ...car, guns: [{ key: 'railGun', mount: 'main' }] });
+    drawVehicle(context, { ...car, guns: undefined });
+    assert.deepEqual(drawn.map(entry => entry.file), ['mbt.png', 'mbt.png']);
+  });
+});
+
+test('戰場上主砲打出的是朝飛行方向的砲彈圖，機槍與霰彈是子彈圖；爆炸照等級和有沒有打中車換圖', async () => {
+  const { paintArena } = await import('../game/paint.mjs?shells');
+  await drawing(async ({ canvas, drawn }) => {
+    const shot = (key, x) => ({ id: x, key, x, y: 100, angle: 1, color: '#fff', team: 0, drop: false });
+    const blast = (level, air) => ({ kind: 'blast', level, air, x: 200, y: 200, size: 30, life: .3, color: '#fff' });
+    paintArena(canvas, {
+      arena: 'wasteland', type: 'floor', cars: [],
+      shots: [shot('ap105', 100), shot('chaingun', 200), shot('shotgun', 300), shot('vulcan', 400)],
+      effects: [blast('small', true), blast('medium', false), blast('large', true), blast('huge', false)],
+    }, 'host', 'whole');
+    const [background, shell, ...rest] = drawn;
+    assert.equal(background.file, 'wasteland.png');
+    assert.deepEqual([shell.file, shell.turned], ['shell.png', 1 + Math.PI / 2]);
+    assert.deepEqual(rest.map(entry => entry.file), ['vulcan.png', 'vulcan.png', 'vulcan.png', 'blast0air.png', 'blast1ground.png', 'blast2air.png', 'blast2ground.png']);
+  });
+});
+
+test('圖示：機槍與霰彈用子彈圖，主砲用砲彈圖', async () => {
+  const { icon } = await import('../game/icons.mjs');
+  for (const key of ['vulcan', 'chaingun', 'shotgun']) assert.match(icon(key), /src="[^"]*\/vulcan\.png"/, key);
+  for (const key of CANNON_KEYS) assert.match(icon(key), /src="[^"]*\/shell\.png"/, key);
+  assert.match(icon('pilebunker', WEAPONS.pilebunker.name), /bag-text/);
+});
+
+test('砲口伸在車身外面：車身和砲口之間隔著牆就打在牆上，不能跳過牆', () => {
+  for (const key of ['apt140', 'het155']) {
+    const { battle, own, dummy, spawn } = armed(key, { kind: 'mbt' });
+    // 車前 40～48 點一道薄牆：車身（半徑 27）碰不到，砲口（約 77、91 點）在牆的另一側。
+    battle.blocked = x => x >= spawn.x + 40 && x <= spawn.x + 48;
+    place(own, spawn.x, spawn.y, 0);
+    place(dummy, spawn.x + 200, spawn.y, Math.PI);
+    const ammo = own.guns[1].ammo;
+    hold(battle, 1);
+    assert.equal(battle.shots.length, 0, key);
+    assert.equal(own.guns[1].ammo, ammo - 1, key + '：照樣耗彈');
+    const blasts = battle.effects.filter(effect => effect.kind === 'blast');
+    // 高爆彈在牆上爆炸（站太近自己也會受傷），穿甲彈直接消失。
+    assert.equal(blasts.length, key === 'het155' ? 1 : 0, key);
+    // 爆炸點是路上第一個在牆裡的點（每 2 點內檢查一次）。
+    for (const blast of blasts) assert.ok(blast.x - spawn.x >= 40 && blast.x - spawn.x <= 42, `${blast.x - spawn.x}`);
+    hold(battle, 90, false);
+    assert.equal(dummy.hp, dummy.maxHp, key);
+  }
+});

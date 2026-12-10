@@ -1,30 +1,40 @@
-"""Generate the original-art sprites the game uses (the nine cars in 32 directions x 6 colours, and the 30mm bullet).
+"""Generate the original-art sprites the game uses: the nine cars (32 directions x 6 colours), the main cannons and
+tank turrets that sit on them, the bullet, the shell and the explosions.
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
   python -I tools/make_sprites.py --analysis-tools vatlva_analysis/tools \
       --exe disc-workspace/extracted/files/0VTL.BIN --ply disc-workspace/extracted/files/VATLVA/PLY.BIN \
-      --bullet vatlva_攻略/vatlva_analysis/攻略/images/wpn_2.png --out game/sprites
+      --exwpn disc-workspace/extracted/files/VATLVA/EXWPN.BIN \
+      --images vatlva_攻略/vatlva_analysis/攻略/images --out game/sprites
 
---analysis-tools  folder holding vtl_vehicles.py and vtldec.py (local analysis tools, git-ignored)
+--analysis-tools  folder holding vtl_vehicles.py, vtl_cannons.py and vtldec.py (local analysis tools, git-ignored)
 --exe, --ply      the disc's main program and PLY.BIN (in-battle vehicle graphics, report 9.24)
---bullet          the 30mm bullet picture exported by the guide (2x enlarged, on a flat green background);
-                  the background is keyed out and the picture halved back to its real size
+--exwpn           EXWPN.BIN (main cannons and tank turrets, report 9.25)
+--images          the pictures exported by the guide (2x enlarged, on a flat green background); the background is
+                  keyed out and the picture halved back to its real size
 
 Outputs, all in <out> (the one folder to replace when swapping art):
-  <car>.png   one sheet per car (buggy, rally, roller, trike, bus, mbt, hover, mcannon, tkreis), 32 columns (directions: 0 = nose up, clockwise,
-              11.25 degrees each) x 6 rows (original palettes 0-5)
-  vulcan.png  the 30mm bullet
-  index.mjs   sheet sizes and each direction's drawing offset; the game reads only this
+  <car>.png     one sheet per car (buggy, rally, roller, trike, bus, mbt, hover, mcannon, tkreis), 32 columns
+                (directions: 0 = nose up, clockwise, 11.25 degrees each) x 6 rows (original palettes 0-5)
+  <weapon>.png  one sheet per main cannon, 32 columns; tank turrets (T) have 6 rows because they take the car's palette
+  vulcan.png    the bullet of the 30mm cannon, the 20mm chain gun and the shotgun (the guide's pictures are identical)
+  shell.png     the shell of the 88 - 155mm cannons (identical too), pointing up
+  blast<level><air|ground>.png  the largest frame of each explosion; levels 2 and 3 share their animation
+  index.mjs     sheet sizes and each direction's drawing offset; the game reads only this
 
 Offsets are in sprite pixels and centre the opaque part of every direction on the origin. The original shifts both its
 pictures and its hit circles off the car position by a direction-dependent amount; this game's hit circles have no such
 shift, so its own anchoring is not used: the game scales the picture by the car's size (the same factor as its hit
 circles) and centres it on them (game/paint.mjs).
+
+A cannon is placed like the original places it: each car's `mount` is the cannon's position for every hull direction
+(relative to the centred hull picture), and the cannon's own offsets are relative to that point.
 """
 import argparse
 import json
 import pathlib
+import struct
 import sys
 
 from PIL import Image
@@ -32,6 +42,9 @@ from PIL import Image
 BULLET_BACKGROUND = (86, 110, 80)
 # 遊戲裡的車代號 -> 原作的載具編號（BUGGY、RALLY、ROAD ROLLER、TRIKE、ARMED BUS、MBT、HOVER、M CANNON、T KREIS）。
 VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10, 'mbt': 3, 'hover': 6, 'mcannon': 5, 'tkreis': 8}
+# 主砲代號 -> 原作的主砲零件編號。45 起是戰車砲塔（T），顏色跟著車身。
+CANNONS = {'ap88': 30, 'he88': 31, 'ap105': 35, 'he105': 36, 'ap125': 40, 'he125': 41,
+           'apt120': 45, 'het120': 46, 'apt140': 47, 'het155': 48}
 
 
 def centred(image):
@@ -40,73 +53,128 @@ def centred(image):
     return [-(left + right) / 2, -(top + bottom) / 2]
 
 
+def keyed(path):
+    """A guide picture without its background, halved back to its real size and trimmed."""
+    image = Image.open(path).convert('RGBA')
+    image = image.resize((image.width // 2, image.height // 2), Image.NEAREST)
+    pixels = image.load()
+    for y in range(image.height):
+        for x in range(image.width):
+            if pixels[x, y][:3] == BULLET_BACKGROUND:
+                pixels[x, y] = (0, 0, 0, 0)
+    return image.crop(image.getbbox())
+
+
+def rows_sheet(rows):
+    """Pastes rows of equally many pictures into a grid of cells as large as the largest picture."""
+    cell_w = max(image.width for row in rows for image in row)
+    cell_h = max(image.height for row in rows for image in row)
+    sheet = Image.new('RGBA', (cell_w * len(rows[0]), cell_h * len(rows)), (0, 0, 0, 0))
+    for row_index, row in enumerate(rows):
+        for column, image in enumerate(row):
+            sheet.alpha_composite(image, (column * cell_w, row_index * cell_h))
+    return sheet, cell_w, cell_h
+
+
+def sheet_entry(name, cell_w, cell_h, colors, offsets, mount=None):
+    return [
+        f'  {name}: {{',
+        f"    image: new URL('./{name}.png', import.meta.url).href,",
+        f'    cell: {{ width: {cell_w}, height: {cell_h} }},',
+        '    directions: 32,',
+        f'    colors: {colors},',
+        f'    offsets: {json.dumps(offsets)},',
+        *([f'    mount: {json.dumps(mount)},'] if mount else []),
+        '  },',
+    ]
+
+
+def picture_entry(name, image):
+    return [
+        f'  {name}: {{',
+        f"    image: new URL('./{name}.png', import.meta.url).href,",
+        f'    width: {image.width},',
+        f'    height: {image.height},',
+        '  },',
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--analysis-tools', required=True)
     parser.add_argument('--exe', required=True)
     parser.add_argument('--ply', required=True)
-    parser.add_argument('--bullet', required=True)
+    parser.add_argument('--exwpn', required=True)
+    parser.add_argument('--images', required=True)
     parser.add_argument('--out', required=True)
     args = parser.parse_args()
 
     sys.path.insert(0, str(pathlib.Path(args.analysis_tools).resolve()))
     from vtl_vehicles import Vehicle
+    from vtl_cannons import Cannon, flatten
+    from vtldec import decode8
 
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     exe, ply = pathlib.Path(args.exe).read_bytes(), pathlib.Path(args.ply).read_bytes()
+    exwpn = pathlib.Path(args.exwpn).read_bytes()
+    images = pathlib.Path(args.images)
 
     entries = []
     for name, vehicle_id in VEHICLES.items():
         car = Vehicle(exe, ply, vehicle_id)
         # 姿勢 0 的 32 張（車的平常姿勢），每種配色各一排。
-        frames = [[car.image(direction, color)[0] for direction in range(32)] for color in range(6)]
+        drawn = [[car.image(direction, color) for direction in range(32)] for color in range(6)]
+        frames = [[picture[0] for picture in row] for row in drawn]
         # The drawing offset must not depend on the colour; check it so one table serves every row.
         offsets = [[centred(image) for image in row] for row in frames]
         assert all(row == offsets[0] for row in offsets), f'{name}: offsets differ between colours'
-        cell_w = max(image.width for row in frames for image in row)
-        cell_h = max(image.height for row in frames for image in row)
-        sheet = Image.new('RGBA', (cell_w * 32, cell_h * 6), (0, 0, 0, 0))
-        for row_index, row in enumerate(frames):
-            for direction, image in enumerate(row):
-                sheet.alpha_composite(image, (direction * cell_w, row_index * cell_h))
+        # 主砲掛載點：原作把主砲畫在「車的位置＋這個方向車身的掛載偏移」。這裡改成相對置中後的車身圖。
+        stream = (struct.unpack_from('>I', exe, 0x0607193C + 8 * (vehicle_id - 1) - 0x06010000)[0] >> 19) * 2048
+        raw = decode8(ply, stream)[0]
+        table = raw[struct.unpack_from('>I', raw, 4)[0]:]
+        mount = []
+        for direction, (_, left, top) in enumerate(drawn[0]):
+            dx, dy = struct.unpack_from('bb', table, 2 * direction)
+            mount.append([offsets[0][direction][0] - left + dx, offsets[0][direction][1] - top + dy])
+        sheet, cell_w, cell_h = rows_sheet(frames)
         sheet.save(out / f'{name}.png', optimize=True)
-        entries += [
-            f'  {name}: {{',
-            f"    image: new URL('./{name}.png', import.meta.url).href,",
-            f'    cell: {{ width: {cell_w}, height: {cell_h} }},',
-            '    directions: 32,',
-            '    colors: 6,',
-            f'    offsets: {json.dumps(offsets[0])},',
-            '  },',
-        ]
+        entries += sheet_entry(name, cell_w, cell_h, 6, offsets[0], mount)
         print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
 
-    bullet = Image.open(args.bullet).convert('RGBA')
-    pixels = bullet.load()
-    for y in range(bullet.height):
-        for x in range(bullet.width):
-            if pixels[x, y][:3] == BULLET_BACKGROUND:
-                pixels[x, y] = (0, 0, 0, 0)
-    bullet = bullet.crop(bullet.getbbox())
-    bullet = bullet.resize((max(1, bullet.width // 2), max(1, bullet.height // 2)), Image.NEAREST)
-    bullet.save(out / 'vulcan.png', optimize=True)
+    mbt = Vehicle(exe, ply, VEHICLES['mbt'])
+    for name, part in CANNONS.items():
+        cannon = Cannon(exe, exwpn, part)
+        # 戰車砲塔（只有主力戰車裝得上）用車身的 6 組調色盤，其他主砲只有一種顏色。
+        palettes = [mbt.palette(color) for color in range(6)] if cannon.flags & 1 else [None]
+        drawn = [[flatten(cannon.image(direction, palette)) for direction in range(32)] for palette in palettes]
+        offsets = [[[left, top] for _, left, top in row] for row in drawn]
+        assert all(row == offsets[0] for row in offsets), f'{name}: offsets differ between colours'
+        sheet, cell_w, cell_h = rows_sheet([[picture[0] for picture in row] for row in drawn])
+        sheet.save(out / f'{name}.png', optimize=True)
+        entries += sheet_entry(name, cell_w, cell_h, len(palettes), offsets[0])
+        print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
+
+    pictures = {'vulcan': 'wpn_2', 'shell': 'wpn_30'}
+    for level in range(3):
+        for kind in ('air', 'ground'):
+            pictures[f'blast{level}{kind}'] = f'expl_{level}_{kind}'
+    for name, source in pictures.items():
+        image = keyed(images / f'{source}.png')
+        image.save(out / f'{name}.png', optimize=True)
+        entries += picture_entry(name, image)
+        print(name, image.size)
 
     lines = [
-        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車各 32 方向 x 6 種配色，與 30mm 火神砲的子彈。',
-        '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。offsets 讓每個方向的圖置中（單位是圖的像素）。',
+        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、爆炸。',
+        '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：',
+        '// 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。',
         'export const SPRITES = {',
         *entries,
-        '  vulcan: {',
-        "    image: new URL('./vulcan.png', import.meta.url).href,",
-        f'    width: {bullet.width},',
-        f'    height: {bullet.height},',
-        '  },',
         '};',
         '',
     ]
     (out / 'index.mjs').write_text('\n'.join(lines), encoding='utf-8')
-    print('bullet', bullet.size)
 
 
 if __name__ == '__main__':

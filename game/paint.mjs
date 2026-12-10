@@ -1,9 +1,13 @@
 ﻿import { arenaById } from './arena.mjs';
 import { battleCamera, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
-import { CARS, COLORS, clamp } from './catalog.mjs';
+import { CARS, COLORS, WEAPONS, clamp } from './catalog.mjs';
 import { SPRITES } from './sprites/index.mjs';
 
 const TAU = Math.PI * 2;
+// 原作畫圖的全域縮放（208 ÷ 256），和大小 256 的車身、碰撞區同一個係數；砲彈與爆炸照這個畫。
+const OBJECT_ZOOM = 0xD0 / 256;
+// 爆炸等級 → 圖像編號（等級 3 的動畫和等級 2 一樣）。
+const BLAST_ART = { small: 0, medium: 1, large: 2, huge: 2 };
 const backgrounds = new Map();
 const sheets = new Map();
 
@@ -73,6 +77,21 @@ function drawPlainCar(context, car) {
   context.restore();
 }
 
+// 主砲疊在車身圖上：位置是原作這個車身方向的掛載點；戰車砲塔另外跟著 car.turret 轉，顏色跟著車身。
+function drawCannon(context, car, scale, origin, zoom) {
+  const key = car.guns?.find(gun => gun && SPRITES[gun.key]?.cell)?.key;
+  const sheet = key && sprite(key);
+  if (!sheet) return;
+  const { cell, offsets } = SPRITES[key];
+  const turret = WEAPONS[key].turret;
+  const direction = directionOf(car.angle + (turret ? car.turret ?? 0 : 0));
+  const [mountX, mountY] = SPRITES[car.kind ?? 'buggy'].mount[directionOf(car.angle)];
+  const [left, top] = offsets[direction];
+  context.drawImage(sheet, direction * cell.width, (turret ? paletteOf(car.color) : 0) * cell.height, cell.width, cell.height,
+    origin.x + (mountX + left) * zoom * scale, origin.y + (mountY + top) * zoom * scale,
+    cell.width * zoom * scale, cell.height * zoom * scale);
+}
+
 export function drawVehicle(context, car, scale = 1, tuning) {
   const wreck = car.hp <= 0;
   const kind = Object.hasOwn(CARS, car.kind) ? car.kind : 'buggy';
@@ -87,9 +106,11 @@ export function drawVehicle(context, car, scale = 1, tuning) {
     const direction = directionOf(car.angle);
     const row = paletteOf(car.color);
     const [left, top] = offsets[direction];
+    // 置中後的車身圖中心在畫布上的位置，主砲的掛載點相對於它。
+    const origin = { x: car.x + Math.cos(car.angle) * ahead * scale, y: car.y + Math.sin(car.angle) * ahead * scale };
     context.drawImage(sheet, direction * cell.width, row * cell.height, cell.width, cell.height,
-      car.x + (Math.cos(car.angle) * ahead + left * zoom) * scale, car.y + (Math.sin(car.angle) * ahead + top * zoom) * scale,
-      cell.width * zoom * scale, cell.height * zoom * scale);
+      origin.x + left * zoom * scale, origin.y + top * zoom * scale, cell.width * zoom * scale, cell.height * zoom * scale);
+    drawCannon(context, car, scale, origin, zoom);
   }
   context.restore();
 }
@@ -142,6 +163,33 @@ function drawTeammateArrows(context, battle, self, view, canvas) {
   }
 }
 
+// 主砲打出砲彈（圖朝上，轉到飛行方向），機槍與霰彈打出子彈。
+function drawShot(context, shot) {
+  const shell = Boolean(SPRITES[shot.key]?.cell);
+  const name = shell ? 'shell' : 'vulcan';
+  const image = sprite(name);
+  if (!image) return circle(context, shot.x, shot.y, 3, shot.color);
+  const zoom = shell ? OBJECT_ZOOM : 1;
+  const width = SPRITES[name].width * zoom;
+  const height = SPRITES[name].height * zoom;
+  context.save();
+  context.globalAlpha = shot.drop ? .55 : 1;
+  context.translate(shot.x, shot.y);
+  if (shell) context.rotate(shot.angle + Math.PI / 2);
+  context.drawImage(image, -width / 2, -height / 2, width, height);
+  context.restore();
+}
+
+// 打中車的爆炸和在地面、牆上的爆炸用不同的圖；圖還沒載到時畫爆炸範圍的圓。
+function drawBlast(context, effect) {
+  const name = `blast${BLAST_ART[effect.level]}${effect.air ? 'air' : 'ground'}`;
+  const image = sprite(name);
+  if (!image) return circle(context, effect.x, effect.y, effect.size, effect.color);
+  const width = SPRITES[name].width * OBJECT_ZOOM;
+  const height = SPRITES[name].height * OBJECT_ZOOM;
+  context.drawImage(image, effect.x - width / 2, effect.y - height / 2, width, height);
+}
+
 export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
@@ -180,21 +228,13 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     }
     if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 36);
   }
-  const bullet = sprite('vulcan');
-  for (const shot of battle.shots) {
-    if (bullet) {
-      const { width, height } = SPRITES.vulcan;
-      context.save();
-      context.globalAlpha = shot.drop ? .55 : 1;
-      context.drawImage(bullet, shot.x - width / 2, shot.y - height / 2, width, height);
-      context.restore();
-    } else circle(context, shot.x, shot.y, 3, shot.color);
-  }
+  for (const shot of battle.shots) drawShot(context, shot);
   for (const effect of battle.effects) {
     context.save();
     context.globalAlpha = clamp(effect.life * 4, 0, 1);
     context.lineWidth = 2;
-    circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
+    if (effect.kind === 'blast') drawBlast(context, effect);
+    else circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
     context.restore();
   }
   context.restore();

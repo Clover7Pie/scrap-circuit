@@ -30,11 +30,21 @@ const WEAPON_FIELDS = {
   size: '佔用格數／主砲尺寸', weight: '重量', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
   speed: '彈速（每秒距離）', flight: '直飛距離（之後畫成落下）', range: '射程', shotRadius: '子彈半徑', color: '子彈顏色',
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
+  burst: '連發數', burstInterval: '連發之間隔幾步', pellets: '一次射幾顆', spread: '左右散開幾度', muzzle: '砲口在車前的距離（原作單位）',
+  blast: '爆炸等級（small／medium／large／huge）', blastSteps: '爆風有效步數（蓋掉爆炸等級的值）',
 };
+
+// blasts.<等級>.<這裡的鍵>
+const BLAST_FIELDS = {
+  damage: '攻擊力', radius: '爆風半徑', steps: '直接打中時爆風有效步數', groundSteps: '落地或撞牆時爆風有效步數',
+  hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
+};
+const BLAST_NAMES = { small: { name: '0 級爆炸' }, medium: { name: '1 級爆炸' }, large: { name: '2 級爆炸' }, huge: { name: '3 級爆炸' } };
 
 // 其他欄位用完整路徑。
 const OTHER_FIELDS = {
-  'enemy.color': '敵車顏色', 'enemy.fireAngle': '開火角度（度）', 'enemy.chargeDistance': '對準時超過這距離就衝過去',
+  'enemy.color': '敵車顏色', 'enemy.fireAngle': '開火角度（度）', 'enemy.turretFireAngle': '戰車砲塔開火角度（度）', 'enemy.chargeDistance': '對準時超過這距離就衝過去',
+  'battle.turretTurn': '戰車砲塔每步轉幾度', 'battle.turretReturn': '沒有敵人時砲塔每步轉回幾度',
   'enemy.keepDistance': '超過這距離就靠近', 'enemy.fireRange': '最遠開火距離', 'enemy.firstShot': '開場首次開火延遲（秒）',
   'enemy.turnSlowAngle': '要轉超過幾度時放慢', 'enemy.turnSlowThrottle': '大角度轉向時的油門',
   'battle.startDelay': '開戰前等待（秒）', 'battle.shieldDamageFactor': '護罩中受傷倍率', 'battle.reviveRadius': '救援距離',
@@ -49,14 +59,14 @@ const OTHER_FIELDS = {
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  enemy: '電腦敵車', battle: '戰鬥規則', economy: '回復與維修',
+  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '回復與維修',
 };
-const NAMED = { cars: CARS, weapons: WEAPONS };
+const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
 
 export function fieldLabel(path) {
   const [section] = path;
-  const shared = section === 'cars' ? CAR_FIELDS : section === 'weapons' ? WEAPON_FIELDS : null;
+  const shared = { cars: CAR_FIELDS, weapons: WEAPON_FIELDS, blasts: BLAST_FIELDS }[section] ?? null;
   const label = shared ? own(shared, path.slice(2).join('.')) : own(OTHER_FIELDS, path.join('.'));
   return label ?? path.at(-1);
 }
