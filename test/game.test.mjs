@@ -2151,6 +2151,27 @@ test('車身圖照原作大小畫（和碰撞區同一個係數），每個方�
   }
 });
 
+test('車身圖跟著金手指調的車身大小變，戰場和車庫都是', async () => {
+  const { drawVehicle, drawGarage } = await import('../game/paint.mjs?tuned');
+  const saved = globalThis.Image;
+  globalThis.Image = class { constructor() { Object.assign(this, { complete: true, naturalWidth: 1 }); } addEventListener() {} };
+  try {
+    let args;
+    const context = new Proxy({}, { get: (_, name) => (...values) => { if (name === 'drawImage') args = values; }, set: () => true });
+    const car = { x: 300, y: 200, angle: 0, kind: 'buggy', color: '#ff716b', radius: 15, hp: 1 };
+    const canvas = { width: 216, height: 150, getContext: () => context };
+    const tuning = mergeTuning(defaultTuning(), { cars: { buggy: { hit: { size: defaultTuning().cars.buggy.hit.size * 2 } } } });
+    for (const draw of [tuned => drawVehicle(context, car, 1, tuned), tuned => drawGarage(canvas, 'buggy', '#ff716b', tuned)]) {
+      draw(undefined);
+      const before = args[7];
+      draw(tuning);
+      assert.ok(Math.abs(args[7] - before * 2) < 1e-9, `寬 ${before} → ${args[7]}`);
+    }
+  } finally {
+    if (saved === undefined) delete globalThis.Image; else globalThis.Image = saved;
+  }
+});
+
 const equipped = (session, id = 'host') => session.view(id).self.slots.map(item => item?.key ?? null);
 function limitedMap(car, limit = true) {
   const session = new Session({ ...profile, car }, 1, seeded(51));

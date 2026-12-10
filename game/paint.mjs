@@ -47,8 +47,9 @@ function sprite(name) {
 }
 
 // 原作畫車的縮放和碰撞區用同一個係數（車體大小 × 208 ÷ 65536）；ahead 是兩個碰撞圓的中心在車位置前方幾點。
-function carShape(kind) {
-  const { size, scale, frontOffset, rearOffset } = CARS[kind].hit;
+// 用目前的數值表（沒給就用預設值），金手指改了車身大小，圖跟著變。
+function carShape(kind, tuning) {
+  const { size, scale, frontOffset, rearOffset } = (tuning?.cars[kind] ?? CARS[kind]).hit;
   const zoom = size * scale / 65536;
   return { zoom, ahead: -(frontOffset + rearOffset) / 2 * zoom / 256 };
 }
@@ -70,7 +71,7 @@ function drawPlainCar(context, car) {
   context.restore();
 }
 
-export function drawVehicle(context, car, scale = 1) {
+export function drawVehicle(context, car, scale = 1, tuning) {
   const wreck = car.hp <= 0;
   const kind = Object.hasOwn(CARS, car.kind) ? car.kind : 'buggy';
   context.save();
@@ -80,7 +81,7 @@ export function drawVehicle(context, car, scale = 1) {
   else {
     const { cell, offsets } = SPRITES[kind];
     // 圖置中在兩個碰撞圓的中心，看到的車身就是打得到、撞得到的範圍。
-    const { zoom, ahead } = carShape(kind);
+    const { zoom, ahead } = carShape(kind, tuning);
     const direction = directionOf(car.angle);
     const row = paletteOf(car.color);
     const [left, top] = offsets[direction];
@@ -139,7 +140,7 @@ function drawTeammateArrows(context, battle, self, view, canvas) {
   }
 }
 
-export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
+export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
   const view = battleCamera(battle, self, mode, canvas);
@@ -165,7 +166,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
       circle(context, car.x, car.y, car.radius + 10, '#e6f2a8bd', true);
       context.restore();
     }
-    drawVehicle(context, car);
+    drawVehicle(context, car, 1, tuning);
     context.textAlign = 'center';
     context.font = '600 12px system-ui,sans-serif';
     context.fillStyle = car.color;
@@ -198,7 +199,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
   if (mode === 'follow') drawTeammateArrows(context, battle, self, view, canvas);
 }
 
-export function drawGarage(canvas, kind, color) {
+export function drawGarage(canvas, kind, color, tuning) {
   if (!canvas) return;
   const context = canvas.getContext('2d');
   context.clearRect(0, 0, canvas.width, canvas.height);
@@ -218,9 +219,9 @@ export function drawGarage(canvas, kind, color) {
   context.restore();
   // 車庫放大 1.6 倍，各車之間的大小比例和戰場一樣；車身（不是車的轉動位置）擺在畫布中央。
   const angle = -.29;
-  const shift = carShape(kind).ahead * 1.6;
-  drawVehicle(context, { x: 108 - Math.cos(angle) * shift, y: 75 - Math.sin(angle) * shift, angle, kind, color: color ?? CARS[kind].color, hp: 1, radius: 15 }, 1.6);
+  const shift = carShape(kind, tuning).ahead * 1.6;
+  drawVehicle(context, { x: 108 - Math.cos(angle) * shift, y: 75 - Math.sin(angle) * shift, angle, kind, color: color ?? CARS[kind].color, hp: 1, radius: 15 }, 1.6, tuning);
   // 圖還在下載時上面畫的是方塊車。車庫不像戰場每格重畫，載完要自己再畫一次。
   const pending = sheets.get(kind);
-  if (pending && !pending.complete) pending.addEventListener('load', () => drawGarage(canvas, kind, color), { once: true });
+  if (pending && !pending.complete) pending.addEventListener('load', () => drawGarage(canvas, kind, color, tuning), { once: true });
 }

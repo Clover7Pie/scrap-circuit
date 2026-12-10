@@ -307,7 +307,7 @@ function render(force = false) {
   displayedPhase = state.phase;
   displayedRevision = state.revision;
   selectedRoom = room;
-  if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car, state.self.color);
+  if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car, state.self.color, ui.tuning);
   setScenePosition(oldPhase, scroll);
   if (state.phase === 'map') renderRoute(state, routeDraft && { color: state.self.color, points: routeDraft });
   if ($('#chat-input')) $('#chat-input').value = ui.chatDraft;
@@ -1159,7 +1159,7 @@ function frame(now) {
   if (hud < now && state.phase === 'battle') { hud = now + 105; updateHUD(); }
   const painted = arenaCanvas();
   if (painted) {
-    paintArena(painted, state.battle, state.self.id, config.camera);
+    paintArena(painted, state.battle, state.self.id, config.camera, ui.tuning);
     overlay();
     if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash')) {
       lastShotTime = state.battle.time;

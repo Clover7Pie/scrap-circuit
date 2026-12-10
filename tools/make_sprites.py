@@ -17,9 +17,10 @@ Outputs, all in <out> (the one folder to replace when swapping art):
   vulcan.png  the 30mm bullet
   index.mjs   sheet sizes and each direction's drawing offset; the game reads only this
 
-Offsets are in sprite pixels and centre the opaque part of every direction on the origin. The original's own anchoring
-drifts away from the car position when facing east, south or west, so it is not used; the game scales the picture by the
-car's size (the same factor as its hit circles) and centres it on them (game/paint.mjs).
+Offsets are in sprite pixels and centre the opaque part of every direction on the origin. The original shifts both its
+pictures and its hit circles off the car position by a direction-dependent amount; this game's hit circles have no such
+shift, so its own anchoring is not used: the game scales the picture by the car's size (the same factor as its hit
+circles) and centres it on them (game/paint.mjs).
 """
 import argparse
 import json
