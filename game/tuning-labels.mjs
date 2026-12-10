@@ -9,6 +9,8 @@ const CAR_FIELDS = {
   'hit.size': '碰撞區大小係數', 'hit.scale': '碰撞區縮放係數',
   'hit.frontRadius': '前碰撞圓半徑', 'hit.rearRadius': '後碰撞圓半徑',
   'hit.frontOffset': '前碰撞圓位置（負值偏車頭）', 'hit.rearOffset': '後碰撞圓位置（負值偏車頭）',
+  // 履帶、氣墊、全方向車才有。
+  'hit.pivot': '轉動中心（碰撞圓位置先扣掉它）', thrust: '推力（任何方向）', 'grip.pull': '行進方向追車頭的力（÷重量）',
   maxSpeed: '前進極速', reverseSpeed: '倒車極速', accel: '前進加速力', reverseAccel: '倒車加速力',
   brake: '煞車力', coast: '放開油門的減速力', topTaperRange: '接近極速的緩加速範圍', topTaperFactor: '緩加速倍率',
   'steer.amount': '轉向量', 'steer.low': '打滑速度以下的轉向速度', 'steer.high': '超過打滑速度的轉向速度',

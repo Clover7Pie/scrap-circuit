@@ -1567,6 +1567,7 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
   battle.started = 0;
   const own = battle.cars.find(car => car.team === 0);
   const [enemy] = battle.cars.filter(car => car.team === 1);
+  asBuggy(battle, enemy); // 車種是隨機的，固定成越野車
   own.guns[1].auto = false;
   const start = Math.hypot(enemy.x - own.x, enemy.y - own.y);
   let nearest = start;
@@ -1620,19 +1621,19 @@ test('BOSS：一台原作車，血量是一般車的 3 倍，每多一位玩家�
   assert.deepEqual([1, 2, 3, 4].map(size => bossOf(size).length), [1, 1, 1, 1]);
   assert.deepEqual([1, 2, 3, 4].map(size => bossOf(size)[0].maxHp), [3, 4, 5, 6].map(times => 32768 * times));
   assert.ok(bossOf(1).every(car => car.kind === BOSSES[0].id && car.hp === car.maxHp));
-  assert.deepEqual(BOSSES.map(boss => boss.id), ['buggy', 'rally', 'roller', 'trike', 'bus']);
+  assert.deepEqual(BOSSES.map(boss => boss.id), ['buggy', 'rally', 'roller', 'trike', 'bus', 'mbt', 'hover', 'mcannon', 'tkreis']);
   for (const [index, { id }] of BOSSES.entries()) {
     const [car] = new Battle(players4().slice(0, 1), 15, 'boss', index, seeded(5)).cars.filter(entry => entry.team === 1);
     assert.deepEqual([car.kind, car.maxHp, car.hp], [id, 32768 * 3, 32768 * 3]);
   }
   const picked = new Set();
-  for (let seed = 1; seed <= 20; seed++) {
+  for (let seed = 1; seed <= 100; seed++) {
     const session = new Session(profile, 1, seeded(seed));
     session.dispatch('host', { type: 'ready' });
     assert.ok(Number.isInteger(session.boss) && session.boss >= 0 && session.boss < BOSSES.length);
     picked.add(session.boss);
   }
-  assert.deepEqual([...picked].sort(), [0, 1, 2, 3, 4]);
+  assert.deepEqual([...picked].sort(), BOSSES.map((_, index) => index));
 });
 
 test('戰鬥結束後的回血是最大血量的比例，單人、多人都一樣', () => {
@@ -1732,9 +1733,11 @@ function pilot(session) {
 }
 
 test('單人與 2 人各能打到 BOSS 並結束一局：中間用快速通關，BOSS 用真的子彈打', () => {
-  for (const [size, seeds] of [[1, [1, 2, 3, 4]], [2, [1, 2, 3]]]) {
-    for (const seed of seeds) {
-      const seen = playRun(seed, size, seed, true);
+  // BOSS 的車種固定：自動駕駛只會直直追著開，打不打得完跟車種有關，這裡只要確認一局走得到底。
+  for (const [size, runs] of [[1, [[1, 'buggy'], [2, 'buggy'], [3, 'bus'], [4, 'trike']]], [2, [[1, 'buggy'], [2, 'buggy'], [3, 'bus']]]]) {
+    for (const [seed, kind] of runs) {
+      const seen = playRun(seed, size, seed, true, kind);
+      assert.equal(seen.boss.kind, kind);
       assert.equal(seen.boss.hp, 32768 * (size + 2), `${size} 人 BOSS 血量`);
       assert.ok(seen.phases.has('battle'));
     }
@@ -1904,9 +1907,33 @@ const ORIGINAL_CARS = {
     steer: { amount: 12.9, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 }, // 29
     grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 }, refSpeed: 1056, ramPower: 768,
   },
+  // 履帶、氣墊、全方向車：vehicle_params 的預設改造等級、vehicle_physics 的重量與碰撞區、分析報告 9.13 的容量。
+  // pivot 是原作的轉動中心（物件類型表 +8 資料，碰撞圓位置要扣掉它），這 4 台才有。
+  mbt: {
+    hp: 32768, front: 4, rear: 0, weight: 512, armor: { front: 366, rear: 310 },
+    hit: { size: 450, scale: 208, frontRadius: 4864, rearRadius: 4864, frontOffset: -1280, rearOffset: 3840, pivot: 2560 },
+    maxSpeed: 788, reverseSpeed: 608, accel: 56, reverseAccel: 107, coast: 36,
+    steer: { amount: 20 }, refSpeed: 864, ramPower: 1152,
+  },
+  hover: {
+    hp: 32768, front: 2, rear: 2, weight: 192, armor: { front: 48, rear: 18 },
+    hit: { size: 256, scale: 208, frontRadius: 3328, rearRadius: 3328, frontOffset: -256, rearOffset: 2048, pivot: 2048 },
+    maxSpeed: 1104, reverseSpeed: 1104, accel: 50, reverseAccel: 50, coast: 20,
+    steer: { amount: 4 }, grip: { pull: 3, wall: 11 }, refSpeed: 1104, ramPower: 240,
+  },
+  mcannon: {
+    hp: 32768, front: 1, rear: 2, weight: 256, armor: { front: 66, rear: 66 },
+    hit: { size: 300, scale: 208, frontRadius: 5632, rearRadius: 0, frontOffset: 3584, rearOffset: 0, pivot: 3584 },
+    maxSpeed: 992, thrust: 234, coast: 18, steer: { amount: 4 }, refSpeed: 968, ramPower: 256,
+  },
+  tkreis: {
+    hp: 32768, front: 2, rear: 2, weight: 256, armor: { front: 352, rear: 352 },
+    hit: { size: 288, scale: 208, frontRadius: 3840, rearRadius: 0, frontOffset: 5888, rearOffset: 0, pivot: 5888 },
+    maxSpeed: 1024, thrust: 136, coast: 9, steer: { amount: 3 }, refSpeed: 992, ramPower: 256,
+  },
 };
 
-test('輪胎車數值：5 台車的生命、容量、重量、裝甲、碰撞區、行駛、轉向、抓地與衝撞力都照原作資料', () => {
+test('車輛數值：9 台車的生命、容量、重量、裝甲、碰撞區、行駛、轉向、抓地與衝撞力都照原作資料', () => {
   const { cars } = defaultTuning();
   assert.deepEqual(Object.keys(cars), Object.keys(ORIGINAL_CARS));
   for (const [id, expected] of Object.entries(ORIGINAL_CARS)) {
@@ -1914,7 +1941,11 @@ test('輪胎車數值：5 台車的生命、容量、重量、裝甲、碰撞區
   }
   // 原作的行駛程式沒有「接近極速時加速變弱」，新加的 4 台照程式資料，不另外加這一段。
   for (const id of ['rally', 'roller', 'trike', 'bus']) assert.deepEqual([cars[id].topTaperRange, cars[id].topTaperFactor], [0, 1], id);
-  assert.deepEqual(Object.values(CARS).map(car => car.name), ['越野車', '拉力車', '壓路機', '三輪機車', '武裝巴士']);
+  assert.deepEqual(Object.values(CARS).map(car => car.name),
+    ['越野車', '拉力車', '壓路機', '三輪機車', '武裝巴士', '主力戰車', '氣墊車', 'M CANNON', 'T KREIS']);
+  // 每種車的行駛方式固定寫在車的說明資料，不放進可調的數值表。
+  assert.deepEqual(Object.values(CARS).map(car => car.move ?? 'wheeled'),
+    ['wheeled', 'wheeled', 'wheeled', 'wheeled', 'wheeled', 'tracked', 'hover', 'omni', 'omni']);
 });
 
 // 壓路機以 speed 從靶車（越野車）後方（facing 0）或正面（facing π）開過去，回傳第一次碰到那一步靶車少掉的血。
@@ -1970,10 +2001,13 @@ test('壓路機車身：一直貼著的話，每次停頓 12 步、無敵 2 步�
   assert.equal(mate.maxHp - mate.hp, 4864 - 101);
 });
 
-const WHEELED = ['buggy', 'rally', 'roller', 'trike', 'bus'];
+const ALL_CARS = ['buggy', 'rally', 'roller', 'trike', 'bus', 'mbt', 'hover', 'mcannon', 'tkreis'];
+// 一台車有用到的碰撞圓位置（原始值），已扣掉轉動中心。
+const circleOffsets = hit => [[hit.frontRadius, hit.frontOffset], [hit.rearRadius, hit.rearOffset]]
+  .filter(([radius]) => radius > 0).map(([, offset]) => offset - (hit.pivot ?? 0));
 
-test('選車：車庫列出 5 台車、不用解鎖，舊設定存的車代號照舊，說明文字裡的裝甲和數值一致', () => {
-  for (const id of WHEELED) {
+test('選車：車庫列出 9 台車、不用解鎖，舊設定存的車代號照舊，說明文字裡的裝甲和數值一致', () => {
+  for (const id of ALL_CARS) {
     assert.equal(profileFrom({ name: '舊', car: id }).car, id);
     const session = new Session(profile, 1, seeded(51));
     session.dispatch('host', { type: 'profile', profile: { ...profile, car: id } });
@@ -1982,7 +2016,7 @@ test('選車：車庫列出 5 台車、不用解鎖，舊設定存的車代號�
     assert.equal(view.battle.cars.find(car => car.team === 0).kind, id, '大廳試車場');
     const html = lobby(view, '', uiFor());
     const list = html.match(/<div class="car-list">[\s\S]*?<\/div>/)[0];
-    assert.equal(list.match(/data-act="car"/g).length, 5);
+    assert.equal(list.match(/data-act="car"/g).length, 9);
     assert.doesNotMatch(list, /disabled/);
     assert.ok(html.includes(`<strong>${CARS[id].name}</strong><small>${CARS[id].spec}</small>`), id);
     const { front, rear } = defaultTuning().cars[id].armor;
@@ -2015,7 +2049,7 @@ test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與
     assert.match(battleHUD(view, DEFAULT_KEYS.keys.slots), /30mm 火神砲/);
     assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
   }
-  for (const [index, id] of WHEELED.entries()) {
+  for (const [index, id] of ALL_CARS.entries()) {
     const run = start();
     run.boss = index;
     run.enter(run.route[13][0]); // 第 14 層的據點揭露 BOSS 情報
@@ -2028,13 +2062,13 @@ test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與
   }
 });
 
-test('敵人車種：每台敵車用戰鬥的亂數從 5 台輪胎車裡挑，同一組種子可重現，靶車固定是越野車', () => {
+test('敵人車種：每台敵車用戰鬥的亂數從 9 台車裡挑，同一組種子可重現，靶車固定是越野車', () => {
   const enemiesOf = (seed, type = 'elite') => new Battle(players4(), 10, type, 0, seeded(seed * 104729), undefined, 'wasteland')
     .cars.filter(car => car.team === 1);
   const kinds = seed => enemiesOf(seed).map(car => car.kind);
   const drawn = Array.from({ length: 20 }, (_, i) => kinds(i + 1));
   assert.deepEqual(Array.from({ length: 20 }, (_, i) => kinds(i + 1)), drawn, '同種子應重現');
-  assert.deepEqual([...new Set(drawn.flat())].sort(), [...WHEELED].sort());
+  assert.deepEqual([...new Set(drawn.flat())].sort(), [...ALL_CARS].sort());
   assert.ok(drawn.some(list => new Set(list).size > 1), '同一場的敵車各自挑');
   // 數值跟著車種走。
   const { cars } = defaultTuning();
@@ -2044,10 +2078,10 @@ test('敵人車種：每台敵車用戰鬥的亂數從 5 台輪胎車裡挑，�
   assert.deepEqual(enemiesOf(7, 'test').map(car => car.kind), ['buggy', 'buggy']);
 });
 
-test('車身圖：5 台車各有 32 方向 × 6 色的原作圖，戰場與車庫都依車種畫', async () => {
+test('車身圖：9 台車各有 32 方向 × 6 色的原作圖，戰場與車庫都依車種畫', async () => {
   const { SPRITES } = await import('../game/sprites/index.mjs');
   const { readFile } = await import('node:fs/promises');
-  for (const kind of WHEELED) {
+  for (const kind of ALL_CARS) {
     const { image, cell, directions, colors, offsets } = SPRITES[kind];
     assert.ok(image.endsWith(`/${kind}.png`), kind);
     assert.deepEqual([directions, colors, offsets.length], [32, 6, 32], kind);
@@ -2067,7 +2101,7 @@ test('車身圖：5 台車各有 32 方向 × 6 色的原作圖，戰場與車�
     const drawn = [];
     const context = new Proxy({}, { get: (_, name) => (...args) => { if (name === 'drawImage') drawn.push(args[0].src.split('/').at(-1)); }, set: () => true });
     const canvas = { width: 216, height: 150, getContext: () => context };
-    for (const kind of WHEELED) {
+    for (const kind of ALL_CARS) {
       // 車庫：圖還沒載完時等的是自己這台車的圖，載完自動重畫。
       drawGarage(canvas, kind, '#ff716b');
       assert.deepEqual(drawn.splice(0), [], kind + ' 載入前');
@@ -2109,12 +2143,12 @@ async function readPng(url) {
   return (x, y) => pixels[y * stride + x * 4 + 3];
 }
 
-test('車身圖照原作大小畫（和碰撞區同一個係數），每個方向的車身都蓋在兩個碰撞圓上', async () => {
+test('車身圖照原作大小畫（和碰撞區同一個係數），每個方向的車身都蓋在碰撞圓上', async () => {
   const { drawVehicle, drawGarage } = await import('../game/paint.mjs?size');
   const saved = globalThis.Image;
   globalThis.Image = class { constructor() { Object.assign(this, { complete: true, naturalWidth: 1 }); } addEventListener() {} };
   try {
-    for (const kind of WHEELED) {
+    for (const kind of ALL_CARS) {
       const { hit } = defaultTuning().cars[kind];
       const zoom = hit.size * hit.scale / 65536; // 原作畫車的縮放：車體大小 × 208 ÷ 65536
       const alpha = await readPng(new URL(`../game/sprites/${kind}.png`, import.meta.url));
@@ -2129,8 +2163,8 @@ test('車身圖照原作大小畫（和碰撞區同一個係數），每個方�
         const ys = [];
         for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) if (alpha(sx + x, sy + y) === 255) { xs.push(x); ys.push(y); }
         const middle = [dx + (Math.min(...xs) + Math.max(...xs) + 1) / 2 * zoom, dy + (Math.min(...ys) + Math.max(...ys) + 1) / 2 * zoom];
-        // 兩個碰撞圓的中心：位置原始值 × 車體大小 × 208 ÷ 256 ÷ 65536，負值在車頭方向。
-        const ahead = -(hit.frontOffset + hit.rearOffset) / 2 * zoom / 256;
+        // 碰撞圓的中心（半徑 0 的不算）：（位置原始值 − 轉動中心）× 車體大小 × 208 ÷ 256 ÷ 65536，負值在車頭方向。
+        const ahead = -circleOffsets(hit).reduce((sum, offset) => sum + offset, 0) / circleOffsets(hit).length * zoom / 256;
         const target = [300 + Math.cos(angle) * ahead, 200 + Math.sin(angle) * ahead];
         assert.ok(Math.hypot(middle[0] - target[0], middle[1] - target[1]) < 1.5, `${kind} 方向 ${direction} 圖偏了 (${middle} 對 ${target})`);
       }
@@ -2298,14 +2332,16 @@ test('配裝容量限制：背包裡的武器不算容量', () => {
   assert.equal(put(session, 'vulcan', 4), true);
 });
 
-test('配裝容量限制：卸下武器不受影響，每台車都能把每件起始武器放進任何一格', async () => {
+test('配裝容量限制：卸下武器不受影響，每台車都能把每件起始武器放進任何一格（主力戰車沒有後排）', async () => {
   const { STARTERS } = await import('../game/catalog.mjs');
   for (const car of Object.keys(CARS)) {
     for (const starter of STARTERS) {
       for (let slot = 0; slot < 6; slot++) {
         const session = new Session({ ...profile, car, starter, slot }, 1, seeded(51));
         session.dispatch('host', { type: 'loadLimit', on: true });
-        assert.equal(equipped(session)[slot], starter, `${car} ${starter} ${slot}`);
+        // 原作的主力戰車後方容量是 0：選後排的起始格時，起始武器改放中前。
+        const at = car === 'mbt' && slot >= 3 ? 1 : slot;
+        assert.deepEqual(equipped(session), Array.from({ length: 6 }, (_, i) => i === at ? starter : null), `${car} ${starter} ${slot}`);
       }
     }
   }
@@ -2349,7 +2385,7 @@ test('配裝容量的共用判斷：回報超過容量的是前排還是後排�
   const { WEAPONS, equipOverflow, loadTotals } = await import('../game/catalog.mjs');
   const sizes = Object.fromEntries(Object.entries(WEAPONS).map(([key, spec]) => [key, spec.size]));
   assert.deepEqual(sizes, { vulcan: 1 });
-  assert.deepEqual(Object.keys(CARS).map(car => [CARS[car].front, CARS[car].rear]), [[2, 2], [3, 3], [3, 4], [1, 3], [4, 3]]);
+  assert.deepEqual(Object.keys(CARS).map(car => [CARS[car].front, CARS[car].rear]), [[2, 2], [3, 3], [3, 4], [1, 3], [4, 3], [4, 0], [2, 2], [1, 2], [2, 2]]);
   const item = (id, key, level = 1) => ({ id, key, level });
   const slots = [item(1, 'vulcan'), null, null, item(2, 'vulcan'), null, null];
   assert.deepEqual(loadTotals(slots), { front: 1, rear: 1 });
@@ -2690,8 +2726,8 @@ test('數值表：開局傳入自訂數值，武器傷害與車輛血量跟著�
 
 test('數值表：自訂的敵車血量、BOSS 倍率與敵人數量套用到新戰鬥', () => {
   const players = [{ ...new Session(profile).players[0] }];
-  // 敵車的車種是隨機的，血量要 5 種車都改。
-  const everyCar = Object.fromEntries(WHEELED.map(id => [id, { hp: 500 }]));
+  // 敵車的車種是隨機的，血量要 9 種車都改。
+  const everyCar = Object.fromEntries(ALL_CARS.map(id => [id, { hp: 500 }]));
   const normal = new Battle(players, 1, 'battle', 0, seeded(1), { cars: everyCar });
   assert.ok(normal.cars.filter(car => car.team === 1).every(car => car.maxHp === 500 && car.hp === 500));
   const boss = new Battle(players, 15, 'boss', 0, seeded(1), { cars: { buggy: { hp: 1000 } } });
@@ -2761,11 +2797,12 @@ test('數值表：執行中替換也套用到大廳與路線圖試車場，並�
 const retiredGifts = [1, 2, 3, 4, 5, 6];
 
 // 把整個人從第 1 層玩到 BOSS，沿途記下每個節點給的選項；選不到選項或卡住就讓測試失敗。
-function playRun(seed, size, branch, realBoss = false) {
+function playRun(seed, size, branch, realBoss = false, bossKind = null) {
   const session = new Session(profile, size, seeded(seed));
   for (let i = 1; i < size; i++) session.join('guest-' + i, { ...profile, name: '車手-' + i });
   session.players.forEach(player => session.dispatch(player.id, { type: 'ready' }));
   if (size > 1) session.step(3.1);
+  if (bossKind) session.boss = BOSSES.findIndex(boss => boss.id === bossKind);
   const seen = { traveler: [], reward: [], treasure: [], camp: [], groups: [], phases: new Set() };
   const check = () => {
     for (const player of session.players) {
@@ -3123,14 +3160,16 @@ function assertParked(battle, label) {
     assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, `${label} ${a.id} 與 ${b.id} 重疊`)));
 }
 
-// 最大的車身半徑是武裝巴士的碰撞圓：原始半徑 4608 × (size 420 × scale 208 ÷ 256) ÷ 65536。
-const LARGEST = 4608 * (420 * 208 / 256) / 65536;
-// 一台車實際佔的兩個圓（半徑與位置照原作資料換算；位置的原始值為負表示在車頭方向）。
+// 最大的車身半徑是主力戰車的碰撞圓：原始半徑 4864 × (size 450 × scale 208 ÷ 256) ÷ 65536。
+const LARGEST = 4864 * (450 * 208 / 256) / 65536;
+// 一台車實際佔的圓（半徑與位置照原作資料換算；位置的原始值扣掉轉動中心，負值表示在車頭方向；半徑 0 的沒有）。
 function bodyOf(car) {
   const { hit } = defaultTuning().cars[car.kind];
   const factor = hit.size * hit.scale / 256 / 65536;
-  return [[hit.frontRadius, hit.frontOffset], [hit.rearRadius, hit.rearOffset]].map(([radius, offset]) =>
-    ({ x: car.x - Math.cos(car.angle) * offset * factor, y: car.y - Math.sin(car.angle) * offset * factor, r: radius * factor }));
+  return [[hit.frontRadius, hit.frontOffset], [hit.rearRadius, hit.rearOffset]].filter(([radius]) => radius > 0).map(([radius, offset]) => {
+    const along = (offset - (hit.pivot ?? 0)) * factor;
+    return { x: car.x - Math.cos(car.angle) * along, y: car.y - Math.sin(car.angle) * along, r: radius * factor };
+  });
 }
 // 車身的兩個圓都不插進擋車格、也不和別台車的碰在一起，否則長車一開場就嵌在牆裡或撞成一團。
 function assertBodiesClear(battle, label) {
@@ -3142,8 +3181,8 @@ function assertBodiesClear(battle, label) {
 }
 
 for (const [id, name] of ORIGINAL_ARENAS) {
-  test(`出生點（${name}）：5 種車各開 1～4 台，不卡牆、車身不插牆也不互碰，隊友在出生點旁邊`, () => {
-    for (const kind of WHEELED) {
+  test(`出生點（${name}）：9 種車各開 1～4 台，不卡牆、車身不插牆也不互碰，隊友在出生點旁邊`, () => {
+    for (const kind of ALL_CARS) {
       for (let size = 1; size <= 4; size++) {
         const players = players4().slice(0, size).map(player => ({ ...player, car: kind }));
         const battle = new Battle(players, 1, 'battle', 0, seeded(size), undefined, id);
@@ -3850,4 +3889,405 @@ test('金手指：網頁與遊戲的程式檔清單都完整，網頁會依網�
   assert.match(page, /URLSearchParams/);
   assert.match(page, /\?v=/);
   assert.ok(!page.includes('src="./tuning-page.mjs"'));
+});
+
+// ── 履帶、氣墊、全方向車 ─────────────────────────────────────────────
+const DEG = Math.PI / 180;
+const near = (actual, expected, message = '') => assert.ok(Math.abs(actual - expected) < 1e-9, `${message} ${actual} 應為 ${expected}`);
+const sameAngle = (actual, expected, message = '') => assert.ok(angleGap(actual, expected) < 1e-9, `${message} ${actual / DEG} 度應為 ${expected / DEG} 度`);
+// 鍵盤模式送出的輸入（rotate 是轉車頭的鍵）與滑鼠模式送出的輸入（沒有 rotate，有游標方向）。
+const pad = (throttle, turn, extra = {}) => ({ throttle, turn, aim: null, rotate: 0, fire: 0, press: 0, ...extra });
+const point = (throttle, aim) => ({ throttle, turn: 0, aim, rotate: null, fire: 0, press: 0 });
+
+// 一台車單獨在荒野練習場的出生點，面朝東。
+function alone(kind, patch) {
+  const session = new Session({ ...profile, car: kind }, 1, seeded(9), patch);
+  for (const item of session.players[0].slots) if (item) item.auto = false;
+  const battle = new Battle(session.players, 1, 'test', 0, seeded(9), patch, 'wasteland');
+  const own = battle.cars.find(car => car.team === 0);
+  battle.cars = [own];
+  place(own, battle.arena.spawn.x, battle.arena.spawn.y, 0);
+  return { battle, own };
+}
+// 開一步，回傳這一步的位移，再把車放回原位（只看力與方向，不讓它開到牆邊）。
+function nudge(battle, own, input) {
+  battle.setInput(own.id, input);
+  const { x, y } = own;
+  battle.step();
+  const moved = { x: own.x - x, y: own.y - y };
+  Object.assign(own, { x, y });
+  return moved;
+}
+const nudges = (battle, own, input, count) => { for (let i = 0; i < count; i++) nudge(battle, own, input); };
+
+test('主力戰車：停著也能原地轉，每步 1 度、不移動；轉向量照原作的整數算法除以重量', () => {
+  const { battle, own } = alone('mbt');
+  for (let step = 1; step <= 5; step++) {
+    const moved = nudge(battle, own, pad(0, 1));
+    sameAngle(own.angle, step * DEG);
+    sameAngle(own.moveAngle, own.angle);
+    assert.deepEqual([moved.x, moved.y, own.speed], [0, 0, 0]);
+  }
+  nudge(battle, own, pad(0, -1));
+  sameAngle(own.angle, 4 * DEG);
+  // 重量 517：20 × floor(8192 ÷ 517) ÷ 256 ＝ 1.17，取整數 1 度；轉向量調到 40 是 2 度。
+  const quick = alone('mbt', { cars: { mbt: { steer: { amount: 40 } } } });
+  nudge(quick.battle, quick.own, pad(0, 1));
+  sameAngle(quick.own.angle, 2 * DEG);
+  // 轉向量不是 0 就至少 1 度；調成 0 就不能轉。
+  const slow = alone('mbt', { cars: { mbt: { steer: { amount: 1 } } } });
+  nudge(slow.battle, slow.own, pad(0, 1));
+  sameAngle(slow.own.angle, DEG);
+  const fixed = alone('mbt', { cars: { mbt: { steer: { amount: 0 } } } });
+  nudge(fixed.battle, fixed.own, point(0, 1));
+  assert.equal(fixed.own.angle, 0);
+});
+
+test('主力戰車：行進方向永遠等於車頭（不甩尾），煞車用目前方向的驅動力，前進 788、倒車 608', () => {
+  const { battle, own } = alone('mbt');
+  const force = value => value * 256 / 517;
+  nudge(battle, own, pad(1, 0));
+  near(own.speed, force(56), '起步');
+  own.speed = 700;
+  const moved = nudge(battle, own, pad(1, 1));
+  sameAngle(own.moveAngle, own.angle);
+  sameAngle(Math.atan2(moved.y, moved.x), own.angle);
+  nudges(battle, own, pad(1, 0), 40);
+  assert.equal(own.speed, 788);
+  nudge(battle, own, pad(0, 0));
+  near(own.speed, 788 - force(36), '滑行');
+  own.speed = 500;
+  nudge(battle, own, pad(-1, 0));
+  near(own.speed, 500 - force(56), '前進中煞車');
+  own.speed = 10;
+  nudge(battle, own, pad(-1, 0));
+  assert.equal(own.speed, 0, '煞到停就停住，下一步才倒車');
+  nudge(battle, own, pad(-1, 0));
+  near(own.speed, -force(107), '倒車起步');
+  nudges(battle, own, pad(-1, 0), 40);
+  assert.equal(own.speed, -608);
+  own.speed = -500;
+  nudge(battle, own, pad(1, 0));
+  near(own.speed, -500 + force(107), '倒車中煞車');
+});
+
+test('氣墊車：朝向每步轉 4 度，停著也能轉，不受速度與重量影響', () => {
+  for (const weight of [192, 400]) {
+    const { battle, own } = alone('hover', { cars: { hover: { weight } } });
+    nudge(battle, own, pad(0, 1));
+    sameAngle(own.angle, 4 * DEG);
+    assert.equal(own.speed, 0);
+    Object.assign(own, { speed: 1104, moveAngle: own.angle });
+    nudge(battle, own, pad(1, 1));
+    sameAngle(own.angle, 8 * DEG);
+  }
+});
+
+test('氣墊車：踩著油門時行進方向每步朝車頭追（3 × 256 ÷ 重量，取整數），放開就照原方向滑', () => {
+  const { battle, own } = alone('hover');
+  own.speed = 800;
+  for (let step = 1; step <= 10; step++) {
+    const moved = nudge(battle, own, pad(1, 1));
+    sameAngle(own.angle, 4 * step * DEG);
+    sameAngle(own.moveAngle, 3 * step * DEG); // 重量 197
+    sameAngle(Math.atan2(moved.y, moved.x), own.moveAngle);
+  }
+  const speed = own.speed;
+  nudge(battle, own, pad(0, 1));
+  sameAngle(own.moveAngle, 30 * DEG, '沒踩油門方向不變');
+  near(own.speed, speed - 20 * 256 / 197, '滑行');
+  // 原作預設裝備的總重 259（攻略 1_載具）：3 × 256 ÷ 259 取整數是每步 2 度。
+  const heavy = alone('hover', { cars: { hover: { weight: 254 } } });
+  heavy.own.speed = 800;
+  nudge(heavy.battle, heavy.own, pad(1, 1));
+  sameAngle(heavy.own.moveAngle, 2 * DEG);
+});
+
+test('氣墊車：加速、煞車、倒車用同一個驅動力，前後極速都是 1104；停住時行進方向就是車頭', () => {
+  const { battle, own } = alone('hover');
+  const force = value => value * 256 / 197;
+  nudge(battle, own, pad(1, 0));
+  near(own.speed, force(50), '起步');
+  own.speed = 500;
+  nudge(battle, own, pad(-1, 0));
+  near(own.speed, 500 - force(50), '煞車');
+  own.speed = 0;
+  nudge(battle, own, pad(-1, 0));
+  near(own.speed, -force(50), '倒車起步');
+  nudges(battle, own, pad(-1, 0), 40);
+  assert.equal(own.speed, -1104);
+  nudges(battle, own, pad(1, 0), 40);
+  assert.equal(own.speed, 1104);
+  Object.assign(own, { speed: 20, moveAngle: 1 });
+  nudge(battle, own, pad(0, 0));
+  assert.equal(own.speed, 0);
+  sameAngle(own.moveAngle, own.angle);
+});
+
+test('氣墊車：撞牆那一步行進方向多轉回車頭 11 度', () => {
+  const { battle, own } = alone('hover');
+  const wall = eastWall(battle.arena, 600, 444);
+  Object.assign(own, { x: wall - own.radius - 1, y: 444, angle: 0, moveAngle: 20 * DEG, speed: 1000 });
+  battle.setInput(own.id, pad(1, 0));
+  battle.step();
+  sameAngle(own.moveAngle, (20 - 3 - 11) * DEG);
+});
+
+test('全方向車：鍵盤的移動鍵依畫面上下左右移動，和車頭方向無關，斜走是 45 度', () => {
+  for (const [kind, thrust, top] of [['mcannon', 234, 992], ['tkreis', 136, 1024]]) {
+    const { battle, own } = alone(kind);
+    const push = thrust * 256 / 261;
+    for (const [input, direction] of [[pad(1, 0), -90], [pad(-1, 0), 90], [pad(0, 1), 0], [pad(0, -1), 180], [pad(1, 1), -45], [pad(-1, -1), 135]]) {
+      for (const angle of [0, 2]) {
+        Object.assign(own, { angle, speed: 0 });
+        const moved = nudge(battle, own, input);
+        near(own.speed, push, kind + ' 起步');
+        sameAngle(Math.atan2(moved.y, moved.x), direction * DEG, kind);
+        assert.equal(own.angle, angle, '移動鍵不轉車頭');
+      }
+    }
+    own.speed = 0;
+    nudges(battle, own, pad(1, 0), 20);
+    assert.equal(own.speed, top, kind + ' 極速');
+    // 換方向是把推力加到速度上，不是瞬間換向；放開就沿原方向滑行減速。
+    nudge(battle, own, pad(0, 1));
+    sameAngle(own.moveAngle, Math.atan2(-top, push), kind + ' 向量相加');
+    const { speed, moveAngle } = own;
+    nudge(battle, own, pad(0, 0));
+    near(own.speed, speed - (kind === 'mcannon' ? 18 : 9) * 256 / 261, kind + ' 滑行');
+    assert.equal(own.moveAngle, moveAngle);
+  }
+});
+
+test('全方向車：轉車頭的鍵只轉車頭（M CANNON 每步 4 度、T KREIS 3 度），不改移動方向', () => {
+  for (const [kind, rate] of [['mcannon', 4], ['tkreis', 3]]) {
+    const { battle, own } = alone(kind);
+    nudge(battle, own, pad(0, 0, { rotate: 1 }));
+    sameAngle(own.angle, rate * DEG, kind);
+    assert.equal(own.speed, 0);
+    Object.assign(own, { speed: 500, moveAngle: 90 * DEG });
+    nudge(battle, own, pad(0, 0, { rotate: -1 }));
+    nudge(battle, own, pad(0, 0, { rotate: -1 }));
+    sameAngle(own.angle, -rate * DEG, kind);
+    sameAngle(own.moveAngle, 90 * DEG, kind);
+  }
+});
+
+test('全方向車能一邊後退一邊朝前開火，鍵盤與滑鼠都可以', () => {
+  for (const kind of ['mcannon', 'tkreis']) {
+    for (const [mode, input] of [['鍵盤', pad(0, -1)], ['滑鼠', point(-1, 0)]]) {
+      const { battle, own } = alone(kind);
+      const { x, y } = own;
+      for (let step = 0; step < 20; step++) {
+        battle.setInput(own.id, { ...input, press: 1 << 1 });
+        battle.step();
+      }
+      assert.ok(own.x < x - 20 && Math.abs(own.y - y) < 1e-6, `${kind} ${mode} 往後退`);
+      assert.equal(own.angle, 0, `${kind} ${mode} 車頭不動`);
+      assert.ok(battle.shots.length > 0 && battle.shots.every(shot => shot.angle === 0 && shot.x > own.x), `${kind} ${mode} 子彈往車頭方向飛`);
+    }
+  }
+});
+
+test('全方向車滑鼠模式：和其他車一樣，車頭朝游標轉、左鍵沿車頭前進、右鍵後退，不能橫移', () => {
+  for (const [kind, rate] of [['mcannon', 4], ['tkreis', 3]]) {
+    const { battle, own } = alone(kind);
+    nudge(battle, own, point(1, 90 * DEG));
+    sameAngle(own.angle, rate * DEG, kind + ' 朝游標轉');
+    sameAngle(own.moveAngle, own.angle, kind + ' 沿車頭前進');
+    Object.assign(own, { angle: 0, speed: 0 });
+    const back = nudge(battle, own, point(-1, 0));
+    assert.ok(back.x < 0 && Math.abs(back.y) < 1e-9, kind + ' 後退');
+    own.speed = 0;
+    const strafe = nudge(battle, own, { ...point(1, 0), turn: 1 });
+    assert.ok(strafe.x > 0 && Math.abs(strafe.y) < 1e-9, kind + ' 有游標方向時左右鍵無效');
+  }
+});
+
+test('碰撞區：M CANNON、T KREIS 只有前面一個圓、就在轉動中心；戰車與氣墊的圓扣掉轉動中心', () => {
+  for (const [kind, radius] of [['mcannon', 5632 * (300 * 208 / 256) / 65536], ['tkreis', 3840 * (288 * 208 / 256) / 65536]]) {
+    const { battle, own } = alone(kind);
+    for (const angle of [0, 1, 3]) {
+      own.angle = angle;
+      const circles = battle.circlesOf(own);
+      assert.deepEqual(circles.map(circle => circle.side), ['front'], kind);
+      near(circles[0].x, own.x, kind);
+      near(circles[0].y, own.y, kind);
+      near(circles[0].r, radius, kind);
+      near(own.radius, radius, kind);
+    }
+    // 車尾方向打到也是前裝甲。
+    assert.equal(battle.touchSide(own, own.x - Math.cos(own.angle) * radius * .9, own.y - Math.sin(own.angle) * radius * .9), 'front');
+  }
+  const forward = (kind, factor) => {
+    const { battle, own } = alone(kind);
+    return battle.circlesOf(own).map(circle => (circle.x - own.x) / factor);
+  };
+  // 面朝東：正值在車頭那邊（原始值 ＝ 轉動中心 − 位置）。
+  forward('mbt', 450 * 208 / 256 / 65536).forEach((value, i) => near(value, [3840, -1280][i], '戰車'));
+  forward('hover', 256 * 208 / 256 / 65536).forEach((value, i) => near(value, [2304, 0][i], '氣墊'));
+});
+
+test('隊員的輸入：轉車頭欄位由房主夾限成 -1／0／1，沒給或亂填就當滑鼠模式', () => {
+  const session = new Session({ ...profile, car: 'mcannon' }, 1, seeded(51));
+  const own = () => session.battleFor('host').cars.find(car => car.id === 'host');
+  const sent = rotate => {
+    session.dispatch('host', { ...neutralInput, rotate });
+    return own().input.rotate;
+  };
+  assert.deepEqual([1, -7, 0, .2].map(sent), [1, -1, 0, 1]);
+  for (const bad of ['1', NaN, Infinity, null, undefined, {}, true]) assert.equal(sent(bad), null, String(bad));
+});
+
+test('兩種操作方式（經房主驗證的輸入）都能開全部 9 台車', () => {
+  for (const kind of ALL_CARS) {
+    for (const [mode, input] of [['鍵盤', pad(1, 0)], ['滑鼠', point(1, 90 * DEG)]]) {
+      const session = new Session({ ...profile, car: kind }, 1, seeded(51));
+      const own = () => session.battleFor('host').cars.find(car => car.id === 'host');
+      const { x, y, angle } = own();
+      for (let step = 0; step < 60; step++) {
+        session.dispatch('host', { type: 'input', ...input });
+        session.step(1 / 60);
+      }
+      assert.ok(Math.hypot(own().x - x, own().y - y) > 10, `${kind} ${mode} 沒動`);
+      if (mode === '滑鼠') assert.ok(own().angle > angle, `${kind} 車頭沒有朝游標轉`);
+      else if (CARS[kind].move === 'omni') assert.ok(own().y < y - 10, `${kind} 往畫面上方`);
+      else assert.ok(own().x > x + 10, `${kind} 往車頭方向`);
+    }
+  }
+});
+
+test('按鍵設定：轉車頭預設 Q／E、不和其他按鍵衝突；舊的個人設定照常讀入', () => {
+  const codes = set => [...Object.entries(set).filter(([key]) => key !== 'slots').map(([, code]) => code), ...set.slots];
+  const unique = set => assert.equal(new Set(codes(set)).size, codes(set).length, codes(set).join());
+  assert.deepEqual([DEFAULT_KEYS.keys.rotateLeft, DEFAULT_KEYS.keys.rotateRight], ['KeyQ', 'KeyE']);
+  unique(DEFAULT_KEYS.keys);
+  const old = { forward: 'KeyI', left: 'KeyJ', reverse: 'KeyK', right: 'KeyL', slots: DEFAULT_KEYS.keys.slots };
+  const loaded = configFrom({ keys: { keys: old } }).keys.keys;
+  assert.deepEqual(loaded, { ...old, rotateLeft: 'KeyQ', rotateRight: 'KeyE' });
+  // 舊設定已經把 Q、E 拿去做別的事：轉車頭改用沒被用到的鍵，原本的按鍵不動。
+  const taken = { forward: 'KeyE', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', slots: ['KeyQ', 'KeyZ', 'KeyX', 'Numpad1', 'Numpad2', 'Numpad3'] };
+  const moved = configFrom({ keys: { keys: taken } }).keys.keys;
+  assert.equal(moved.forward, 'KeyE');
+  assert.deepEqual(moved.slots, taken.slots);
+  unique(moved);
+  const kept = configFrom({ keys: { keys: { rotateLeft: 'KeyZ', rotateRight: 'KeyX' } } }).keys.keys;
+  assert.deepEqual([kept.rotateLeft, kept.rotateRight], ['KeyZ', 'KeyX']);
+  assert.equal(configFrom({ keys: { keys: { rotateLeft: 7 } } }).keys.keys.rotateLeft, 'KeyQ');
+});
+
+test('按鍵設定畫面與操作提示：全方向車說明畫面方向移動與轉車頭的鍵', () => {
+  const keys = settings(configFrom({}), null, false);
+  assert.match(keys, /data-key="rotateLeft"[^>]*>車頭左轉 <kbd>Q<\/kbd>/);
+  assert.match(keys, /data-key="rotateRight"[^>]*>車頭右轉 <kbd>E<\/kbd>/);
+  assert.match(keys, /M CANNON、T KREIS/);
+  assert.doesNotMatch(settings(configFrom({ mode: 'mouse' }), null, false), /data-key="rotate/);
+  const hint = (car, ui = uiFor()) => {
+    const session = new Session({ ...profile, car }, 1, seeded(51));
+    return lobby(session.view('host'), '', ui).match(/<div class="practice-meta">[\s\S]*?<\/div>/)[0];
+  };
+  for (const car of ALL_CARS) {
+    const omni = CARS[car].move === 'omni';
+    assert.equal(/畫面方向/.test(hint(car)), omni, car);
+    assert.equal(/車頭 <kbd>Q E<\/kbd>/.test(hint(car)), omni, car);
+    const ui = uiFor();
+    ui.config.mode = 'mouse';
+    assert.match(hint(car, ui), /游標轉向　左鍵前進　右鍵倒車/);
+  }
+  const run = new Session({ ...profile, car: 'tkreis' }, 1, seeded(51));
+  run.dispatch('host', { type: 'ready' });
+  const player = run.players[0];
+  run.dispatch('host', { type: 'gift', id: player.options[0] });
+  if (player.pendingGift) run.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  fight(run);
+  assert.match(campaign(run.view('host'), '', uiFor()), /車頭 <kbd>Q E<\/kbd>/);
+});
+
+test('電腦敵人：9 種車當敵人都開得到站著不動的玩家旁邊並打到他，不會原地打轉或卡住', () => {
+  // 輪胎車只量荒野；4 台新車多量幾張開闊的地圖（有些場地的敵人本來就會被牆擋住，不在這裡測）。
+  const arenas = kind => CARS[kind].move ? ['wasteland', 'city', 'atoll', 'construction', 'stadium', 'airport'] : ['wasteland'];
+  for (const kind of ALL_CARS) {
+    for (const [arena, seed] of arenas(kind).flatMap(arena => [1, 2, 3].map(seed => [arena, seed]))) {
+      const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(seed), undefined, arena);
+      battle.started = 0;
+      const own = battle.cars.find(car => car.team === 0);
+      own.guns[1].auto = false;
+      battle.cars = [own];
+      const enemy = battle.enemy(kind, undefined, undefined, 'floor');
+      battle.cars.push(enemy);
+      let nearest = Infinity;
+      const arrived = () => own.hp < own.maxHp && nearest < 200;
+      for (let step = 0; step < 60 * 30 && !arrived(); step++) {
+        battle.step();
+        nearest = Math.min(nearest, Math.hypot(enemy.x - own.x, enemy.y - own.y));
+      }
+      assert.ok(arrived(), `${kind} ${arena} 種子 ${seed}：30 秒內沒開到玩家旁邊打到他（最近 ${nearest.toFixed(0)}）`);
+    }
+  }
+});
+
+test('試車場換車：行駛方式不同的車換過去是靜止的；同樣是輪胎車照舊帶著速度', () => {
+  const session = new Session({ ...profile, car: 'mcannon' }, 1, seeded(51));
+  const battle = session.battleFor('host');
+  const own = () => battle.cars.find(car => car.id === 'host');
+  const swap = car => session.dispatch('host', { type: 'profile', profile: { ...profile, car } });
+  Object.assign(own(), { angle: 0, moveAngle: 90 * DEG, speed: 800 });
+  swap('buggy');
+  assert.deepEqual([own().kind, own().speed, own().moveAngle], ['buggy', 0, own().angle]);
+  Object.assign(own(), { speed: 300, moveAngle: .5 });
+  swap('rally');
+  assert.deepEqual([own().kind, own().speed, own().moveAngle], ['rally', 300, .5]);
+  for (const car of ['hover', 'mbt', 'tkreis', 'trike']) {
+    Object.assign(own(), { speed: -200, moveAngle: 1 });
+    swap(car);
+    assert.deepEqual([own().kind, own().speed, own().moveAngle], [car, 0, own().angle]);
+  }
+});
+
+test('救起的氣墊車與全方向車是靜止的，行進方向回到車頭', () => {
+  for (const kind of ['hover', 'mcannon']) {
+    const [first] = players4();
+    const battle = new Battle([{ ...first, id: 'p0', car: kind }, { ...first, id: 'p1' }], 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+    battle.started = 0;
+    const [down, mate] = battle.cars.filter(car => car.team === 0);
+    battle.cars = battle.cars.filter(car => car.team === 0 || car === battle.cars.find(entry => entry.team === 1));
+    battle.cars.at(-1).attack = 999;
+    battle.cars.at(-1).role = 'dummy';
+    Object.assign(down, { hp: 0, speed: 900, moveAngle: down.angle + 2 });
+    place(mate, down.x + 40, down.y, 0);
+    for (let step = 0; step < 60 * 3 && down.hp === 0; step++) battle.step();
+    assert.ok(down.hp > 0, kind + ' 沒救起來');
+    assert.deepEqual([down.speed, down.moveAngle], [0, down.angle], kind);
+  }
+});
+
+test('戰鬥中改數值：超過新極速的全方向車先滑行降下來，轉車頭速度立即套用', () => {
+  const { battle, own } = alone('mcannon');
+  Object.assign(own, { speed: 992, moveAngle: 0 });
+  battle.setTuning({ cars: { mcannon: { maxSpeed: 500, steer: { amount: 10 } } } });
+  nudge(battle, own, pad(0, 1, { rotate: 1 }));
+  near(own.speed, 992 - 18 * 256 / 261, '滑行，不是直接砍');
+  sameAngle(own.angle, 10 * DEG);
+  nudges(battle, own, pad(0, 1), 40);
+  assert.equal(own.speed, 500);
+});
+
+test('主力戰車沒有後排容量：配裝限制開啟時，選在後排的起始武器改放前排', () => {
+  const session = new Session({ ...profile, car: 'mbt', slot: 4 }, 1, seeded(51));
+  const filled = () => session.players[0].slots.flatMap((item, index) => item ? [index] : []);
+  const choose = (car, slot) => session.dispatch('host', { type: 'profile', profile: { ...profile, car, slot } });
+  assert.deepEqual(filled(), [4], '沒開限制照放');
+  session.dispatch('host', { type: 'loadLimit', on: true });
+  assert.deepEqual(filled(), [1]);
+  choose('mbt', 5);
+  assert.deepEqual(filled(), [1]);
+  assert.equal(session.battleFor('host').cars.find(car => car.id === 'host').guns[1]?.key, 'vulcan', '試車場的車跟著換');
+  choose('buggy', 5);
+  assert.deepEqual(filled(), [5], '裝得下就照選的格子');
+  choose('mbt', 3);
+  assert.deepEqual(filled(), [1]);
+  // 開打、回到車庫之後也一樣。
+  session.dispatch('host', { type: 'ready' });
+  assert.deepEqual(filled(), [1]);
+  assert.deepEqual(new Session({ ...profile, car: 'mbt', slot: 4 }, 1, seeded(51)).players[0].slots.flatMap((item, index) => item ? [index] : []), [4]);
 });

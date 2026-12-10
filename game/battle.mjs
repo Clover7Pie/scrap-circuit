@@ -7,15 +7,17 @@ const STEP = 1 / 60; // 原作的一次更新 ＝ 本作的一步（1/60 秒）�
 const ENEMY_SPAWN_DISTANCE = 400;
 const EASE_HOME = 2; // 固定靶每步回原位的距離
 const SHOT_PITCH = 2; // 子彈每次最多前進這麼遠就檢查一次碰撞，避免高速子彈穿過碰撞區
-const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
+// rotate 只有鍵盤模式會給（全方向車的轉車頭鍵）；null 表示滑鼠或電腦，全方向車照車頭前進後退。
+const STOP = { throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
 
-// 一台車的兩個圓形碰撞區（像素）：原始值 × (size × scale ÷ 256) ÷ 65536；位置的原始值為負表示在車頭方向。
+// 一台車的兩個圓形碰撞區（像素）：原始值 × (size × scale ÷ 256) ÷ 65536；位置的原始值為負表示在車頭方向，
+// 有 pivot 的車先扣掉它（原作的轉動中心）。半徑 0 的圓不存在。
 function carGeometry(hit) {
   const factor = hit.size * hit.scale / 256 / 65536;
-  const part = (radius, offset) => ({ radius: radius * factor, offset: -offset * factor });
+  const part = (radius, offset) => ({ radius: radius * factor, offset: ((hit.pivot ?? 0) - offset) * factor });
   return { front: part(hit.frontRadius, hit.frontOffset), rear: part(hit.rearRadius, hit.rearOffset) };
 }
 
@@ -146,7 +148,9 @@ export class Battle {
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);
       if (changed) {
-        Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: car.moveAngle, speed: car.speed });
+        // 行駛方式一樣才把速度帶過去；不同方式的速度與行進方向意義不同，換過去是停著的。
+        const alike = CARS[car.kind].move === CARS[current.kind].move;
+        Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: alike ? car.moveAngle : car.angle, speed: alike ? car.speed : 0 });
         // 換成比較大的車時，原地可能卡在牆裡。
         this.unstick(current);
       }
@@ -360,9 +364,24 @@ export class Battle {
     car.input.press = 0;
   }
 
-  // 行駛：加速、煞車、滑行、轉向都除以重量，極速不受重量影響；行進方向每步朝車頭追抓地力那麼多度（甩尾）。
+  // 行駛方式依車種（CARS 的 move）：先各自算出這一步的車頭、速度與行進方向，再一起往前走。
   drive(car, input) {
     const profile = this.tuning.cars[car.kind];
+    const { move } = CARS[car.kind];
+    if (move === 'omni') this.driveOmni(car, input, profile);
+    else if (move) this.driveSkid(car, input, profile, move);
+    else this.driveWheels(car, input, profile);
+    this.roll(car, profile.grip?.wall);
+  }
+
+  // 這一步車頭轉多少：滑鼠與電腦給方向（aim）時最多轉到對準為止，鍵盤照轉向鍵。
+  turnStep(car, input, maxTurn) {
+    if (!maxTurn) return 0;
+    return (input.aim === null ? input.turn : clamp(angleDelta(input.aim, car.angle) / maxTurn, -1, 1)) * maxTurn;
+  }
+
+  // 輪胎車：加速、煞車、滑行、轉向都除以重量，極速不受重量影響；行進方向每步朝車頭追抓地力那麼多度（甩尾）。
+  driveWheels(car, input, profile) {
     const { steer, grip } = profile;
     const throttle = clamp(input.throttle, -1, 1);
     const amount = Math.abs(throttle);
@@ -370,8 +389,7 @@ export class Battle {
     const gain = throttle > 0 ? steer.throttle : throttle < 0 ? steer.reverse : 1;
 
     const maxTurn = steer.amount * (Math.abs(car.speed) > grip.lossSpeed ? steer.high : steer.low) * gain / car.weight * car.mods.drive * DEG;
-    const turn = input.aim === null ? input.turn : clamp(angleDelta(input.aim, car.angle) / maxTurn, -1, 1);
-    if (Math.abs(car.speed) >= steer.minSpeed) car.angle += turn * maxTurn;
+    if (Math.abs(car.speed) >= steer.minSpeed) car.angle += this.turnStep(car, input, maxTurn);
 
     let speed = car.speed;
     if (throttle > 0) {
@@ -397,8 +415,69 @@ export class Battle {
     if (speedAbs < 1) car.moveAngle = car.angle;
     const pull = Math.max(0, grip.base - Math.max(0, speedAbs - grip.lossSpeed) / grip.lossStep) * gain * DEG;
     car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -pull, pull);
+  }
 
-    const step = speed / 256;
+  // 履帶車與氣墊車：停著也能轉車頭；加速和煞車用同一組驅動力（依目前行進的方向取 accel 或 reverseAccel），煞到停才換方向。
+  // 履帶車的行進方向永遠是車頭；氣墊車只有踩著油門時行進方向才慢慢追車頭，放開就照原方向滑。
+  driveSkid(car, input, profile, move) {
+    const { steer, grip } = profile;
+    const throttle = clamp(input.throttle, -1, 1);
+    const amount = Math.abs(throttle);
+    const force = value => value * 256 / car.weight;
+    // 轉向和車速無關。氣墊車的轉向量就是度數；履帶車照原作的整數算法除以重量。
+    const degrees = move === 'hover' || !(steer.amount > 0) ? steer.amount
+      : Math.max(1, Math.trunc(steer.amount * Math.floor(8192 / car.weight) / 256));
+    car.angle += this.turnStep(car, input, degrees * car.mods.drive * DEG);
+
+    let { speed } = car;
+    if (!throttle) {
+      const slow = force(profile.coast);
+      speed = speed > 0 ? Math.max(0, speed - slow) : Math.min(0, speed + slow);
+    } else if (speed * throttle < 0) {
+      const brake = force(speed > 0 ? profile.accel : profile.reverseAccel) * amount;
+      speed = speed > 0 ? Math.max(0, speed - brake) : Math.min(0, speed + brake);
+    } else {
+      const cap = (throttle > 0 ? car.maxSpeed : profile.reverseSpeed) * amount;
+      const push = force(throttle > 0 ? profile.accel * car.mods.springs : profile.reverseAccel) * amount;
+      const fast = Math.abs(speed);
+      speed = (fast < cap ? Math.min(cap, fast + push) : Math.max(cap, fast - force(profile.coast))) * Math.sign(throttle);
+    }
+    car.speed = speed;
+
+    if (move === 'tracked' || speed === 0) car.moveAngle = car.angle;
+    else if (throttle) {
+      const pull = Math.floor(grip.pull * 256 / car.weight) * DEG;
+      car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -pull, pull);
+    }
+  }
+
+  // 全方向車：推力往指定方向加到速度上，超過極速就切到極速；沒有推力時沿原方向滑行減速。速度是大小，方向記在 moveAngle。
+  // 鍵盤（有 rotate）：移動鍵指畫面的上下左右，轉車頭鍵只轉車頭。滑鼠與電腦：車頭朝 aim 轉，油門沿車頭前進或後退。
+  driveOmni(car, input, profile) {
+    const screen = Number.isFinite(input.rotate);
+    const maxTurn = profile.steer.amount * car.mods.drive * DEG;
+    car.angle += screen ? clamp(input.rotate, -1, 1) * maxTurn : this.turnStep(car, input, maxTurn);
+
+    const throttle = clamp(input.throttle, -1, 1);
+    const side = screen ? clamp(input.turn, -1, 1) : 0;
+    const amount = Math.min(1, Math.hypot(throttle, side));
+    const direction = screen ? Math.atan2(-throttle, side) : car.angle + (throttle < 0 ? Math.PI : 0);
+    const cap = car.maxSpeed * amount;
+    // 比目前能推到的極速還快（沒有推力、油門放小或剛調低極速）時只滑行減速，方向不變。
+    if (!amount || car.speed > cap) {
+      car.speed = Math.max(0, car.speed - profile.coast * 256 / car.weight);
+      return;
+    }
+    const push = profile.thrust * 256 / car.weight * amount * car.mods.springs;
+    const x = car.speed * Math.cos(car.moveAngle) + push * Math.cos(direction);
+    const y = car.speed * Math.sin(car.moveAngle) + push * Math.sin(direction);
+    car.speed = Math.min(cap, Math.hypot(x, y));
+    if (car.speed > 0) car.moveAngle = Math.atan2(y, x);
+  }
+
+  // 沿行進方向走一步，兩個軸分開試，才能貼著牆滑；撞牆時速度打折，wallPull 度內把行進方向轉回車頭。
+  roll(car, wallPull = 0) {
+    const step = car.speed / 256;
     const x = car.x + Math.cos(car.moveAngle) * step;
     const y = car.y + Math.sin(car.moveAngle) * step;
     const safeX = !this.blocked(x, car.y, car.radius);
@@ -407,7 +486,7 @@ export class Battle {
     if (safeY) car.y = y;
     if (!safeX || !safeY) {
       car.speed *= this.tuning.battle.wallSlowdown;
-      car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -grip.wall * DEG, grip.wall * DEG);
+      car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -wallPull * DEG, wallPull * DEG);
     }
   }
 

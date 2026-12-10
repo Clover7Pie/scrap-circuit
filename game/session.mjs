@@ -5,7 +5,7 @@ import {
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
-const neutral = () => ({ throttle: 0, turn: 0, aim: null, fire: 0, press: 0 });
+const neutral = () => ({ throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 });
 const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
@@ -104,7 +104,7 @@ export class Session {
     };
     player.starterItem = this.starterItem(player);
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
-    player.slots[slot] = player.starterItem;
+    this.placeStarter(player);
     this.players.push(player);
     this.lobbyBattle.syncTest(this.players);
     this.touch();
@@ -165,6 +165,13 @@ export class Session {
     return item;
   }
 
+  // 清空武器格，起始武器放到選的起始格；配裝限制開著而那一排裝不下（主力戰車沒有後排容量）時，改放裝得下的格子。
+  placeStarter(player) {
+    player.slots.fill(null);
+    const fits = slot => !this.loadLimit || !placeOverflow(player.car, player.slots, player.starter, slot, this.tuning);
+    player.slots[[player.slot, 1, 0, 2, 4, 3, 5].find(fits) ?? player.slot] = player.starterItem;
+  }
+
   setAutoStarter(player, on) {
     if (player.ready || typeof on !== 'boolean') return;
     player.autoStarter = on;
@@ -201,7 +208,7 @@ export class Session {
       });
       player.starterItem = this.starterItem(player);
       player.slots = Array(6).fill(null);
-      player.slots[player.slot] = player.starterItem;
+      this.placeStarter(player);
     }
     this.lobbyBattle = new Battle(this.players, 1, 'test', 0, this.random, this.tuning);
     this.touch();
@@ -515,6 +522,7 @@ export class Session {
       this.battleFor(id)?.setInput(id, {
         throttle: Math.sign(safeNumber(message.throttle, -1, 1)), turn: Math.sign(safeNumber(message.turn, -1, 1)),
         aim: Number.isFinite(message.aim) ? safeNumber(message.aim, -Math.PI, Math.PI) : null,
+        rotate: Number.isFinite(message.rotate) ? Math.sign(safeNumber(message.rotate, -1, 1)) : null,
         fire: Number.isInteger(message.fire) ? message.fire & 63 : 0, press: Number.isInteger(message.press) ? message.press & 63 : 0,
       });
       return;
@@ -553,10 +561,7 @@ export class Session {
         if (typeof profile.auto === 'boolean') player.autoStarter = player.starterItem.auto = profile.auto;
         if (shortText(profile.name, 16)) player.name = shortText(profile.name, 16);
         if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
-        if (reset) {
-          player.slots.fill(null);
-          player.slots[player.slot] = player.starterItem;
-        }
+        if (reset) this.placeStarter(player);
         player.hp = this.maxHp(player);
         this.lobbyBattle.syncTest(this.players);
         this.touch();
@@ -567,8 +572,7 @@ export class Session {
         if (message.on) {
           for (const entry of this.players) {
             if (!loadOverflow(entry.car, entry.slots, this.tuning)) continue;
-            entry.slots.fill(null);
-            entry.slots[entry.slot] = entry.starterItem;
+            this.placeStarter(entry);
           }
           this.lobbyBattle.syncTest(this.players);
         }

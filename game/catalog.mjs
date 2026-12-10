@@ -69,6 +69,50 @@ const TUNING = {
       grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 },
       refSpeed: 1056, ramPower: 768,
     },
+    // 履帶、氣墊、全方向車：原作用另外三支行駛程式（0x06039908、0x060396C8、0x06039B54），欄位和輪胎車不同。
+    // 原作 0x060453FA 讓碰撞圓繞物件類型表 +8 資料指定的位置轉；pivot 是那份資料兩組 y 的和（本作換算），
+    // 圓的位置原始值先扣掉它，才是相對車的轉動中心。前 5 台輪胎車沒有扣（沿用原本的算法）。
+    // 速度倍率沒有算地形（和輪胎車一樣當作 100%）。
+    mbt: {
+      hp: 32768, front: 4, rear: 0, weight: 512,
+      armor: { front: 366, rear: 310 },
+      hit: { size: 450, scale: 208, frontRadius: 4864, rearRadius: 4864, frontOffset: -1280, rearOffset: 3840, pivot: 2560 },
+      // 加速與煞車都用目前行進方向的驅動力（前進中 accel、後退中 reverseAccel），沒有另外的煞車力。
+      // steer.amount 是原作最大轉向量；每步轉的度數 ＝ 轉向量 × floor(8192 ÷ 重量) ÷ 256 取整數，不是 0 就至少 1 度。
+      maxSpeed: 788, reverseSpeed: 608, accel: 56, reverseAccel: 107, coast: 36,
+      steer: { amount: 20 },
+      refSpeed: 864, ramPower: 1152,
+    },
+    hover: {
+      hp: 32768, front: 2, rear: 2, weight: 192,
+      armor: { front: 48, rear: 18 },
+      hit: { size: 256, scale: 208, frontRadius: 3328, rearRadius: 3328, frontOffset: -256, rearOffset: 2048, pivot: 2048 },
+      // 原作只有一個驅動力，加速、倒車、煞車都用它（所以 accel 與 reverseAccel 相同），前後極速相同。
+      // steer.amount 是每步轉幾度，和速度、重量無關（預設引擎等級 3；引擎等級 1～5 是 2～6 度）。
+      // grip.pull：踩著油門時行進方向每步追車頭 floor(pull × 256 ÷ 重量) 度；wall 的 11 度是氣墊車撞牆時的實測值。
+      maxSpeed: 1104, reverseSpeed: 1104, accel: 50, reverseAccel: 50, coast: 20,
+      steer: { amount: 4 },
+      grip: { pull: 3, wall: 11 },
+      refSpeed: 1104, ramPower: 240,
+    },
+    // 全方向車：thrust 是推力，往指定方向加到速度上（× 256 ÷ 重量）；steer.amount 是轉車頭每步幾度。
+    // 只有前面一個碰撞區（後面半徑 0），圓心就在轉動中心。
+    mcannon: {
+      hp: 32768, front: 1, rear: 2, weight: 256,
+      armor: { front: 66, rear: 66 },
+      hit: { size: 300, scale: 208, frontRadius: 5632, rearRadius: 0, frontOffset: 3584, rearOffset: 0, pivot: 3584 },
+      maxSpeed: 992, thrust: 234, coast: 18,
+      steer: { amount: 4 },
+      refSpeed: 968, ramPower: 256,
+    },
+    tkreis: {
+      hp: 32768, front: 2, rear: 2, weight: 256,
+      armor: { front: 352, rear: 352 },
+      hit: { size: 288, scale: 208, frontRadius: 3840, rearRadius: 0, frontOffset: 5888, rearOffset: 0, pivot: 5888 },
+      maxSpeed: 1024, thrust: 136, coast: 9,
+      steer: { amount: 3 },
+      refSpeed: 992, ramPower: 256,
+    },
   },
   weapons: {
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
@@ -127,12 +171,17 @@ export function mergeTuning(base, patch) {
   return merged;
 }
 
+// move 是行駛方式：沒寫的是輪胎車，tracked 履帶、hover 氣墊、omni 全方向。它是車的身分，不放進可調的數值表。
 const CAR_INFO = {
   buggy: { name: '越野車', role: '輪胎車', spec: '數值平均的輪胎車，會甩尾；裝甲薄，前 144、後 101。', color: '#e0524a' },
   rally: { name: '拉力車', role: '輪胎車', spec: '跑得快、煞得住的輪胎車；裝甲偏薄，前 259、後 156。', color: '#d8d8e0' },
   roller: { name: '壓路機', role: '輪胎車', spec: '起步慢，高速時車身會傷人（含隊友）；裝甲前 404、後 256。', color: '#5f8f3a' },
   trike: { name: '三輪機車', role: '輪胎車', spec: '後裝甲厚的輪胎車，前排容量只有 1；裝甲前 240、後 432。', color: '#3fae6a' },
   bus: { name: '武裝巴士', role: '輪胎車', spec: '又大又重，起步與煞車都猛；裝甲最厚，前 464、後 416。', color: '#e8503a' },
+  mbt: { name: '主力戰車', role: '履帶車', move: 'tracked', spec: '停著也能原地轉、不甩尾；沒有後排容量。裝甲前 366、後 310。', color: '#8a8f5a' },
+  hover: { name: '氣墊車', role: '氣墊車', move: 'hover', spec: '轉得快，行進方向慢慢才跟上車頭，很滑；裝甲極薄，前 48、後 18。', color: '#e86fa8' },
+  mcannon: { name: 'M CANNON', role: '全方向車', move: 'omni', spec: '往任何方向直接移動，車頭另外轉；裝甲薄，前 66、後 66（只有前面的碰撞區）。', color: '#e8e4d0' },
+  tkreis: { name: 'T KREIS', role: '全方向車', move: 'omni', spec: '裝甲厚的全方向車，轉車頭較慢；前 352、後 352（只有前面的碰撞區）。', color: '#7f9ad0' },
 };
 
 const WEAPON_INFO = {
@@ -258,10 +307,17 @@ export const GIFTS = [
 export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [0, 7];
 
 export const SLOTS = ['左前', '中前', '右前', '左後', '中後', '右後'];
+// rotateLeft／rotateRight 只有全方向車在鍵盤模式用（轉車頭）。
 export const DEFAULT_KEYS = {
-  keys: { forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', slots: ['Numpad4', 'Numpad5', 'Numpad6', 'Numpad1', 'Numpad2', 'Numpad3'] },
+  keys: {
+    forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', rotateLeft: 'KeyQ', rotateRight: 'KeyE',
+    slots: ['Numpad4', 'Numpad5', 'Numpad6', 'Numpad1', 'Numpad2', 'Numpad3'],
+  },
   mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'] },
 };
+const ROTATE_ACTIONS = ['rotateLeft', 'rotateRight'];
+// 舊設定已經用掉 Q／E 時，轉車頭依序改用這些還沒用到的鍵。
+const SPARE_KEYS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyR', 'KeyT', 'KeyG', 'KeyB', 'KeyY', 'KeyH', 'KeyN'];
 export const DEFAULT_MESSAGES = ['幫我！', 'GO！', '做得好！', '安安'];
 export const DEFAULT_BGM_VOLUME = 0;
 
@@ -280,8 +336,16 @@ export function configFrom(stored = {}) {
   };
   config.keys.mouse.slots = keyStrings(stored.keys?.mouse?.slots, DEFAULT_KEYS.mouse.slots);
   config.keys.keys.slots = keyStrings(stored.keys?.keys?.slots, DEFAULT_KEYS.keys.slots);
-  for (const action of ['forward', 'left', 'reverse', 'right']) {
+  for (const action of ['forward', 'left', 'reverse', 'right', ...ROTATE_ACTIONS]) {
     if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
+  }
+  // 舊設定沒有轉車頭的鍵：用預設的 Q／E，被別的動作佔用時換一個沒用到的，原本設定的按鍵不動。
+  const bound = config.keys.keys;
+  const missing = ROTATE_ACTIONS.filter(action => !validKey(stored.keys?.keys?.[action]));
+  const used = new Set([...bound.slots, ...Object.entries(bound).filter(([action]) => action !== 'slots' && !missing.includes(action)).map(([, code]) => code)]);
+  for (const action of missing) {
+    bound[action] = [DEFAULT_KEYS.keys[action], ...SPARE_KEYS].find(code => !used.has(code));
+    used.add(bound[action]);
   }
   return config;
 }

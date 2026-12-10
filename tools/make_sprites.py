@@ -1,4 +1,4 @@
-"""Generate the original-art sprites the game uses (the five wheeled cars in 32 directions x 6 colours, and the 30mm bullet).
+"""Generate the original-art sprites the game uses (the nine cars in 32 directions x 6 colours, and the 30mm bullet).
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
@@ -12,7 +12,7 @@ Build-time only; the game never needs this at runtime. Usage (run with `python -
                   the background is keyed out and the picture halved back to its real size
 
 Outputs, all in <out> (the one folder to replace when swapping art):
-  <car>.png   one sheet per car (buggy, rally, roller, trike, bus), 32 columns (directions: 0 = nose up, clockwise,
+  <car>.png   one sheet per car (buggy, rally, roller, trike, bus, mbt, hover, mcannon, tkreis), 32 columns (directions: 0 = nose up, clockwise,
               11.25 degrees each) x 6 rows (original palettes 0-5)
   vulcan.png  the 30mm bullet
   index.mjs   sheet sizes and each direction's drawing offset; the game reads only this
@@ -30,8 +30,8 @@ import sys
 from PIL import Image
 
 BULLET_BACKGROUND = (86, 110, 80)
-# 遊戲裡的車代號 -> 原作的載具編號（BUGGY、RALLY、ROAD ROLLER、TRIKE、ARMED BUS）。
-VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10}
+# 遊戲裡的車代號 -> 原作的載具編號（BUGGY、RALLY、ROAD ROLLER、TRIKE、ARMED BUS、MBT、HOVER、M CANNON、T KREIS）。
+VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10, 'mbt': 3, 'hover': 6, 'mcannon': 5, 'tkreis': 8}
 
 
 def centred(image):
@@ -93,7 +93,7 @@ def main():
     bullet.save(out / 'vulcan.png', optimize=True)
 
     lines = [
-        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：5 台輪胎車各 32 方向 x 6 種配色，與 30mm 火神砲的子彈。',
+        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車各 32 方向 x 6 種配色，與 30mm 火神砲的子彈。',
         '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。offsets 讓每個方向的圖置中（單位是圖的像素）。',
         'export const SPRITES = {',
         *entries,

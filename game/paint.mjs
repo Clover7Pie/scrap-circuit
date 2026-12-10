@@ -46,12 +46,14 @@ function sprite(name) {
   return image.complete && image.naturalWidth ? image : null;
 }
 
-// 原作畫車的縮放和碰撞區用同一個係數（車體大小 × 208 ÷ 65536）；ahead 是兩個碰撞圓的中心在車位置前方幾點。
-// 用目前的數值表（沒給就用預設值），金手指改了車身大小，圖跟著變。
+// 原作畫車的縮放和碰撞區用同一個係數（車體大小 × 208 ÷ 65536）；ahead 是碰撞圓（半徑 0 的不算）的中心在車位置前方幾點。
+// 位置和戰鬥一樣先扣掉轉動中心 pivot。用目前的數值表（沒給就用預設值），金手指改了車身大小，圖跟著變。
 function carShape(kind, tuning) {
-  const { size, scale, frontOffset, rearOffset } = (tuning?.cars[kind] ?? CARS[kind]).hit;
+  const { size, scale, frontRadius, rearRadius, frontOffset, rearOffset, pivot = 0 } = (tuning?.cars[kind] ?? CARS[kind]).hit;
   const zoom = size * scale / 65536;
-  return { zoom, ahead: -(frontOffset + rearOffset) / 2 * zoom / 256 };
+  const offsets = [[frontRadius, frontOffset], [rearRadius, rearOffset]].filter(([radius]) => radius > 0).map(([, offset]) => offset - pivot);
+  const middle = offsets.reduce((sum, offset) => sum + offset, 0) / (offsets.length || 1);
+  return { zoom, ahead: -middle * zoom / 256 };
 }
 
 function drawPlainCar(context, car) {

@@ -122,16 +122,19 @@ export function lobby(state, room, ui) {
     </section>
     <div class="lobby-grid">${carSection(p, p.ready, tuning)}${loadSection(p, keys, p.ready, state.loadLimit, tuning)}${roomSection(state, room, ui)}
     ${panel('即時試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
-      <div class="practice-meta"><span>◎ 兩座標靶可重生</span><span>${controlHint(ui.config)}</span></div>`,
+      <div class="practice-meta"><span>◎ 兩座標靶可重生</span><span>${controlHint(ui.config, p.car)}</span></div>`,
       'practice-panel', '<span>操作測試</span>')}
     </div>`;
 }
 
-function controlHint(config) {
+// 鍵盤模式的全方向車：移動鍵是畫面上的上下左右，另外有轉車頭的鍵。滑鼠模式每種車都一樣。
+function controlHint(config, car) {
   const mode = config.mode;
   const keys = config.keys[mode];
-  return mode === 'keys' ? `移動 <kbd>${keyLabel(keys.forward)} ${keyLabel(keys.left)} ${keyLabel(keys.reverse)} ${keyLabel(keys.right)}</kbd>　武器 <kbd>${keyLabel(keys.slots[0])}–${keyLabel(keys.slots[5])}</kbd>` :
-    '游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器';
+  if (mode !== 'keys') return '游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器';
+  const move = `移動 <kbd>${keyLabel(keys.forward)} ${keyLabel(keys.left)} ${keyLabel(keys.reverse)} ${keyLabel(keys.right)}</kbd>`;
+  const turn = CARS[car]?.move === 'omni' ? `（畫面方向）　車頭 <kbd>${keyLabel(keys.rotateLeft)} ${keyLabel(keys.rotateRight)}</kbd>` : '';
+  return `${move}${turn}　武器 <kbd>${keyLabel(keys.slots[0])}–${keyLabel(keys.slots[5])}</kbd>`;
 }
 
 function runSide(state, room, { config, selected }, tuning) {
@@ -245,7 +248,7 @@ function mapScreen(state, ui) {
 
 function mapPractice(state, room, ui) {
   return panel('試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
-    <div class="practice-meta"><span>◆ 使用目前配裝　試射不消耗彈藥</span><span>${controlHint(ui.config)}</span></div>`,
+    <div class="practice-meta"><span>◆ 使用目前配裝　試射不消耗彈藥</span><span>${controlHint(ui.config, state.self.car)}</span></div>`,
   'practice-panel', `<span>${state.capacity > 1 ? '同在路線圖的隊友共用' : '操作測試'}</span>`);
 }
 
@@ -315,7 +318,7 @@ function battleScreen(state, config) {
   const arenaName = arenaById(state.battle?.arena).name;
   const title = state.current.type === 'boss' ? state.boss?.name || 'BOSS' : arenaName + ' · ' + NODES[state.current.type].name;
   return panel(title, `${arena()}<div id="battle-hud" class="battle-hud"></div>
-  <div class="practice-meta"><span>${controlHint(config)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
+  <div class="practice-meta"><span>${controlHint(config, state.self.car)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
 }
 
 export function battleHUD(state, keys) {
@@ -479,7 +482,7 @@ export function renderCursors(state, view = null) {
     }).join('');
 }
 
-const moveActions = [['forward', '前進'], ['left', '左轉'], ['reverse', '倒車'], ['right', '右轉']];
+const moveActions = [['forward', '前進'], ['left', '左轉'], ['reverse', '倒車'], ['right', '右轉'], ['rotateLeft', '車頭左轉'], ['rotateRight', '車頭右轉']];
 export function settings(config, binding, activeRun) {
   const keys = config.keys[config.mode];
   const bind = ([key, label], index = null) => {
@@ -497,6 +500,7 @@ export function settings(config, binding, activeRun) {
     <div class="button-row" role="group" aria-label="戰場鏡頭">${CAMERA_MODES.map(mode => btn('camera', CAMERA_LABELS[mode], config.camera === mode ? 'active' : '', `data-key="${mode}" aria-pressed="${config.camera === mode}"`)).join('')}</div>
     <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}
     ${SLOTS.map((label, index) => bind([null, label + '武器格'], index)).join('')}</div>
+    ${config.mode === 'keys' ? '<p class="hint">全方向車（M CANNON、T KREIS）的前進、倒車、左轉、右轉改成往畫面的上、下、左、右移動，車頭用「車頭左轉／右轉」轉。其他車用不到車頭轉向鍵。</p>' : ''}
     <h3>快捷訊息</h3>
     <p class="hint">在房間內按方向鍵直接傳送。按住滑鼠中鍵或 F 鍵，會在游標位置叫出輪盤，移向訊息方向後放開即傳送，在中心放開則取消。上排數字 1–6 可直接傳送。自訂訊息最多 10 字。</p>
     <div class="binding-grid">${config.quick.map((message, index) => `<label>${['↑', '→', '↓', '←'][index]} <input data-quick="${index}" aria-label="快捷訊息 ${index + 1}" type="text" maxlength="10" value="${escape(message)}"></label>`).join('')}</div>

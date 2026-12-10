@@ -845,7 +845,7 @@ window.addEventListener('keydown', event => {
   }
   const keys = config.keys[config.mode];
   const slot = keys.slots.indexOf(event.code);
-  if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right].includes(event.code)) {
+  if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right, keys.rotateLeft, keys.rotateRight].includes(event.code)) {
     if (arenaCanvas()) event.preventDefault();
     if (!down.has(event.code) && slot !== -1) pointerPress |= 1 << slot;
     down.add(event.code);
@@ -1088,6 +1088,8 @@ function localInput() {
     type: 'input', aim: frozen ? null : aim,
     throttle: frozen ? 0 : mouse ? Number(buttons.has(0)) - Number(buttons.has(2)) : Number(down.has(keys.forward)) - Number(down.has(keys.reverse)),
     turn: frozen || mouse ? 0 : Number(down.has(keys.right)) - Number(down.has(keys.left)),
+    // 鍵盤模式才送（null 表示滑鼠模式）：全方向車據此把移動鍵當成畫面方向。
+    rotate: mouse ? null : frozen ? 0 : Number(down.has(keys.rotateRight)) - Number(down.has(keys.rotateLeft)),
     fire: frozen ? 0 : fire, press: frozen ? 0 : pointerPress,
   };
   pointerPress = 0;
