@@ -1,4 +1,4 @@
-﻿import { arenaFor, BOSSES, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
+﻿import { arenaFor, BOSSES, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
@@ -86,22 +86,24 @@ export class Battle {
     if (this.cars.some(car => car.id === player.id)) return;
     const profile = this.tuning.cars[player.car];
     const position = this.cars.filter(car => car.team === 0).length;
-    const count = kind => player.gear.filter(item => item === kind).length;
+    // 舊成長系統停用時，設備、詛咒、祝福與額外生命都不生效。
+    const { gear, curses, blessing, bonusHp } = LEGACY_GROWTH ? player : { gear: [], curses: [], blessing: null, bonusHp: 0 };
+    const count = kind => gear.filter(item => item === kind).length;
     const car = {
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
       x: 107 + position % 2 * 39, y: [270, 342, 195, 406][position] ?? 270,
       angle: 0, speed: 0, radius: profile.radius, maxHp: 0, hp: 0,
       input: { ...STOP }, guns: player.slots.map(item => item ? { ...item, ammo: this.type === 'test' ? this.tuning.weapons[item.key].ammo ?? null : item.ammo, cd: 0 } : null),
-      mods: { bonusHp: player.bonusHp, drive: 1 + count('drive') * .20, drag: player.curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
+      mods: { bonusHp, drive: 1 + count('drive') * .20, drag: curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
       ...weaponModifiers(player, this.type === 'boss'),
-      incoming: player.curses.includes('leak') ? 1.15 : 1,
-      revive: 0, shield: 0, stun: 0, removed: false, build: player.gear.join(),
+      incoming: curses.includes('leak') ? 1.15 : 1,
+      revive: 0, shield: 0, stun: 0, removed: false, build: gear.join(),
     };
     this.applyCarStats(car);
     car.hp = this.type === 'test' ? car.maxHp : Math.min(Math.max(player.hp, 1), car.maxHp);
     if (this.type === 'boss') {
-      if (player.blessing === 'repair') car.hp = Math.min(car.hp + 35, car.maxHp);
-      if (player.blessing === 'armor') car.shield = 8;
+      if (blessing === 'repair') car.hp = Math.min(car.hp + 35, car.maxHp);
+      if (blessing === 'armor') car.shield = 8;
     }
     this.cars.push(car);
   }
@@ -112,7 +114,7 @@ export class Battle {
     this.mines = this.mines.filter(mine => ids.has(mine.owner));
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
-      const changed = car && (car.kind !== player.car || car.build !== player.gear.join() ||
+      const changed = car && (car.kind !== player.car || car.build !== (LEGACY_GROWTH ? player.gear : []).join() ||
         player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);

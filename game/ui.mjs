@@ -1,5 +1,5 @@
 ﻿import {
-  AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS,
+  AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, loadTotals, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 import { AMMO_COLOR, icon } from './icons.mjs';
@@ -175,7 +175,7 @@ export function ammoDialog(state) {
     ${targets.map(([weapon, location]) => {
       const capacity = WEAPONS[weapon.key].ammo;
       const rounds = Math.min(player.ammo, capacity - weapon.ammo);
-      return btn('ammo-target', `<span>${WEAPONS[weapon.key].name} <small>${location} · LV ${weapon.level}</small></span>
+      return btn('ammo-target', `<span>${WEAPONS[weapon.key].name} <small>${location}${LEGACY_GROWTH ? ' · LV ' + weapon.level : ''}</small></span>
         <small>${weapon.ammo}/${capacity} ＋${rounds}</small>`, 'bag-item', `data-item="${weapon.id}"`);
     }).join('')}
     ${btn('ammo-close', '取消', 'ghost')}
@@ -183,7 +183,7 @@ export function ammoDialog(state) {
 }
 
 function gearStrip(gear) {
-  if (!gear.length) return '';
+  if (!LEGACY_GROWTH || !gear.length) return '';
   const counts = new Map();
   for (const key of gear) counts.set(key, (counts.get(key) ?? 0) + 1);
   return `<div class="equipment-strip" aria-label="設備"><span>設備</span>
@@ -260,7 +260,7 @@ function rewardChoice(key, action, attribute, label, lock) {
 
 function bossIntel(state) {
   return state.boss ? `<div class="intel"><strong>▲ ${state.boss.name}</strong><p>${state.boss.desc}</p>
-  ${state.self.blessing ? '<p>你的祝福　' + BLESSINGS[state.self.blessing].name + ' · ' + BLESSINGS[state.self.blessing].desc + '</p>' : ''}</div>` : '';
+  ${LEGACY_GROWTH && state.self.blessing ? '<p>你的祝福　' + BLESSINGS[state.self.blessing].name + ' · ' + BLESSINGS[state.self.blessing].desc + '</p>' : ''}</div>` : '';
 }
 function selection(state) {
   const p = state.self;
@@ -291,7 +291,7 @@ function selection(state) {
     content += '<div class="choice-grid">' +
       choice('camp', '維修車體', '恢復 40% 最大生命。', 'data-key="repair"', '維修') +
       choice('camp', '補給彈藥', `補滿已持有的重型武器，另獲得 ${AMMO_REWARD_PACKS} 包通用彈藥。`, 'data-key="ammo"', '補給') +
-      p.slots.map((item, index) => item ? choice('camp', '升級 ' + WEAPONS[item.key].name,
+      (LEGACY_GROWTH ? p.slots : []).map((item, index) => item ? choice('camp', '升級 ' + WEAPONS[item.key].name,
         item.level >= MAX_WEAPON_LEVEL ? '已達升級上限。' : '提升至等級 ' + (item.level + 1) + '。',
         `data-key="upgrade" data-index="${index}" ${weaponTip('upgrade', item.id)}`, SLOTS[index],
         item.level >= MAX_WEAPON_LEVEL) : '').join('') + '</div>';
@@ -340,7 +340,7 @@ const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 function weaponRows(item, modifiers) {
   const spec = WEAPONS[item.key];
   const { damage, cooldown, shieldDuration } = weaponStats(item, modifiers);
-  const rows = [['等級', String(item.level)], ['空間', `佔 ${spec.size} 格`]];
+  const rows = [...LEGACY_GROWTH ? [['等級', String(item.level)]] : [], ['空間', `佔 ${spec.size} 格`]];
   if (shieldDuration === null) {
     rows.push([spec.mode === 'spread' ? '每枚碎片傷害' : '傷害', statNumber.format(damage)]);
   } else rows.push(['護罩持續時間', statNumber.format(shieldDuration) + ' 秒']);
@@ -353,7 +353,7 @@ export function itemTooltip(state, target) {
   const { tooltip, item, key, weapon } = target.dataset;
   if (tooltip === 'ammo') return `<strong>通用彈藥</strong><p>共 ${state.self.ammo} 發。點擊選擇要補給的武器。</p>`;
   if (tooltip === 'gear') {
-    const gear = GEAR[key];
+    const gear = LEGACY_GROWTH ? GEAR[key] : null;
     return gear ? `<strong>${gear.name}</strong><p>${gear.desc}</p>` : '';
   }
   const id = Number(item);
@@ -371,7 +371,7 @@ export function itemTooltip(state, target) {
   const modifiers = weaponModifiers(state.self, state.phase === 'battle' && state.current?.type === 'boss');
   const current = weaponRows(selected, modifiers);
   const heading = `<strong>${spec.name}</strong><p>${spec.desc}</p>`;
-  if (tooltip !== 'upgrade' || selected.level >= MAX_WEAPON_LEVEL) {
+  if (!LEGACY_GROWTH || tooltip !== 'upgrade' || selected.level >= MAX_WEAPON_LEVEL) {
     return heading + '<dl>' + current.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('') + '</dl>';
   }
 
@@ -525,19 +525,19 @@ export function cheatPanel(state, ui) {
     'slot' + (item ? '' : ' slot-empty') + (pick?.type === 'slot' && pick.index === index ? ' active' : ''),
     `data-index="${index}"${item ? ` data-id="${item.id}" draggable="true"` : ''}${disabled(locked)}`)).join('');
   const bag = state.phase === 'map' && p.bag.length ? `<h3>背包</h3><div class="cheat-bag">${p.bag.map(item => btn('cheat-bag',
-    `<strong>${WEAPONS[item.key].name}</strong><small>LV ${item.level}</small>`,
+    `<strong>${WEAPONS[item.key].name}</strong>${LEGACY_GROWTH ? '<small>LV ' + item.level + '</small>' : ''}`,
     'bag-item' + (pick?.type === 'bag' && pick.id === item.id ? ' active' : ''),
     `data-id="${item.id}" draggable="true"${disabled(locked)}`)).join('')}</div>` : '';
   const weapons = Object.entries(WEAPONS).map(([key, weapon]) => `<div class="cheat-row">` +
     btn('cheat-weapon', `<strong>${weapon.name}</strong><small>${weapon.grade} · 佔 ${weapon.size} 格</small>`,
       'bag-item' + (pick?.type === 'weapon' && pick.key === key ? ' active' : ''),
       `data-key="${key}" draggable="true" title="${escape(weapon.desc)}"${disabled(locked)}`) +
-    `<span class="cheat-level">` +
+    (LEGACY_GROWTH ? `<span class="cheat-level">` +
     btn('cheat-level', '↓', 'ghost', `data-key="${key}" data-delta="-1" aria-label="降低 ${weapon.name} 等級"${disabled(locked || levelOf(key) <= 1)}`) +
     `<output>LV ${levelOf(key)}</output>` +
     btn('cheat-level', '↑', 'ghost', `data-key="${key}" data-delta="1" aria-label="提高 ${weapon.name} 等級"${disabled(locked || levelOf(key) >= MAX_WEAPON_LEVEL)}`) +
-    `</span></div>`).join('');
-  const gear = Object.entries(GEAR).map(([key, item]) => {
+    `</span>` : '') + `</div>`).join('');
+  const gear = !LEGACY_GROWTH ? '' : Object.entries(GEAR).map(([key, item]) => {
     const count = p.gear.filter(entry => entry === key).length;
     return `<div class="cheat-row"><span class="cheat-gear" title="${escape(item.desc)}"><b aria-hidden="true">${item.icon}</b> ${item.name}</span>
       <span class="cheat-level">` +
@@ -556,6 +556,6 @@ export function cheatPanel(state, ui) {
       ${btn('cheat-trash', '🗑 垃圾桶', 'cheat-trash', `title="把選取的武器丟掉，或把武器拖進來"${disabled(locked)}`)}
       ${bag}
       <h3>全部武器（取用不會減少）</h3>${weapons}
-      <h3>設備</h3>${gear}
+      ${LEGACY_GROWTH ? '<h3>設備</h3>' + gear : ''}
     </div>`;
 }

@@ -1,6 +1,6 @@
 ﻿import { Battle } from './battle.mjs';
 import {
-  BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
+  BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, defaultTuning, equipOverflow, loadOverflow, makeRoute, mergeTuning, pick, placeOverflow, sample,
 } from './catalog.mjs';
 
@@ -10,7 +10,9 @@ const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
-const treasurePool = ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', 'flare', 'rotor', 'shield', 'hound', 'mine'];
+const heavyWeapons = ['flare', 'rotor', 'shield', 'hound', 'mine'];
+// 寶箱可出現的東西：停用舊成長系統時只有武器（含起始武器，才夠 4 人 ＋2 件）。
+const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...heavyWeapons] : Object.keys(WEAPONS);
 const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
 
 export class Session {
@@ -52,7 +54,7 @@ export class Session {
   }
 
   maxHp(player) {
-    return this.tuning.cars[player.car].hp + player.bonusHp;
+    return this.tuning.cars[player.car].hp + (LEGACY_GROWTH ? player.bonusHp : 0);
   }
 
   get active() { return this.players.filter(player => player.connected); }
@@ -228,12 +230,12 @@ export class Session {
       player.giftGroups = null;
     }
     if (node.type === 'traveler') {
-      for (const player of this.active) player.options = sample(GIFTS.map((_, index) => index), 3, this.random);
+      for (const player of this.active) player.options = sample(GIFT_POOL, 3, this.random);
     } else if (node.type === 'treasure') {
-      this.treasures = sample(treasurePool, this.active.length + 2, this.random).map((key, index) => ({ id: index, key, claimant: null }));
+      this.treasures = sample(treasureKeys(), this.active.length + 2, this.random).map((key, index) => ({ id: index, key, claimant: null }));
     } else if (node.type === 'camp') {
       if (node.floor === 14) this.bossRevealed = true;
-      for (const player of this.active) player.options = ['repair', 'ammo', 'upgrade'];
+      for (const player of this.active) player.options = LEGACY_GROWTH ? ['repair', 'ammo', 'upgrade'] : ['repair', 'ammo'];
     } else {
       this.phase = 'battle';
       this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random, this.tuning);
@@ -277,7 +279,7 @@ export class Session {
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
         const { postBattleHeal, postBattleMinHpFraction } = this.tuning.economy;
-        const heal = postBattleHeal + (player.gear.includes('coil') ? 8 : 0);
+        const heal = postBattleHeal + (LEGACY_GROWTH && player.gear.includes('coil') ? 8 : 0);
         player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * postBattleMinHpFraction)) + heal);
         player.slots.forEach((item, index) => { if (item) item.ammo = car.guns[index].ammo; });
         player.done = false;
@@ -288,15 +290,17 @@ export class Session {
   }
 
   rollReward(elite = false) {
-    const weapon = pick(elite ? Object.keys(WEAPONS).filter(key => !STARTERS.includes(key)) : Object.keys(WEAPONS), this.random);
+    const weapons = elite ? Object.keys(WEAPONS).filter(key => !STARTERS.includes(key)) : Object.keys(WEAPONS);
+    // 停用舊成長系統時，原本的設備那一格換成另一把武器。
+    if (!LEGACY_GROWTH) return [...sample(weapons, 2, this.random), 'ammo'];
     const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
-    return [weapon, gear, 'ammo'];
+    return [pick(weapons, this.random), gear, 'ammo'];
   }
 
   grant(player, key) {
     if (Object.hasOwn(WEAPONS, key)) {
       player.bag.push(this.item(key));
-    } else if (Object.hasOwn(GEAR, key)) {
+    } else if (LEGACY_GROWTH && Object.hasOwn(GEAR, key)) {
       player.gear.push(key);
       if (key === 'plate' || key === 'shell') this.moreHealth(player, key === 'plate' ? 24 : 42);
     } else if (key === 'ammo') {
@@ -340,7 +344,7 @@ export class Session {
   }
 
   chooseGift(player, selected) {
-    if (player.done || !player.options.includes(selected)) return;
+    if (player.done || !player.options.includes(selected) || !GIFT_POOL.includes(selected)) return;
     const high = Object.keys(GEAR).filter(key => GEAR[key].rarity === '高等');
     const low = Object.keys(GEAR).filter(key => GEAR[key].rarity === '低等');
     if (selected === 0 || selected === 1 || selected === 6) {
@@ -388,7 +392,7 @@ export class Session {
       this.supply(player);
     }
     if (action === 'upgrade') {
-      if (!isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= MAX_WEAPON_LEVEL) return;
+      if (!LEGACY_GROWTH || !isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= MAX_WEAPON_LEVEL) return;
       player.slots[slot].level++;
     }
     this.complete(player);
@@ -419,7 +423,7 @@ export class Session {
       if (!Object.hasOwn(WEAPONS, key) || !isSlot(slot)) return;
       if (this.loadLimit && placeOverflow(player.car, player.slots, key, slot, this.tuning)) return;
       const item = this.item(key);
-      item.level = Number.isInteger(message.level) ? clamp(message.level, 1, MAX_WEAPON_LEVEL) : 1;
+      item.level = LEGACY_GROWTH && Number.isInteger(message.level) ? clamp(message.level, 1, MAX_WEAPON_LEVEL) : 1;
       if (player.slots[slot] && phase === 'map') player.bag.push(player.slots[slot]);
       player.slots[slot] = item;
     } else if (message.type === 'cheatTrash') {
@@ -430,7 +434,7 @@ export class Session {
       else return;
     } else if (message.type === 'cheatGear') {
       const { key, delta } = message;
-      if (!Object.hasOwn(GEAR, key) || delta !== 1 && delta !== -1) return;
+      if (!LEGACY_GROWTH || !Object.hasOwn(GEAR, key) || delta !== 1 && delta !== -1) return;
       const health = key === 'plate' ? 24 : key === 'shell' ? 42 : 0;
       if (delta === 1) {
         player.gear.push(key);

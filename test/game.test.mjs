@@ -1,7 +1,7 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
-import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, MAX_WEAPON_LEVEL, WEAPONS, defaultTuning, makeRoute, mergeTuning } from '../game/catalog.mjs';
+import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, configFrom, defaultTuning, makeRoute, mergeTuning } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { ammoDialog, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -32,7 +32,7 @@ function start(size = 1, tuning) {
   if (size > 1) session.step(3.1);
   assert.equal(session.phase, 'traveler');
   for (const player of session.players) {
-    assert.equal(player.options.length, 3);
+    assert.ok(player.options.length >= 1);
     session.dispatch(player.id, { type: 'gift', id: player.options[0] });
     if (player.pendingGift) session.dispatch(player.id, { type: 'giftItem', group: 0, index: 0 });
   }
@@ -486,7 +486,7 @@ test('每位玩家依目前畫面取得戰場：大廳是試車場、選擇畫�
   assert.notEqual(carOf('guest-1').x, battleStart.x);
 });
 
-test('提示：武器數值、升級前後比較、設備說明與滿級', () => {
+test('提示：武器數值照實顯示，沒有等級列，也沒有升級比較與設備說明', () => {
   const session = start();
   const player = session.players[0];
   const rotor = session.item('rotor');
@@ -498,30 +498,27 @@ test('提示：武器數值、升級前後比較、設備說明與滿級', () =>
   const plain = tip({ tooltip: 'weapon', item: String(rotor.id) });
   assert.match(plain, /飛輪刃/);
   assert.match(plain, /<dd>5 \/ 13 發<\/dd>/);
-  assert.doesNotMatch(plain, /upgrade-compare/);
+  assert.doesNotMatch(plain, /upgrade-compare|<dt>等級<\/dt>/);
 
-  const compare = tip({ tooltip: 'upgrade', item: String(rotor.id) });
-  assert.match(compare, /upgrade-compare/);
-  assert.match(compare, /<td>38<\/td><td class="improved">48\.64<\/td>/);
-  assert.match(compare, /<td>0\.57 秒<\/td><td>0\.57 秒<\/td>/);
+  const stale = tip({ tooltip: 'upgrade', item: String(rotor.id) });
+  assert.doesNotMatch(stale, /upgrade-compare/);
+  assert.match(stale, /<dd>38<\/dd>/);
 
-  rotor.level = 5;
-  assert.doesNotMatch(tip({ tooltip: 'upgrade', item: String(rotor.id) }), /upgrade-compare/);
-
-  assert.match(tip({ tooltip: 'gear', key: 'coil' }), /回收線圈/);
+  assert.equal(tip({ tooltip: 'gear', key: 'coil' }), '');
   assert.equal(tip({ tooltip: 'gear', key: 'missing' }), '');
   assert.match(tip({ tooltip: 'weapon-offer', weapon: 'flare' }), /10 \/ 10 發/);
   assert.equal(tip({ tooltip: 'weapon', item: '99999' }), '');
 });
 
-test('提示：護罩顯示持續時間，戰鬥中讀取即時彈藥', () => {
+test('提示：護罩顯示持續時間（不含升級），戰鬥中讀取即時彈藥', () => {
   const session = start();
   const player = session.players[0];
   const shield = session.item('shield');
   player.bag.push(shield);
   const compare = itemTooltip(session.view('host'), { dataset: { tooltip: 'upgrade', item: String(shield.id) } });
   assert.match(compare, /護罩持續時間/);
-  assert.match(compare, /1\.85 秒<\/td><td class="improved">2\.25 秒/);
+  assert.match(compare, /<dd>1\.85 秒<\/dd>/);
+  assert.doesNotMatch(compare, /upgrade-compare/);
 
   session.enter(session.route[3][0]);
   assert.equal(session.phase, 'battle');
@@ -1247,7 +1244,7 @@ test('踏板雷：在戰鬥中放下的地雷，敵人碰到會扣血，敵人�
   assert.equal(enemy.hp, before - 45);
 });
 
-test('踏板雷：傷害依放置當下的升級與增壓電池計算', () => {
+test('踏板雷：升級等級與增壓電池已停用，傷害維持基礎值', () => {
   const { session, mine, unit, car, mines, hp, place } = mineLab(4);
   mine.level = 2;
   session.players[0].gear.push('pulse');
@@ -1257,7 +1254,7 @@ test('踏板雷：傷害依放置當下的升級與增壓電池計算', () => {
   Object.assign(car('host'), { x: 150, y: 100 });
   Object.assign(unit('dummy'), { x: mines()[0].x, y: mines()[0].y });
   frames(session, 1);
-  assert.ok(Math.abs(hp('dummy') - (105 - 45 * 1.28 * 1.22)) < 1e-6);
+  assert.equal(hp('dummy'), 105 - 45);
 });
 
 test('踏板雷：試車場換裝重建車子後，已放下的地雷保留', () => {
@@ -1580,7 +1577,7 @@ test('容量計數：限制關閉時大廳與路線圖都不顯示計數', () =>
   assert.deepEqual(counts(campaign(session.view('host'), '', uiFor())), [undefined, undefined]);
 });
 
-test('提示：所有武器顯示佔格，升級比較也顯示且不變', () => {
+test('提示：所有武器顯示佔格', () => {
   const session = start();
   const player = session.players[0];
   const tip = (tooltip, item) => itemTooltip(session.view('host'), { dataset: { tooltip, item: String(item.id) } });
@@ -1589,7 +1586,6 @@ test('提示：所有武器顯示佔格，升級比較也顯示且不變', () =>
     const item = session.item(key);
     player.bag.push(item);
     assert.match(tip('weapon', item), new RegExp(`佔 ${size} 格`), key);
-    assert.match(tip('upgrade', item), new RegExp(`<td>佔 ${size} 格</td><td>佔 ${size} 格</td>`), key);
   }
   assert.match(itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon-offer', weapon: 'flare' } }), /佔 2 格/);
   session.enter(session.route[3][0]);
@@ -1612,7 +1608,7 @@ test('作弊背包：連點 5 下才顯示，間隔超過 1.5 秒就重新計算
   assert.deepEqual([2900, 3200, 3500, 3800].map(slow), [false, false, false, true]);
 });
 
-test('作弊背包：大廳可把任何武器指定等級放進六格，數量不限且彈藥全滿', () => {
+test('作弊背包：大廳可把任何武器放進六格，數量不限且彈藥全滿，一律是等級 1', () => {
   const session = solo();
   const keys = Object.keys(WEAPONS);
   keys.slice(0, 6).forEach((key, slot) => cheat(session, { type: 'cheatEquip', key, level: 3, slot }));
@@ -1620,7 +1616,7 @@ test('作弊背包：大廳可把任何武器指定等級放進六格，數量�
   assert.deepEqual(player.slots.map(item => item.key), keys.slice(0, 6));
   assert.equal(new Set(player.slots.map(item => item.id)).size, 6);
   for (const item of player.slots) {
-    assert.equal(item.level, 3);
+    assert.equal(item.level, 1);
     assert.equal(item.ammo, WEAPONS[item.key].ammo ?? null);
   }
   cheat(session, { type: 'cheatEquip', key: 'flare', level: 1, slot: 0 });
@@ -1632,15 +1628,13 @@ test('作弊背包：大廳可把任何武器指定等級放進六格，數量�
   assert.equal(car.guns[0].key, 'flare');
 });
 
-test('作弊背包：等級限制在 1 到上限，無效的武器、格子、等級被忽略', () => {
+test('作弊背包：指定的等級一律忽略，無效的武器與格子也被忽略', () => {
   const session = solo();
   const player = session.players[0];
-  cheat(session, { type: 'cheatEquip', key: 'rotor', level: 99, slot: 0 });
-  assert.equal(player.slots[0].level, MAX_WEAPON_LEVEL);
-  cheat(session, { type: 'cheatEquip', key: 'rotor', level: -4, slot: 0 });
-  assert.equal(player.slots[0].level, 1);
-  cheat(session, { type: 'cheatEquip', key: 'rotor', level: 'x', slot: 2 });
-  assert.equal(player.slots[2].level, 1);
+  for (const level of [99, -4, 'x', 2, undefined]) {
+    cheat(session, { type: 'cheatEquip', key: 'rotor', level, slot: 0 });
+    assert.equal(player.slots[0].level, 1);
+  }
   const before = player.slots.map(item => item?.id);
   cheat(session, { type: 'cheatEquip', key: 'nope', level: 1, slot: 3 });
   cheat(session, { type: 'cheatEquip', key: 'rivet', level: 1, slot: 6 });
@@ -1697,9 +1691,8 @@ test('作弊背包：只有大廳（未準備）與地圖階段能用，戰鬥�
   const player = session.players[0];
   session.dispatch('host', { type: 'ready' });
   assert.equal(session.phase, 'traveler');
-  const gear = [...player.gear];
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: 1 });
-  assert.deepEqual(player.gear, gear);
+  cheat(session, { type: 'cheatEquip', key: 'flare', level: 1, slot: 0 });
+  assert.equal(player.slots[0], null);
 
   const waiting = new Session(profile, 2, seeded(51));
   waiting.dispatch('host', { type: 'ready' });
@@ -1711,52 +1704,21 @@ test('作弊背包：只有大廳（未準備）與地圖階段能用，戰鬥�
   const run = start();
   fight(run);
   cheat(run, { type: 'cheatEquip', key: 'flare', level: 1, slot: 0 });
-  cheat(run, { type: 'cheatGear', key: 'pulse', delta: 1 });
   assert.equal(run.players[0].slots[0], null);
-  assert.equal(run.players[0].gear.includes('pulse'), false);
 });
 
-test('作弊背包：設備可無限疊加與減少，護板與外殼同步增減生命', () => {
+test('作弊背包：設備指令已停用，不會改設備、生命，也不會重建試車場的車', () => {
   const session = solo();
   const player = session.players[0];
-  const maxHp = CARS[player.car].hp;
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: 1 });
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: 1 });
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: 1 });
-  assert.equal(player.gear.filter(key => key === 'pulse').length, 3);
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: -1 });
-  assert.equal(player.gear.filter(key => key === 'pulse').length, 2);
-
-  cheat(session, { type: 'cheatGear', key: 'plate', delta: 1 });
-  cheat(session, { type: 'cheatGear', key: 'shell', delta: 1 });
-  assert.equal(player.bonusHp, 24 + 42);
-  assert.equal(player.hp, maxHp + 66);
-  cheat(session, { type: 'cheatGear', key: 'shell', delta: -1 });
-  assert.equal(player.bonusHp, 24);
-  assert.equal(player.hp, maxHp + 24);
-  cheat(session, { type: 'cheatGear', key: 'plate', delta: -1 });
-  cheat(session, { type: 'cheatGear', key: 'plate', delta: -1 });
-  assert.equal(player.bonusHp, 0);
-  assert.equal(player.hp, maxHp);
-
-  const before = [...player.gear];
-  cheat(session, { type: 'cheatGear', key: 'coil', delta: -1 });
-  cheat(session, { type: 'cheatGear', key: 'nope', delta: 1 });
-  cheat(session, { type: 'cheatGear', key: 'coil', delta: 2 });
-  assert.deepEqual(player.gear, before);
-});
-
-test('作弊背包：大廳加減設備會立刻重建試車場的車（傷害與生命）', () => {
-  const session = solo();
   const find = () => session.lobbyBattle.cars.find(car => car.id === 'host');
-  const base = find();
-  const { power, maxHp } = base;
-  cheat(session, { type: 'cheatGear', key: 'pulse', delta: 1 });
-  cheat(session, { type: 'cheatGear', key: 'plate', delta: 1 });
-  assert.ok(find().power > power);
-  assert.equal(find().maxHp, maxHp + 24);
+  const { power, maxHp } = find();
+  for (const key of Object.keys(GEAR)) cheat(session, { type: 'cheatGear', key, delta: 1 });
   cheat(session, { type: 'cheatGear', key: 'pulse', delta: -1 });
+  assert.deepEqual(player.gear, []);
+  assert.equal(player.bonusHp, 0);
+  assert.equal(player.hp, CARS[player.car].hp);
   assert.equal(find().power, power);
+  assert.equal(find().maxHp, maxHp);
 });
 
 test('作弊背包：大廳改名、改顏色、切換自動開火不清掉裝備，換車、換起始武器才重設', () => {
@@ -1787,16 +1749,16 @@ test('作弊背包：大廳新裝備的自動開火開關能獨立切換', () =>
   assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[3].auto, false);
 });
 
-test('作弊背包：大廳配好的武器與設備開局後直接帶進遊戲', () => {
+test('作弊背包：大廳配好的武器開局後直接帶進遊戲，沒有設備與升級', () => {
   const session = solo();
   cheat(session, { type: 'cheatEquip', key: 'hound', level: 4, slot: 0 });
   cheat(session, { type: 'cheatGear', key: 'shell', delta: 1 });
   session.dispatch('host', { type: 'ready' });
   const player = session.players[0];
   assert.equal(player.slots[0].key, 'hound');
-  assert.equal(player.slots[0].level, 4);
-  assert.equal(player.gear.includes('shell'), true);
-  assert.equal(player.hp, CARS[player.car].hp + 42);
+  assert.equal(player.slots[0].level, 1);
+  assert.deepEqual(player.gear, []);
+  assert.equal(player.hp, CARS[player.car].hp);
 });
 
 test('作弊背包：多人房間裡只改自己的裝備', () => {
@@ -1808,21 +1770,15 @@ test('作弊背包：多人房間裡只改自己的裝備', () => {
   assert.equal(host.slots[0], null);
 });
 
-test('作弊背包面板：列出全部武器、設備、六格、垃圾桶，並顯示選定的等級', () => {
+test('作弊背包面板：列出全部武器、六格、垃圾桶，沒有設備區與等級選擇', () => {
   const session = start();
   const ui = { ...uiFor(), cheatLevels: { rotor: 4 }, cheatPick: null };
   const html = cheatPanel(session.view('host'), ui);
   for (const key of Object.keys(WEAPONS)) assert.match(html, new RegExp(`data-act="cheat-weapon" data-key="${key}"`));
-  for (const key of Object.keys(GEAR)) {
-    assert.match(html, new RegExp(`data-act="cheat-gear" data-key="${key}" data-delta="1"`));
-    assert.match(html, new RegExp(`data-act="cheat-gear" data-key="${key}" data-delta="-1"`));
-  }
   assert.equal(html.match(/data-act="cheat-slot"/g).length, 6);
   assert.match(html, /data-act="cheat-trash"/);
-  assert.match(html, /data-act="cheat-level" data-key="rotor" data-delta="1"/);
-  assert.match(html, /data-act="cheat-level" data-key="rotor" data-delta="-1"/);
-  assert.match(html, /飛輪刃[\s\S]*?LV 4/);
-  assert.match(html, /LV 1/);
+  assert.doesNotMatch(html, /cheat-gear|cheat-level|設備|LV \d/);
+  for (const item of Object.values(GEAR)) assert.equal(html.includes(item.name), false);
 });
 
 test('作弊背包面板：背包武器可選取；大廳已準備時整個面板停用', () => {
@@ -1839,16 +1795,17 @@ test('作弊背包面板：背包武器可選取；大廳已準備時整個面�
   assert.match(locked.match(/<button[^>]*data-act="cheat-trash"[^>]*>/)[0], /disabled/);
 });
 
-test('作弊背包：裝備全部丟光後，旅人的「改裝起始武器」不會崩潰也不會顯示錯誤', () => {
+test('作弊背包：裝備全部丟光後，旅人與據點畫面不會崩潰，一樣有可選的內容', () => {
   const session = solo();
-  session.players[0].options = [4, 0, 1];
   cheat(session, { type: 'cheatTrash', id: session.players[0].starterItem.id });
   assert.equal(session.players[0].slots.filter(Boolean).length, 0);
   session.dispatch('host', { type: 'ready' });
   const player = session.players[0];
-  player.options = [4, 0, 1];
+  assert.ok(player.options.length >= 1);
   assert.doesNotThrow(() => campaign(session.view('host'), '', uiFor()));
-  assert.doesNotThrow(() => session.dispatch('host', { type: 'gift', id: 4 }));
+  session.dispatch('host', { type: 'gift', id: player.options[0] });
+  if (player.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  assert.equal(session.phase, 'map');
 });
 
 test('作弊背包：開啟配裝容量限制時，大廳超載的配置會重設為只剩起始武器', () => {
@@ -1989,4 +1946,220 @@ test('數值表：執行中替換也套用到大廳與路線圖試車場，並�
   assert.equal(practiceCar.hp, 60 + bonus);
   const next = fight(session);
   assert.equal(next.cars.find(entry => entry.team === 0).maxHp, 60 + bonus);
+});
+
+// ── 停用舊成長系統（設備、詛咒、祝福、武器升級）──
+
+const retiredGifts = [1, 2, 3, 4, 5, 6];
+
+// 把整個人從第 1 層玩到 BOSS，沿途記下每個節點給的選項；選不到選項或卡住就讓測試失敗。
+function playRun(seed, size, branch) {
+  const session = new Session(profile, size, seeded(seed));
+  for (let i = 1; i < size; i++) session.join('guest-' + i, { ...profile, name: '車手-' + i });
+  session.players.forEach(player => session.dispatch(player.id, { type: 'ready' }));
+  if (size > 1) session.step(3.1);
+  const seen = { traveler: [], reward: [], treasure: [], camp: [], groups: [], phases: new Set() };
+  const check = () => {
+    for (const player of session.players) {
+      assert.deepEqual(player.gear, []);
+      assert.deepEqual(player.curses, []);
+      assert.equal(player.blessing, null);
+      assert.equal(player.bonusHp, 0);
+      assert.equal(player.intel, false);
+      for (const item of [...player.slots, ...player.bag]) if (item) assert.equal(item.level, 1);
+    }
+  };
+  for (let guard = 0; guard < 60 && session.phase !== 'end'; guard++) {
+    seen.phases.add(session.phase);
+    if (session.phase === 'traveler') {
+      for (const player of session.players) {
+        assert.ok(player.options.length >= 1, '神秘人沒有可選的援助');
+        seen.traveler.push(...player.options);
+        const gift = player.options[(branch + seen.traveler.length) % player.options.length];
+        session.dispatch(player.id, { type: 'gift', id: gift });
+        if (player.pendingGift) {
+          seen.groups.push(...player.giftGroups.flat());
+          assert.ok(player.giftGroups.every(group => group.length >= 1));
+          session.dispatch(player.id, { type: 'giftItem', group: 0, index: branch % 3 });
+        }
+        assert.equal(player.done, true);
+      }
+    } else if (session.phase === 'treasure') {
+      assert.equal(session.treasures.length, size + 2);
+      seen.treasure.push(...session.treasures.map(item => item.key));
+      for (const player of session.players) {
+        const free = session.treasures.filter(item => !item.claimant);
+        session.dispatch(player.id, { type: 'treasure', id: free[branch % free.length].id });
+        assert.equal(player.done, true);
+      }
+    } else if (session.phase === 'camp') {
+      for (const player of session.players) {
+        assert.ok(player.options.length >= 1);
+        seen.camp.push(...player.options);
+        session.dispatch(player.id, { type: 'camp', action: player.options[branch % player.options.length] });
+        assert.equal(player.done, true);
+      }
+    } else if (session.phase === 'reward') {
+      for (const player of session.players) {
+        assert.ok(player.options.length >= 1);
+        seen.reward.push(...player.options);
+        session.dispatch(player.id, { type: 'reward', key: player.options[branch % player.options.length] });
+        assert.equal(player.done, true);
+      }
+    } else if (session.phase === 'battle') {
+      for (const car of session.battle.cars.filter(entry => entry.team === 1)) car.hp = 0;
+      session.battle.started = 0;
+      session.step(1 / 60);
+      continue;
+    } else if (session.phase === 'map') {
+      const node = session.current.links[(branch + guard) % session.current.links.length];
+      for (const player of session.players) session.dispatch(player.id, { type: 'chooseNode', id: node });
+      assert.equal(session.current.id, node, '路線沒有前進');
+    }
+    check();
+  }
+  assert.equal(session.phase, 'end');
+  assert.equal(session.outcome, 'win');
+  return seen;
+}
+
+test('停用舊成長系統：開關預設關閉，神秘人只剩兩項依賴武器與彈藥的援助', () => {
+  assert.equal(LEGACY_GROWTH, false);
+  assert.deepEqual(GIFT_POOL.map(index => GIFTS[index].name), ['兩組補給', '軍需補給']);
+});
+
+test('停用舊成長系統：單人整局從第 1 層到 BOSS，不出現設備、詛咒、祝福或升級，每個節點都有選項', () => {
+  const weapons = new Set(Object.keys(WEAPONS));
+  const every = { reward: new Set(), camp: new Set(), phases: new Set() };
+  for (let seed = 1; seed <= 24; seed++) {
+    const seen = playRun(seed, 1, seed % 4);
+    assert.ok(seen.traveler.every(index => GIFT_POOL.includes(index)), '神秘人出現已停用的援助');
+    assert.ok(seen.traveler.every(index => !retiredGifts.includes(index)));
+    assert.ok(seen.reward.every(key => key === 'ammo' || weapons.has(key)), '戰後獎勵出現武器與彈藥以外的東西');
+    assert.ok(seen.groups.every(key => key === 'ammo' || weapons.has(key)), '兩組補給出現武器與彈藥以外的東西');
+    assert.ok(seen.treasure.every(key => weapons.has(key)), '寶箱出現武器以外的東西');
+    assert.ok(seen.camp.every(action => action === 'repair' || action === 'ammo'), '據點出現維修與補彈以外的選項');
+    seen.reward.forEach(key => every.reward.add(key));
+    seen.camp.forEach(action => every.camp.add(action));
+    seen.phases.forEach(phase => every.phases.add(phase));
+  }
+  assert.ok(['traveler', 'reward', 'treasure', 'camp', 'battle', 'map'].every(phase => every.phases.has(phase)));
+  assert.deepEqual([...every.camp].sort(), ['ammo', 'repair']);
+  assert.ok(every.reward.has('ammo'));
+});
+
+test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 人數＋2 件', () => {
+  for (const size of [2, 3, 4]) {
+    for (const seed of [3, 8]) {
+      const seen = playRun(seed, size, seed);
+      assert.ok(seen.treasure.length >= size + 2);
+      assert.ok(seen.treasure.every(key => Object.hasOwn(WEAPONS, key)));
+      assert.ok(seen.reward.every(key => key === 'ammo' || Object.hasOwn(WEAPONS, key)));
+    }
+  }
+});
+
+test('停用舊成長系統：戰後獎勵是兩把不同的武器加彈藥，菁英戰不含起始武器', () => {
+  const session = new Session(profile, 1, seeded(7));
+  for (let round = 0; round < 80; round++) {
+    const normal = session.rollReward();
+    assert.equal(normal[2], 'ammo');
+    assert.ok(normal.slice(0, 2).every(key => Object.hasOwn(WEAPONS, key)));
+    assert.notEqual(normal[0], normal[1]);
+    const elite = session.rollReward(true);
+    assert.equal(elite[2], 'ammo');
+    assert.ok(elite.slice(0, 2).every(key => Object.hasOwn(WEAPONS, key) && !['rivet', 'scatter', 'arc'].includes(key)));
+    assert.notEqual(elite[0], elite[1]);
+  }
+});
+
+test('停用舊成長系統：寶箱最多 4 人也湊得出 人數＋2 件，且全是武器', () => {
+  for (let size = 1; size <= 4; size++) {
+    for (let seed = 1; seed <= 10; seed++) {
+      const session = new Session(profile, size, seeded(seed));
+      for (let i = 1; i < size; i++) session.join('guest-' + i, { ...profile, name: '車手-' + i });
+      session.start();
+      session.enter(session.route.flat().find(node => node.type === 'treasure'));
+      const keys = session.view('host').treasures.map(item => item.key);
+      assert.equal(keys.length, size + 2);
+      assert.equal(new Set(keys).size, keys.length);
+      assert.ok(keys.every(key => Object.hasOwn(WEAPONS, key)));
+    }
+  }
+});
+
+test('停用舊成長系統：已停用的神秘人援助、據點升級就算硬送訊息也沒有效果', () => {
+  const session = start();
+  const player = session.players[0];
+  const before = JSON.stringify([player.slots, player.bag, player.hp, player.bonusHp, player.gear, player.curses, player.blessing]);
+  session.enter(session.route[0][0]);
+  player.options = retiredGifts;
+  for (const id of retiredGifts) session.dispatch('host', { type: 'gift', id });
+  assert.equal(player.done, false);
+  session.enter(session.route.flat().find(node => node.type === 'camp'));
+  assert.deepEqual(player.options, ['repair', 'ammo']);
+  player.options = ['repair', 'ammo', 'upgrade'];
+  session.dispatch('host', { type: 'camp', action: 'upgrade', slot: player.slot });
+  assert.equal(player.slots[player.slot].level, 1);
+  assert.equal(player.done, false);
+  assert.equal(JSON.stringify([player.slots, player.bag, player.hp, player.bonusHp, player.gear, player.curses, player.blessing]), before);
+});
+
+test('停用舊成長系統：玩家身上殘留的設備、詛咒、祝福在戰鬥中沒有任何效果', () => {
+  const session = start();
+  const player = session.players[0];
+  Object.assign(player, { gear: ['plate', 'shell', 'drive', 'springs', 'pulse', 'coil'], curses: ['leak', 'drag', 'heat'], blessing: 'armor', bonusHp: 66 });
+  player.slots.find(Boolean).level = 5;
+  const boss = session.route.flat().find(node => node.type === 'boss');
+  session.enter(boss);
+  const car = session.battle.cars.find(entry => entry.id === 'host');
+  const base = defaultTuning().cars[player.car];
+  assert.equal(car.maxHp, base.hp);
+  assert.equal(car.maxSpeed, base.speed);
+  assert.equal(car.accel, base.accel);
+  assert.equal(car.steer, base.steer);
+  assert.equal(car.power, 1);
+  assert.equal(car.cooldown, 1);
+  assert.equal(car.incoming, 1);
+  assert.equal(car.shield, 0);
+  assert.equal(session.maxHp(player), base.hp);
+});
+
+test('停用舊成長系統：戰後獎勵與據點畫面只有武器、彈藥、維修與補彈', () => {
+  const session = start();
+  session.enter(session.route.flat().find(node => node.type === 'camp'));
+  const camp = campaign(session.view('host'), '', uiFor());
+  assert.match(camp, /data-key="repair"/);
+  assert.match(camp, /data-key="ammo"/);
+  assert.doesNotMatch(camp, /data-key="upgrade"|升級/);
+
+  session.enter(session.route[0][0]);
+  const traveler = campaign(session.view('host'), '', uiFor());
+  const shown = [...traveler.matchAll(/data-act="gift" data-index="(\d+)"/g)].map(match => Number(match[1]));
+  assert.ok(shown.length >= 1 && shown.every(index => GIFT_POOL.includes(index)));
+  for (const index of retiredGifts) assert.equal(traveler.includes(GIFTS[index].name), false);
+
+  fight(session);
+  for (const car of session.battle.cars.filter(entry => entry.team === 1)) car.hp = 0;
+  session.step(1 / 60);
+  assert.equal(session.phase, 'reward');
+  const reward = campaign(session.view('host'), '', uiFor());
+  for (const item of Object.values(GEAR)) assert.equal(reward.includes(item.name), false);
+  assert.equal(reward.match(/data-act="reward"/g).length, 3);
+});
+
+test('新玩家的配樂音量預設為 0，已存的設定與其他預設值不變', () => {
+  assert.equal(configFrom({}).bgmVolume, 0);
+  assert.equal(configFrom().bgmVolume, 0);
+  assert.equal(configFrom({ bgmVolume: 'loud' }).bgmVolume, 0);
+  assert.equal(configFrom({ bgmVolume: .2 }).bgmVolume, .2);
+  assert.equal(configFrom({ bgmVolume: .65 }).bgmVolume, .65);
+  assert.equal(configFrom({ bgmVolume: 7 }).bgmVolume, 1);
+  assert.equal(configFrom({ bgmVolume: 0 }).bgmVolume, 0);
+  const fresh = configFrom({});
+  assert.equal(fresh.volume, .32);
+  assert.equal(fresh.mode, 'keys');
+  assert.deepEqual(fresh.keys, DEFAULT_KEYS);
+  assert.match(settings(fresh, null, false), /id="bgm-volume"[^>]*value="0"/);
+  assert.match(settings(configFrom({ bgmVolume: .4 }), null, false), /id="bgm-volume"[^>]*value="40"/);
 });

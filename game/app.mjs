@@ -1,4 +1,4 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, equipOverflow, placeOverflow } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, equipOverflow, placeOverflow, validKey } from './catalog.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
@@ -49,26 +49,13 @@ function refreshTip() {
   if (target) showTip(target, tipByFocus);
   else hideTip();
 }
-const validKey = key => typeof key === 'string' && /^[A-Za-z][A-Za-z0-9]{0,20}$/.test(key);
-const keyStrings = (stored, defaults) => Array.from(defaults, (key, index) => validKey(stored?.[index]) ? stored[index] : key);
 const names = ['焊光', '棘輪', '灰隼', '鐵杉', '砂狸', '冷橋'];
 const randomName = () => names[Math.floor(Math.random() * names.length)] + '-' + (10 + Math.floor(Math.random() * 90));
 
 function readSettings() {
   let stored = {};
   try { stored = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* Start with defaults. */ }
-  const config = {
-    mode: stored.mode === 'mouse' ? 'mouse' : 'keys',
-    volume: Number.isFinite(stored.volume) ? clamp(stored.volume, 0, 1) : .32,
-    bgmVolume: Number.isFinite(stored.bgmVolume) ? clamp(stored.bgmVolume, 0, 1) : .2,
-    quick: DEFAULT_MESSAGES.map((message, i) => typeof stored.quick?.[i] === 'string' ? stored.quick[i].slice(0, 10) : message),
-    keys: structuredClone(DEFAULT_KEYS),
-  };
-  config.keys.mouse.slots = keyStrings(stored.keys?.mouse?.slots, DEFAULT_KEYS.mouse.slots);
-  config.keys.keys.slots = keyStrings(stored.keys?.keys?.slots, DEFAULT_KEYS.keys.slots);
-  for (const action of ['forward', 'left', 'reverse', 'right']) {
-    if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
-  }
+  const config = configFrom(stored);
   return { config, profile: stored.profile || { name: randomName(), car: 'dart', starter: 'rivet', slot: 1 } };
 }
 

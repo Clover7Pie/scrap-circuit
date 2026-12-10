@@ -114,6 +114,11 @@ export const AMMO_PACK_ROUNDS = TUNING.economy.ammoPackRounds;
 export const AMMO_REWARD_PACKS = TUNING.economy.ammoRewardPacks;
 export const MAX_WEAPON_LEVEL = 5;
 
+// 舊成長系統（設備、詛咒、BOSS 祝福、武器升級）的總開關。原作內容改版期間先停用：
+// 關閉時它們不出現在任何選項、提示或作弊背包，也不產生任何效果，但相關程式與資料都保留。
+// 之後要恢復，把這裡改成 true；已停用的測試與介面需另外補回。
+export const LEGACY_GROWTH = false;
+
 export function loadTotals(slots, tuning = TUNING) {
   const sum = cells => cells.reduce((total, item) => total + (item ? tuning.weapons[item.key].size : 0), 0);
   return { front: sum(slots.slice(0, 3)), rear: sum(slots.slice(3, 6)) };
@@ -150,6 +155,7 @@ export function canRefillWeapon(item, tuning = TUNING) {
 }
 
 export function weaponModifiers(player, bossFight) {
+  if (!LEGACY_GROWTH) return { power: 1, cooldown: 1 };
   const batteries = player.gear.filter(key => key === 'pulse').length;
   return {
     power: (1 + batteries * .22) * (bossFight && player.blessing === 'boost' ? 1.24 : 1),
@@ -159,7 +165,7 @@ export function weaponModifiers(player, bossFight) {
 
 export function weaponStats(item, modifiers, tuning = TUNING) {
   const spec = tuning.weapons[item.key];
-  const upgrades = item.level - 1;
+  const upgrades = LEGACY_GROWTH ? item.level - 1 : 0;
   return {
     damage: spec.damage * (1 + upgrades * .28) * modifiers.power,
     cooldown: spec.delay * modifiers.cooldown,
@@ -213,12 +219,36 @@ export const GIFTS = [
   { name: '軍需補給', desc: '獲得兩包通用彈藥。' },
 ];
 
+// 神秘人目前可給的援助（GIFTS 的索引）。停用舊成長系統時只剩依賴武器與彈藥的兩項。
+export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [0, 7];
+
 export const SLOTS = ['左前', '中前', '右前', '左後', '中後', '右後'];
 export const DEFAULT_KEYS = {
   keys: { forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', slots: ['Numpad4', 'Numpad5', 'Numpad6', 'Numpad1', 'Numpad2', 'Numpad3'] },
   mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'] },
 };
 export const DEFAULT_MESSAGES = ['幫我！', 'GO！', '做得好！', '安安'];
+export const DEFAULT_BGM_VOLUME = 0;
+
+export const validKey = key => typeof key === 'string' && /^[A-Za-z][A-Za-z0-9]{0,20}$/.test(key);
+const keyStrings = (stored, defaults) => Array.from(defaults, (key, index) => validKey(stored?.[index]) ? stored[index] : key);
+
+// 從存下來的設定（可能是空的或殘缺的）還原玩家設定；沒存過的欄位用預設值，已存的值照舊。
+export function configFrom(stored = {}) {
+  const config = {
+    mode: stored.mode === 'mouse' ? 'mouse' : 'keys',
+    volume: Number.isFinite(stored.volume) ? clamp(stored.volume, 0, 1) : .32,
+    bgmVolume: Number.isFinite(stored.bgmVolume) ? clamp(stored.bgmVolume, 0, 1) : DEFAULT_BGM_VOLUME,
+    quick: DEFAULT_MESSAGES.map((message, i) => typeof stored.quick?.[i] === 'string' ? stored.quick[i].slice(0, 10) : message),
+    keys: structuredClone(DEFAULT_KEYS),
+  };
+  config.keys.mouse.slots = keyStrings(stored.keys?.mouse?.slots, DEFAULT_KEYS.mouse.slots);
+  config.keys.keys.slots = keyStrings(stored.keys?.keys?.slots, DEFAULT_KEYS.keys.slots);
+  for (const action of ['forward', 'left', 'reverse', 'right']) {
+    if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
+  }
+  return config;
+}
 
 export const pick = (items, random = Math.random) => items[Math.floor(random() * items.length)];
 export const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
