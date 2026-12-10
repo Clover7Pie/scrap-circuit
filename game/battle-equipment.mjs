@@ -31,14 +31,15 @@ export class BattleEquipment {
       const bit = 1 << index;
       const auto = gun.auto === true && canAutoFire(gun, tuning);
       const held = Boolean(input.fire & bit) || auto;
-      if (spec.form === 'melee') return this.#melee(car, cars, gun, spec, held, auto, tuning);
-      if (spec.form === 'tractor') return this.#tractor(car, cars, gun, spec, held, auto, tuning);
+      if (spec.form === 'melee') return this.#melee(car, cars, gun, spec, held, tuning);
+      if (spec.form === 'tractor') return this.#tractor(car, cars, gun, spec, held, tuning);
       // 新按下可以比按住提早 tapAhead 步。
       const triggered = ((input.press & bit) && gun.cd <= (spec.tapAhead ?? 0)) ||
         (gun.cd === 0 && (auto || (spec.mode === 'auto' && (input.fire & bit))));
       // 自己上一發還在場上就打不出下一發（電漿火球、換位雷射）。
       const waiting = spec.single && this.shots.some(shot => shot.owner === car.id && shot.slot === index);
-      if (triggered && !waiting && (auto || (gun.ammo !== 0 && this.#powered(car, spec.cost)))) this.#fire(car, cars, gun, spec, index, tuning);
+      // 自動發射只讓彈藥無限，用電的照樣要有電。
+      if (triggered && !waiting && (auto || gun.ammo !== 0) && this.#powered(car, spec.cost)) this.#fire(car, cars, gun, spec, index, tuning);
       // 連發打到一半停手超過一組的冷卻時間，下次重新從第一發算起。
       else if (gun.fired && gun.cd === 0 && !(input.fire & bit) && ++gun.idle >= spec.cooldown) gun.fired = 0;
     });
@@ -49,13 +50,13 @@ export class BattleEquipment {
   }
 
   // 近戰光束：按住且有電時伸出，每步耗電並打一次（停頓與無敵期間打不到）；收起後要等 cooldown 步。
-  #melee(car, cars, gun, spec, held, auto, tuning) {
-    if (!held || gun.cd > 0 || !(auto || this.#powered(car, spec.drain))) {
+  #melee(car, cars, gun, spec, held, tuning) {
+    if (!held || gun.cd > 0 || !this.#powered(car, spec.drain)) {
       if (gun.active) Object.assign(gun, { active: false, cd: spec.cooldown });
       return;
     }
     gun.active = true;
-    if (!auto) car.battery -= spec.drain;
+    car.battery -= spec.drain;
     for (const { x, y, angle } of this.#strikeLines(car, gun, spec)) {
       this.#beams.push({ kind: gun.key, x, y, angle, length: spec.reach, color: spec.color });
     }
@@ -94,13 +95,13 @@ export class BattleEquipment {
   }
 
   // 牽引光束：伸到底後，車頭前方 anchor 點處把附近的車（隊友也算）吸過去。
-  #tractor(car, cars, gun, spec, held, auto, tuning) {
-    if (!held || gun.cd > 0 || !(auto || this.#powered(car, spec.drain))) {
+  #tractor(car, cars, gun, spec, held, tuning) {
+    if (!held || gun.cd > 0 || !this.#powered(car, spec.drain)) {
       if (gun.held) Object.assign(gun, { held: 0, cd: this.#powered(car, spec.drain) ? spec.cooldown : spec.emptyCooldown });
       return;
     }
     gun.held = (gun.held ?? 0) + 1;
-    if (!auto) car.battery -= spec.drain;
+    car.battery -= spec.drain;
     const angle = car.angle + (gun.mount === 'rear' ? Math.PI : 0);
     const anchor = { x: car.x + Math.cos(angle) * spec.anchor, y: car.y + Math.sin(angle) * spec.anchor };
     this.#beams.push({ kind: gun.key, x: car.x, y: car.y, angle, length: spec.anchor * Math.min(1, gun.held / spec.extendSteps), color: spec.color });
@@ -154,7 +155,7 @@ export class BattleEquipment {
       if (gun.fired < spec.burst) gun.cd = spec.burstInterval;
       else gun.fired = 0;
     }
-    if (spec.cost && gun.auto !== true) car.battery -= spec.cost;
+    if (spec.cost) car.battery -= spec.cost;
     // 打樁槍沒有彈體：當場往前刺一下。
     if (spec.form === 'stab') {
       if (gun.ammo != null && gun.auto !== true) gun.ammo--;

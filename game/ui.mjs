@@ -316,10 +316,9 @@ export function battleHUD(state, keys, tuning = DEFAULTS) {
     if (!usableWeapon(gun)) return '不可用';
     const wait = gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒';
     const cost = powerCost(gun.key, tuning);
-    // 自動發射中不耗彈也不耗電。
-    if (gun.auto === true) return '∞' + wait;
     if (cost) return own.battery < cost ? '電量不足' : '用電' + wait;
-    return (gun.ammo === null ? '∞' : gun.ammo) + wait;
+    // 自動發射中不耗彈。
+    return (gun.ammo === null || gun.auto === true ? '∞' : gun.ammo) + wait;
   };
   const { batteryMax } = tuning.battle;
   const powered = own.guns.some(gun => gun && usableWeapon(gun) && powerCost(gun.key, tuning));
@@ -367,8 +366,7 @@ function weaponRows(item, modifiers, tuning) {
   rows.push(['冷卻時間', statNumber.format((cooldown || 0) / 60) + ' 秒']);
   const cost = powerCost(item.key, tuning);
   if (cost) {
-    rows.push(['耗電', (spec.drain ? '每步 ' : '每次 ') + statNumber.format(cost) + '（電池上限 ' + statNumber.format(tuning.battle.batteryMax) + '）' +
-      (item.auto === true ? '，自動發射中不耗電' : '')]);
+    rows.push(['耗電', (spec.drain ? '每步 ' : '每次 ') + statNumber.format(cost) + '（電池上限 ' + statNumber.format(tuning.battle.batteryMax) + '）']);
   } else rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
   return rows;
 }

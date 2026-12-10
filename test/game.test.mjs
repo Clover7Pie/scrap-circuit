@@ -4788,7 +4788,7 @@ test('光束武器：攻擊力、冷卻、耗電、彈速、射程、停頓與�
   assert.deepEqual([weapons.plasma.damage, weapons.plasma.cost, weapons.changeLaser.cost, weapons.changeLaser.damage], [2560, 2048, 4096, 0]);
 });
 
-test('光束要有足夠的電才打得出來，每發扣電；自動發射開著時不扣電', () => {
+test('光束要有足夠的電才打得出來，每發扣電；自動發射也一樣', () => {
   for (const [key, [, , cost]] of Object.entries(BEAM_DATA)) {
     const kind = key === 'waveT' ? 'mbt' : 'tkreis';
     const poor = duel(key, 600, { kind, full: false });
@@ -4800,12 +4800,33 @@ test('光束要有足夠的電才打得出來，每發扣電；自動發射開�
     assert.equal(rich.battle.shots.length, key === 'triLaser' ? 3 : 1, key);
     assert.equal(rich.own.battery, 32768 - cost, key + '：耗電');
   }
-  const free = duel('waveLarge', 600, { kind: 'tkreis', full: false });
-  free.own.battery = 0;
-  free.own.guns[1].auto = true;
-  hold(free.battle, 1, false);
-  assert.equal(free.battle.shots.length, 1);
-  assert.equal(free.own.battery, 29, '只有充電');
+  // 自動發射開著：電不夠就先不射，充夠了才射，射出照樣扣電。
+  const auto = duel('waveLarge', 600, { kind: 'tkreis' });
+  auto.own.battery = 32768 - 100;
+  auto.own.guns[1].auto = true;
+  const idleStep = () => { auto.battle.setInput('host', idle); auto.battle.step(); };
+  for (let step = 0; step < 3; step++) idleStep();
+  assert.equal(auto.battle.shots.length, 0, '電量不足');
+  idleStep();
+  assert.equal(auto.battle.shots.length, 1, '充夠了自動射出');
+  assert.equal(auto.own.battery, 0);
+});
+
+test('自動發射：近戰與牽引光束照樣耗電，沒電就收起來', () => {
+  for (const [key, drain] of [['laserSpear', 35], ['laserBlade', 60], ['buzzsaw', 40], ['tractor', 90]]) {
+    const { battle, own } = duel(key, 600, { full: false });
+    own.guns[1].auto = true;
+    battle.setInput('host', idle);
+    battle.step();
+    assert.equal(own.battery, 8192 - drain + 24, key);
+    assert.equal(battle.view().beams.length > 0, true, key + '：伸出');
+    own.battery = 0;
+    for (let step = 0; step < 30; step++) {
+      own.battery = 0;
+      battle.step();
+    }
+    assert.equal(battle.view().beams.length, 0, key + '：沒電收起');
+  }
 });
 
 test('雷射機槍：按住每 16 步一發、四發後停 40 步；連點間隔 6 步、四發後 30 步', () => {
@@ -5026,8 +5047,8 @@ test('多人：換位與牽引之後，房主和隊友看到的車位置一致',
 });
 
 test('畫面：戰鬥面板顯示電量，電量不夠的武器標示出來；提示寫耗電而不是彈藥', () => {
-  // 自動發射中不耗電，關掉才看得到電量不足。
-  const session = mapSession('tkreis', { auto: false });
+  // 自動發射的裝備電不夠時一樣標示。
+  const session = mapSession('tkreis');
   const battle = fight(session);
   const html = battleHUD(session.view('host'), DEFAULT_KEYS.keys.slots);
   assert.match(html, /電池/);
@@ -5037,6 +5058,7 @@ test('畫面：戰鬥面板顯示電量，電量不夠的武器標示出來；�
   const tip = itemTooltip(session.view('host'), { dataset: { tooltip: 'battle-weapon', item: String(id) } });
   assert.match(tip, /耗電/);
   assert.match(tip, /32,768|32768/);
+  assert.doesNotMatch(tip, /不耗電|無限/);
 });
 
 test('光束與近戰武器用原作圖；波導砲與中子光束的砲身疊在車上', async () => {

@@ -466,7 +466,7 @@ export function defaultLoadout(car) {
   return loadout;
 }
 
-// 每件能用的武器都有自動發射開關；開啟時彈藥無限。
+// 每件能用的武器都有自動發射開關；開啟時彈藥無限（用電池的裝備照樣耗電）。
 export function canAutoFire(item, tuning = TUNING) {
   return usableWeapon(item) && tuning.weapons[item.key] !== undefined;
 }
