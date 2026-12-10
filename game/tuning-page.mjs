@@ -12,7 +12,7 @@ root.innerHTML = `<div class="tuning-bar">
     <h1>金手指　調整數值${version ? ` <small class="muted">${version}</small>` : ''}</h1>
     <p class="hint">改了就立即套用到遊戲，戰鬥中也可以。只有單人或房主的遊戲分頁會套用；隊員會收到房主生效的數值。調整存在這個瀏覽器裡，下次開遊戲會沿用；和預設值不同的欄位會標示出來。</p>
     <div class="button-row">
-      <input id="tuning-search" type="search" placeholder="搜尋欄位（例如 buggy、damage）" aria-label="搜尋欄位" autocomplete="off">
+      <input id="tuning-search" type="search" placeholder="搜尋欄位（例如 越野車、攻擊力、damage）" aria-label="搜尋欄位" autocomplete="off">
       <button type="button" data-act="export">匯出 JSON</button>
       <button type="button" data-act="reset-all" class="ghost">還原全部預設值</button>
     </div>
@@ -29,7 +29,7 @@ function applyFilter() {
   for (const group of form.querySelectorAll('.tuning-group')) {
     let shown = 0;
     for (const row of group.querySelectorAll('.tuning-field')) {
-      row.hidden = Boolean(query) && !(row.dataset.path.toLowerCase().includes(query) || group.dataset.group.toLowerCase().includes(query));
+      row.hidden = Boolean(query) && !row.dataset.search.includes(query);
       if (!row.hidden) shown++;
     }
     group.hidden = shown === 0;

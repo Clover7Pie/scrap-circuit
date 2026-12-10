@@ -1,6 +1,9 @@
 // 金手指（調整數值）用的純資料函式：不碰 DOM，遊戲與調整網頁共用，也方便測試。
 // 儲存的是「和預設值不同的部分」（差異）：之後預設值改了，沒被調過的欄位會跟著新預設。
 import { defaultTuning, mergeTuning } from './catalog.mjs';
+import { fieldLabel, groupLabel } from './tuning-labels.mjs';
+
+export { fieldLabel, groupLabel };
 
 export const TUNING_STORE_KEY = 'scrap.tuning';
 export const TUNING_CHANNEL = 'scrap-tuning';
@@ -115,26 +118,30 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
 export const fieldText = value => Array.isArray(value) ? value.join(', ') : String(value);
 
 function fieldRow(field, defaultValue, changed) {
-  const name = escapeHtml(field.path.at(-1));
+  const label = fieldLabel(field.path);
+  const parents = field.path.slice(0, -1);
   const path = escapeHtml(field.id);
+  // 搜尋同時比對中文名稱、中文分組與英文代號。
+  const search = escapeHtml([groupLabel(parents), label, parents.join(' › '), field.id].join(' ').toLowerCase());
   const common = `id="t-${path}" data-path="${path}" data-type="${field.type}"`;
   const control = field.type === 'boolean'
     ? `<input type="checkbox" ${common}${field.value ? ' checked' : ''}>`
     : `<input type="${field.type === 'number' ? 'number" step="any' : 'text'}" ${common} value="${escapeHtml(fieldText(field.value))}">`;
-  return `<div class="tuning-field${changed ? ' changed' : ''}" data-path="${path}"><label for="t-${path}">${name}</label>${control}` +
+  return `<div class="tuning-field${changed ? ' changed' : ''}" data-path="${path}" data-search="${search}">` +
+    `<label for="t-${path}">${escapeHtml(label)}<small>${escapeHtml(field.path.at(-1))}</small></label>${control}` +
     `<span class="tuning-default">預設 ${escapeHtml(fieldText(defaultValue))}</span>` +
     `<button type="button" data-act="reset-field" data-path="${path}" title="還原這個欄位的預設值"${changed ? '' : ' hidden'}>還原</button></div>`;
 }
 
-// 金手指表單：數值表裡的每個欄位一列，依巢狀路徑分組；和預設值不同的欄位加上 changed。
+// 金手指表單：數值表裡的每個欄位一列，依巢狀路徑分組、以中文名稱顯示；和預設值不同的欄位加上 changed。
 export function tuningFormHtml(diff, defaults = defaultTuning()) {
   const effective = effectiveTuning(diff, defaults);
   const groups = new Map();
   for (const field of tuningFields(defaults)) {
-    const group = field.path.slice(0, -1).join(' › ') || '（最上層）';
+    const group = field.path.slice(0, -1).join(' › ');
     const current = { ...field, value: getPath(effective, field.path) };
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push(fieldRow(current, field.value, !sameValue(current.value, field.value)));
+    if (!groups.has(group)) groups.set(group, { title: groupLabel(field.path.slice(0, -1)), rows: [] });
+    groups.get(group).rows.push(fieldRow(current, field.value, !sameValue(current.value, field.value)));
   }
-  return [...groups].map(([group, rows]) => `<section class="tuning-group" data-group="${escapeHtml(group)}"><h2>${escapeHtml(group)}</h2>${rows.join('')}</section>`).join('');
+  return [...groups].map(([group, { title, rows }]) => `<section class="tuning-group"><h2>${escapeHtml(title)} <small>${escapeHtml(group)}</small></h2>${rows.join('')}</section>`).join('');
 }

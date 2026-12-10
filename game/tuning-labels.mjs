@@ -1,0 +1,62 @@
+// 金手指網頁用的中文名稱：數值表的鍵名 → 畫面上顯示的文字。沒登記到的鍵照樣顯示英文代號。
+// 在數值表加新欄位時，在這裡補一行（測試會檢查目前的欄位都有中文名稱）。
+import { CARS, WEAPONS } from './catalog.mjs';
+
+// cars.<車>.<這裡的鍵>：每台車共用。
+const CAR_FIELDS = {
+  hp: '血量上限', front: '前排容量（格）', rear: '後排容量（格）', weight: '車體重量',
+  'armor.front': '前裝甲', 'armor.rear': '後裝甲',
+  'hit.size': '碰撞區大小係數', 'hit.scale': '碰撞區縮放係數',
+  'hit.frontRadius': '前碰撞圓半徑', 'hit.rearRadius': '後碰撞圓半徑',
+  'hit.frontOffset': '前碰撞圓位置（負值偏車頭）', 'hit.rearOffset': '後碰撞圓位置（負值偏車頭）',
+  maxSpeed: '前進極速', reverseSpeed: '倒車極速', accel: '前進加速力', reverseAccel: '倒車加速力',
+  brake: '煞車力', coast: '放開油門的減速力', topTaperRange: '接近極速的緩加速範圍', topTaperFactor: '緩加速倍率',
+  'steer.amount': '轉向量', 'steer.low': '打滑速度以下的轉向速度', 'steer.high': '超過打滑速度的轉向速度',
+  'steer.throttle': '前進時的轉向與抓地倍率', 'steer.reverse': '倒車時的轉向與抓地倍率', 'steer.minSpeed': '最低可轉向速度',
+  'grip.base': '抓地力（每步追車頭幾度）', 'grip.lossSpeed': '開始打滑的速度', 'grip.lossStep': '每超過多少速度抓地少 1 度',
+  'grip.wall': '撞牆時行進方向轉回幾度',
+  refSpeed: '撞擊與擊退的基準速度', ramPower: '衝撞力',
+};
+
+// weapons.<武器>.<這裡的鍵>：每把武器共用。
+const WEAPON_FIELDS = {
+  size: '佔用格數', weight: '重量', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
+  speed: '彈速（每秒距離）', flight: '直飛距離（之後畫成落下）', range: '射程', shotRadius: '子彈半徑', color: '子彈顏色',
+  mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
+};
+
+// 其他欄位用完整路徑。
+const OTHER_FIELDS = {
+  'enemy.color': '敵車顏色', 'enemy.fireAngle': '開火角度（度）', 'enemy.chargeDistance': '對準時超過這距離就衝過去',
+  'enemy.keepDistance': '超過這距離就靠近', 'enemy.fireRange': '最遠開火距離', 'enemy.firstShot': '開場首次開火延遲（秒）',
+  'enemy.turnSlowAngle': '要轉超過幾度時放慢', 'enemy.turnSlowThrottle': '大角度轉向時的油門',
+  'battle.startDelay': '開戰前等待（秒）', 'battle.shieldDamageFactor': '護罩中受傷倍率', 'battle.reviveRadius': '救援距離',
+  'battle.reviveSeconds': '救援所需時間（秒）', 'battle.reviveHpFraction': '救起後血量比例', 'battle.reviveShield': '救起後護罩時間（秒）',
+  'battle.wallSlowdown': '撞牆後保留的速度比例', 'battle.ramStopDivisor': '撞車停頓除數（越大停越短）',
+  'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
+  'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
+  'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
+  'economy.ammoPackRounds': '每包通用彈藥發數', 'economy.ammoRewardPacks': '獎勵給幾包彈藥',
+  'economy.postBattleHealFraction': '戰後回血比例', 'economy.postBattleMinHpFraction': '戰後血量保底比例',
+  'economy.campRepairFraction': '據點維修回血比例',
+};
+
+const GROUPS = {
+  cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾',
+  enemy: '電腦敵車', battle: '戰鬥規則', economy: '補給與回復',
+};
+const NAMED = { cars: CARS, weapons: WEAPONS };
+const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
+
+export function fieldLabel(path) {
+  const [section] = path;
+  const shared = section === 'cars' ? CAR_FIELDS : section === 'weapons' ? WEAPON_FIELDS : null;
+  const label = shared ? own(shared, path.slice(2).join('.')) : own(OTHER_FIELDS, path.join('.'));
+  return label ?? path.at(-1);
+}
+
+// 分組標題；車與武器那一層用遊戲裡的名稱。
+export function groupLabel(path) {
+  if (!path.length) return '（最上層）';
+  return path.map((key, depth) => (depth === 1 && NAMED[path[0]] ? own(NAMED[path[0]], key)?.name : own(GROUPS, key)) ?? key).join(' › ');
+}

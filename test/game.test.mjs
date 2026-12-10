@@ -3252,6 +3252,38 @@ test('金手指畫面：表單包含每個欄位，改過的欄位有標示並�
   assert.match(tuningFormHtml({}, table), /data-path="extras\.flag"/);
 });
 
+test('金手指畫面：目前的每個欄位與分組都有中文名稱，英文代號以小字保留', async () => {
+  const { fieldLabel, groupLabel, tuningFields, tuningFormHtml } = await tuningData();
+  const defaults = defaultTuning();
+  const chinese = /[一-鿿]/;
+  for (const field of tuningFields(defaults)) {
+    assert.match(fieldLabel(field.path), chinese, field.id);
+    assert.match(groupLabel(field.path.slice(0, -1)), chinese, field.id);
+  }
+  assert.equal(groupLabel(['cars', 'buggy', 'armor']), '車 › 越野車 › 裝甲');
+  assert.equal(groupLabel(['weapons', 'vulcan']), '武器 › 30mm 火神砲');
+  // 同一個英文代號在不同位置意思不同。
+  assert.notEqual(fieldLabel(['cars', 'buggy', 'front']), fieldLabel(['cars', 'buggy', 'armor', 'front']));
+  const html = tuningFormHtml({}, defaults);
+  assert.match(html, /<h2>車 › 越野車 › 裝甲 <small>cars › buggy › armor<\/small><\/h2>/);
+  assert.match(html, /<label for="t-cars\.buggy\.maxSpeed">[^<]*極速[^<]*<small>maxSpeed<\/small><\/label>/);
+  // 搜尋用的文字同時包含中文名稱、中文分組與英文路徑。
+  const search = html.match(/data-path="cars\.buggy\.armor\.front" data-search="([^"]*)"/)[1];
+  for (const word of ['前', '裝甲', '越野車', 'cars.buggy.armor.front']) assert.ok(search.includes(word), word);
+});
+
+test('金手指畫面：還沒登記中文名稱的新欄位照樣顯示英文代號', async () => {
+  const { fieldLabel, groupLabel, tuningFormHtml } = await tuningData();
+  const table = defaultTuning();
+  table.cars.buggy.armor.side = 80;
+  table.extras = { nested: { flag: true } };
+  assert.equal(fieldLabel(['cars', 'buggy', 'armor', 'side']), 'side');
+  assert.equal(fieldLabel(['extras', 'nested', 'flag']), 'flag');
+  assert.equal(groupLabel(['extras', 'nested']), 'extras › nested');
+  assert.equal(fieldLabel(['extras', 'constructor']), 'constructor');
+  assert.match(tuningFormHtml({}, table), /data-path="extras\.nested\.flag"/);
+});
+
 test('金手指畫面：欄位名稱與預設值裡的特殊字元會被跳脫', async () => {
   const { tuningFormHtml } = await tuningData();
   const table = defaultTuning();
