@@ -4814,7 +4814,9 @@ test('光束要有足夠的電才打得出來，每發扣電；自動發射也�
 
 test('自動發射：近戰與牽引光束照樣耗電，沒電就收起來', () => {
   for (const [key, drain] of [['laserSpear', 35], ['laserBlade', 60], ['buzzsaw', 40], ['tractor', 90]]) {
-    const { battle, own } = duel(key, 600, { full: false });
+    // 近戰要敵人搆得到才伸出，牽引光束一直開著。
+    // 電鋸的兩片在左右兩側 45 的地方。
+    const { battle, own } = duel(key, key === 'tractor' ? 600 : 50, { full: false, side: key === 'buzzsaw' ? 45 : 0 });
     own.guns[1].auto = true;
     battle.setInput('host', idle);
     battle.step();
@@ -5121,4 +5123,34 @@ test('電鋸：側邊的鋸片和車身之間隔著牆時，打不到牆另一�
   battle.blocked = (x, y) => y > wall && y < wall + 6;
   hold(battle, 5);
   assert.equal(lostOf(dummy), 0);
+});
+
+test('自動發射的近戰武器：敵人搆得到才伸出，搆不到不耗電也不耗彈；自己按住則照樣伸出', () => {
+  for (const key of ['laserSpear', 'laserBlade', 'buzzsaw', 'pilebunker']) {
+    const reach = defaultTuning().weapons[key].reach;
+    const room = (gap, patch) => {
+      const made = duel(key, gap, { full: false, side: key === 'buzzsaw' ? 45 : 0 });
+      made.own.guns[1].auto = true;
+      patch?.(made);
+      made.battle.setInput('host', idle);
+      made.battle.step();
+      return made;
+    };
+    const struck = ({ battle, own, dummy }) => key === 'pilebunker' ? battle.view().effects.some(effect => effect.kind === 'stab') :
+      battle.view().beams.length > 0 && own.battery < 8192 + 24;
+    const near = room(50);
+    assert.ok(struck(near), key + '：搆得到');
+    assert.ok(lostOf(near.dummy) > 0, key + '：打到');
+    for (const [label, made] of [
+      ['太遠', room(reach + 100)],
+      ['在背後', room(-70)],
+      ['隔著牆', room(70, ({ battle, own }) => { battle.blocked = x => x > own.x + 28 && x < own.x + 32; })],
+    ]) {
+      assert.ok(!struck(made), `${key}：${label}`);
+      assert.equal(lostOf(made.dummy), 0, `${key}：${label}`);
+    }
+    const far = room(600);
+    hold(far.battle, 1);
+    assert.ok(struck(far), key + '：自己按住');
+  }
 });

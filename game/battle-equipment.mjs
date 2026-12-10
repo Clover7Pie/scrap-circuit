@@ -30,12 +30,14 @@ export class BattleEquipment {
       const spec = tuning.weapons[gun.key];
       const bit = 1 << index;
       const auto = gun.auto === true && canAutoFire(gun, tuning);
-      const held = Boolean(input.fire & bit) || auto;
+      // 自動的近戰武器等敵人搆得到才出手，不對著空氣耗電。
+      const autoNow = auto && (!['melee', 'stab'].includes(spec.form) || this.#inReach(car, cars, gun, spec));
+      const held = Boolean(input.fire & bit) || autoNow;
       if (spec.form === 'melee') return this.#melee(car, cars, gun, spec, held, tuning);
       if (spec.form === 'tractor') return this.#tractor(car, cars, gun, spec, held, tuning);
       // 新按下可以比按住提早 tapAhead 步。
       const triggered = ((input.press & bit) && gun.cd <= (spec.tapAhead ?? 0)) ||
-        (gun.cd === 0 && (auto || (spec.mode === 'auto' && (input.fire & bit))));
+        (gun.cd === 0 && (autoNow || (spec.mode === 'auto' && (input.fire & bit))));
       // 自己上一發還在場上就打不出下一發（電漿火球、換位雷射）。
       const waiting = spec.single && this.shots.some(shot => shot.owner === car.id && shot.slot === index);
       // 自動發射只讓彈藥無限，用電的照樣要有電。
@@ -73,25 +75,35 @@ export class BattleEquipment {
   // 打擊線上碰得到的每一台車打一次；牆後面打不到。
   #strikeAhead(car, cars, gun, spec, tuning) {
     const attack = { ...spec, damage: weaponStats(gun, car, tuning).damage };
-    // 偏到車身旁邊的鋸片，和車身之間隔著牆就打不出去。
-    const lines = this.#strikeLines(car, gun, spec).filter(line => !this.#wallBetween(car, line));
     for (const other of cars) {
       if (other === car || other.hp <= 0 || other.removed) continue;
-      let side = null;
-      for (const line of lines) {
-        for (let reach = SHOT_PITCH * 10; ; reach += SHOT_PITCH) {
-          const at = Math.min(reach, spec.reach);
-          const x = line.x + Math.cos(line.angle) * at;
-          const y = line.y + Math.sin(line.angle) * at;
-          if (this.#world.blocked(x, y)) break;
-          const touched = this.#world.touch(other, x, y, spec.shotRadius);
-          if (touched === 'rear') side = 'rear';
-          else side ??= touched;
-          if (at === spec.reach) break;
-        }
-      }
+      const side = this.#reachedSide(car, other, gun, spec);
       if (side) this.#world.strike(other, attack, side, car);
     }
+  }
+
+  // 打擊線碰到 other 的哪一面（'front'／'rear'），碰不到是 null。
+  #reachedSide(car, other, gun, spec) {
+    let side = null;
+    for (const line of this.#strikeLines(car, gun, spec)) {
+      // 偏到車身旁邊的鋸片，和車身之間隔著牆就打不出去。
+      if (this.#wallBetween(car, line)) continue;
+      for (let reach = SHOT_PITCH * 10; ; reach += SHOT_PITCH) {
+        const at = Math.min(reach, spec.reach);
+        const x = line.x + Math.cos(line.angle) * at;
+        const y = line.y + Math.sin(line.angle) * at;
+        if (this.#world.blocked(x, y)) break;
+        const touched = this.#world.touch(other, x, y, spec.shotRadius);
+        if (touched === 'rear') side = 'rear';
+        else side ??= touched;
+        if (at === spec.reach) break;
+      }
+    }
+    return side;
+  }
+
+  #inReach(car, cars, gun, spec) {
+    return cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && this.#reachedSide(car, other, gun, spec));
   }
 
   // 牽引光束：伸到底後，車頭前方 anchor 點處把附近的車（隊友也算）吸過去。
