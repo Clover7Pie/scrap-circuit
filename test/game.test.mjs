@@ -4313,6 +4313,39 @@ const shotSteps = (battle, steps, press) => {
 const DEG1 = Math.PI / 180;
 const idle = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
 
+test('受擊停頓時按主砲不扣彈，恢復後不會補射', () => {
+  const players = players4().slice(0, 2);
+  players[0].slots = [null, { id: 1, key: 'ap88', level: 1, mount: 'main', auto: false }, null, null, null, null];
+  players[1].slots = [null, { id: 2, key: 'vulcan', level: 1, mount: 'front', auto: false }, null, null, null, null];
+  const tuning = { weapons: { vulcan: { hitStop: 3, knockSteps: 0 } } };
+  const battle = new Battle(players, 1, 'test', 0, seeded(9), tuning, 'stadium');
+  const { spawn } = battle.arena;
+  const [own, teammate] = battle.cars;
+  place(own, spawn.x, spawn.y, 0);
+  place(teammate, spawn.x + 120, spawn.y, Math.PI);
+  for (const car of battle.view().cars) if (car.team === 1) battle.remove(car.id);
+  const player = () => battle.view().cars.find(car => car.id === own.id);
+  const shells = () => battle.view().shots.filter(shot => shot.key === 'ap88');
+
+  battle.setInput(teammate.id, press);
+  for (let step = 0; step < 20 && !player().stun; step++) battle.step();
+  assert.equal(player().stun, 1, '隊友的火神砲須先讓玩家停頓');
+  const ammo = player().guns[1].ammo;
+
+  battle.setInput(own.id, press);
+  for (let step = 0; step < 4; step++) {
+    battle.step();
+    assert.equal(player().guns[1].ammo, ammo);
+    assert.equal(shells().length, 0);
+  }
+  assert.equal(player().stun, 0, '玩家已恢復操作');
+
+  battle.setInput(own.id, press);
+  battle.step();
+  assert.equal(player().guns[1].ammo, ammo - 1);
+  assert.equal(shells().length, 1);
+});
+
 test('實彈與砲彈：攻擊力、冷卻、彈數、彈速、射程、停頓與擊退照攻略資料', () => {
   const { weapons } = defaultTuning();
   for (const [key, [damage, cooldown, ammo, speed, range, hitStop, knockSteps, knockForce]] of Object.entries(SHELL_DATA)) {
