@@ -172,6 +172,55 @@ export const SPRITES = {
     colors: 6,
     offsets: [[-24, -39], [-28, -37], [-22, -32], [-26, -35], [-24, -26], [-26, -26], [-27, -23], [-25, -28], [-21, -24], [-23, -22], [-23, -22], [-21, -25], [-22, -23], [-25, -22], [-22, -23], [-28, -29], [-26, -30], [-28, -29], [-26, -23], [-23, -22], [-26, -23], [-35, -25], [-33, -22], [-33, -22], [-34, -24], [-39, -28], [-37, -23], [-30, -26], [-24, -26], [-22, -35], [-26, -32], [-28, -37]],
   },
+  albatrossEx: {
+    image: new URL('./albatrossEx.png', import.meta.url).href,
+    cell: { width: 112, height: 120 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-21, -39], [-24, -42], [-41, -40], [-54, -36], [-59, -38], [-71, -34], [-79, -33], [-82, -32], [-81, -45], [-73, -58], [-66, -72], [-65, -74], [-50, -83], [-41, -90], [-26, -99], [-22, -101], [-15, -99], [-18, -101], [-22, -99], [-23, -90], [-30, -83], [-31, -74], [-30, -72], [-31, -58], [-31, -45], [-30, -32], [-33, -33], [-25, -34], [-29, -38], [-26, -36], [-23, -40], [-16, -42]],
+  },
+  clusterA: {
+    image: new URL('./clusterA.png', import.meta.url).href,
+    cell: { width: 128, height: 136 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-17, -45], [-34, -44], [-55, -44], [-66, -41], [-79, -38], [-87, -34], [-80, -26], [-81, -42], [-89, -59], [-84, -74], [-71, -87], [-65, -89], [-51, -101], [-34, -103], [-24, -109], [-10, -112], [-8, -106], [-11, -107], [-21, -102], [-25, -101], [-29, -90], [-37, -77], [-36, -66], [-40, -52], [-35, -42], [-35, -23], [-32, -26], [-31, -33], [-29, -40], [-24, -38], [-17, -47], [-11, -46]],
+  },
+  clusterB: {
+    image: new URL('./clusterB.png', import.meta.url).href,
+    cell: { width: 128, height: 144 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-25, -45], [-46, -45], [-61, -43], [-70, -43], [-83, -39], [-88, -36], [-88, -35], [-88, -52], [-88, -62], [-86, -78], [-86, -83], [-79, -93], [-71, -104], [-56, -103], [-45, -113], [-36, -114], [-17, -112], [-20, -114], [-27, -113], [-32, -103], [-33, -104], [-33, -93], [-34, -83], [-34, -78], [-40, -62], [-40, -52], [-40, -35], [-32, -36], [-29, -39], [-26, -43], [-19, -43], [-18, -45]],
+  },
+  parachute: {
+    image: new URL('./parachute.png', import.meta.url).href,
+    cell: { width: 56, height: 72 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-11, -49], [-15, -50], [-12, -50], [-16, -48], [-18, -44], [-26, -43], [-22, -37], [-26, -35], [-25, -30], [-23, -27], [-18, -19], [-19, -16], [-24, -15], [-21, -21], [-22, -18], [-24, -18], [-24, -17], [-28, -19], [-27, -16], [-27, -19], [-30, -24], [-28, -20], [-31, -21], [-35, -24], [-32, -25], [-34, -34], [-31, -35], [-33, -38], [-26, -42], [-21, -46], [-17, -49], [-14, -53]],
+  },
+  gorgon: {
+    image: new URL('./gorgon.png', import.meta.url).href,
+    cell: { width: 56, height: 64 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-16, -50], [-20, -51], [-15, -52], [-13, -45], [-17, -46], [-14, -44], [-13, -35], [-20, -33], [-13, -25], [-19, -26], [-16, -18], [-13, -21], [-20, -21], [-19, -18], [-20, -21], [-16, -20], [-21, -18], [-16, -20], [-20, -21], [-29, -18], [-36, -21], [-35, -21], [-40, -18], [-37, -26], [-35, -25], [-36, -33], [-35, -35], [-34, -44], [-31, -46], [-27, -45], [-25, -52], [-20, -51]],
+  },
+  clusterT: {
+    image: new URL('./clusterT.png', import.meta.url).href,
+    cell: { width: 64, height: 56 },
+    directions: 32,
+    colors: 6,
+    offsets: [[-23, -37], [-21, -37], [-23, -35], [-22, -32], [-26, -27], [-27, -29], [-22, -24], [-28, -25], [-24, -27], [-25, -23], [-28, -21], [-25, -26], [-26, -22], [-25, -22], [-28, -29], [-22, -24], [-22, -28], [-26, -24], [-20, -29], [-23, -22], [-30, -22], [-31, -26], [-36, -21], [-39, -23], [-32, -27], [-36, -25], [-34, -24], [-29, -29], [-30, -27], [-26, -32], [-25, -35], [-27, -37]],
+  },
+  godbird: {
+    image: new URL('./godbird.png', import.meta.url).href,
+    cell: { width: 80, height: 88 },
+    directions: 32,
+    colors: 6,
+    offsets: [[-24, -68], [-28, -67], [-24, -62], [-24, -65], [-26, -59], [-28, -56], [-23, -49], [-25, -40], [-24, -28], [-24, -21], [-21, -23], [-21, -24], [-26, -26], [-26, -26], [-27, -27], [-22, -28], [-24, -30], [-26, -28], [-29, -27], [-38, -26], [-38, -26], [-51, -24], [-51, -23], [-56, -21], [-56, -28], [-55, -40], [-49, -49], [-44, -56], [-38, -59], [-32, -65], [-24, -62], [-28, -67]],
+  },
   vulcan: {
     image: new URL('./vulcan.png', import.meta.url).href,
     width: 14,
@@ -257,6 +306,46 @@ export const SPRITES = {
     width: 46,
     height: 96,
   },
+  firebirdShot: {
+    image: new URL('./firebirdShot.png', import.meta.url).href,
+    width: 16,
+    height: 63,
+  },
+  seagullShot: {
+    image: new URL('./seagullShot.png', import.meta.url).href,
+    width: 16,
+    height: 63,
+  },
+  albatrossShot: {
+    image: new URL('./albatrossShot.png', import.meta.url).href,
+    width: 16,
+    height: 63,
+  },
+  albatrossExShot: {
+    image: new URL('./albatrossExShot.png', import.meta.url).href,
+    width: 16,
+    height: 63,
+  },
+  clusterAShot: {
+    image: new URL('./clusterAShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
+  clusterBShot: {
+    image: new URL('./clusterBShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
+  gorgonShot: {
+    image: new URL('./gorgonShot.png', import.meta.url).href,
+    width: 24,
+    height: 30,
+  },
+  clusterTShot: {
+    image: new URL('./clusterTShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
   blast0air: {
     image: new URL('./blast0air.png', import.meta.url).href,
     width: 46,
@@ -286,5 +375,25 @@ export const SPRITES = {
     image: new URL('./blast2ground.png', import.meta.url).href,
     width: 80,
     height: 72,
+  },
+  parachuteShot: {
+    image: new URL('./parachuteShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
+  parachuteDrop: {
+    image: new URL('./parachuteDrop.png', import.meta.url).href,
+    width: 32,
+    height: 37,
+  },
+  godbirdShot: {
+    image: new URL('./godbirdShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
+  godbirdDrop: {
+    image: new URL('./godbirdDrop.png', import.meta.url).href,
+    width: 20,
+    height: 23,
   },
 };

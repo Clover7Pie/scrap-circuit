@@ -35,7 +35,13 @@ const WEAPON_FIELDS = {
   form: '武器形式', cost: '每次發射耗電', drain: '伸出時每步耗電', tapAhead: '連點可提早幾步', pierce: '貫穿（true＝穿過車輛）', single: '場上只能有一發',
   reach: '伸出長度', gap: '左右兩片離車身中心的距離', extendSteps: '伸到底要幾步', anchor: '吸引點在車前的距離', pullRadius: '吸引範圍半徑', pullForce: '吸引力',
   emptyCooldown: '沒電收起後要等幾步', decay: '每步速度倍率', minSpeed: '最低彈速', life: '存在步數',
-  slowSteps: '減速持續步數', slowRandom: '減速步數的亂數上限', slowFactor: '減速時的極速倍率', turn: '追蹤時每步最多轉幾度', stopSteps: '換位前停住幾步',
+  slowSteps: '減速持續步數', slowRandom: '減速步數的亂數上限', slowFactor: '減速時的極速倍率', turn: '追蹤時每次最多轉幾度', stopSteps: '換位前停住幾步',
+  accel: '每步增加的彈速', topSpeed: '最高彈速', turnEvery: '每幾步轉一次', cone: '鎖定範圍（左右各幾度）',
+  split: '母彈飛幾步後分裂', spreadAngles: '子彈頭展開角度', childSpeed: '子彈頭初速', childLife: '子彈頭飛行步數',
+  height: '射出高度', rise: '往上的初速', gravity: '重力', delay: '落地後幾步爆炸', bigRadius: '第一次爆炸半徑', ringRadius: '後續爆炸半徑',
+  rings: '後續爆炸三圈的距離', ringGap: '後續爆炸間隔（步）', carries: '空中放出的子彈（chute／bird）', climb: '升到頂要幾步', apex: '最高高度',
+  dropSpeed: '放出子彈的初速', decel: '每步減少的彈速', fall: '每步下降高度', fallRandom: '下降高度的亂數上限', scatter: '散開步數',
+  orbit: '繞圈每步幾度', diveGap: '俯衝間隔（步）', diveReach: '俯衝鎖定距離',
 };
 
 // blasts.<等級>.<這裡的鍵>

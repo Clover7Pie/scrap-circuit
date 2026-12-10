@@ -168,18 +168,22 @@ const SHOT_SCALE = { waveMid: 1.75, waveLarge: 3, waveT: 3 };
 
 // 光束用自己的圖，主砲打出砲彈（圖都朝上，轉到飛行方向），機槍與霰彈打出子彈。
 function drawShot(context, shot) {
-  const own = `${shot.key}Shot`;
+  // 空中放出的降落傘炸彈與子彈頭有自己的圖。
+  const own = `${shot.key}${shot.form === 'chute' || shot.form === 'bird' ? 'Drop' : 'Shot'}`;
   const name = SPRITES[own] ? own : SPRITES[shot.key]?.cell ? 'shell' : 'vulcan';
+  // 在空中的畫高一點，地面上的影子才是它實際的位置。
+  const lift = (shot.height ?? 0) / 2;
+  if (lift > 0) circle(context, shot.x, shot.y, 4, '#0006');
   const image = sprite(name);
-  if (!image) return circle(context, shot.x, shot.y, 3, shot.color);
+  if (!image) return circle(context, shot.x, shot.y - lift, 3, shot.color);
   const bullet = name === 'vulcan';
   const zoom = bullet ? 1 : OBJECT_ZOOM * (SHOT_SCALE[shot.key] ?? 1);
   const width = SPRITES[name].width * zoom;
   const height = SPRITES[name].height * zoom;
   context.save();
   context.globalAlpha = shot.drop ? .55 : 1;
-  context.translate(shot.x, shot.y);
-  if (!bullet) context.rotate(shot.angle + Math.PI / 2);
+  context.translate(shot.x, shot.y - lift);
+  if (!bullet && shot.form !== 'chute') context.rotate(shot.angle + Math.PI / 2);
   context.drawImage(image, -width / 2, -height / 2, width, height);
   context.restore();
 }
@@ -215,8 +219,8 @@ function drawBlast(context, effect) {
   const name = `blast${BLAST_ART[effect.level]}${effect.air ? 'air' : 'ground'}`;
   const image = sprite(name);
   if (!image) return circle(context, effect.x, effect.y, effect.size, effect.color);
-  const width = SPRITES[name].width * OBJECT_ZOOM;
-  const height = SPRITES[name].height * OBJECT_ZOOM;
+  const width = SPRITES[name].width * OBJECT_ZOOM * (effect.zoom ?? 1);
+  const height = SPRITES[name].height * OBJECT_ZOOM * (effect.zoom ?? 1);
   context.drawImage(image, effect.x - width / 2, effect.y - height / 2, width, height);
 }
 

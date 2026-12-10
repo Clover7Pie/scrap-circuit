@@ -20,6 +20,18 @@ const WAVE_LARGE = { ...WAVE, damage: 10752, cooldown: 120, cost: 32768, speed: 
 // gap 有給時左右各一片；cooldown 是收起來之後多久才能再伸出。
 const MELEE = { form: 'melee', color: '#ff8c8c' };
 
+// 追蹤飛彈與多彈頭。原作的速度值 ÷ 256 ＝ 每步移動的像素，換成每秒距離是 × 60 ÷ 256；accel 是每步增加的彈速。
+// 彈體打中車扣 768（實彈），再照爆炸等級爆炸；blastSteps 讓直接打中時爆風扣兩次（原作量到的追蹤飛彈是三段傷害）。
+const WARHEAD = { damage: 768, hitStop: 2, invuln: 0, knockSteps: 6, knockForce: 32, shotRadius: 5, color: '#ffd9a0' };
+const HOMING = { ...WARHEAD, accel: 20.625, topSpeed: 303.75, turnEvery: 4, blastSteps: 16 };
+// form 'missile' 每 turnEvery 步找一次車頭左右 cone 度內最近的敵車，最多轉 turn 度；飛 life 步後爆炸。
+const FIREBIRD = { ...HOMING, form: 'missile', speed: 127.5, life: 60, turn: 11, cone: 100, cooldown: 60, blast: 'small' };
+const ALBATROSS = { ...HOMING, form: 'missile', speed: 120, accel: 15, life: 60, turn: 10, cone: 80, cooldown: 60, blast: 'medium' };
+// form 'cluster' 母彈直飛 split 步後，朝 spreadAngles 的方向分成追蹤的子彈頭。
+const CLUSTER = { ...HOMING, form: 'cluster', split: 38, childSpeed: 248, turn: 10, cooldown: 30, spreadAngles: [-60, 0, 60] };
+// form 'rocket' 升 climb 步到 apex 高，放出 carries 指定的 4 顆子彈（chute 降落傘炸彈、bird 神鳥的子彈頭）。
+const ROCKET = { ...WARHEAD, form: 'rocket', climb: 31, apex: 98 };
+
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
 // 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
@@ -170,8 +182,9 @@ const TUNING = {
       size: 2, weight: 8, damage: 896, cooldown: 25, pellets: 3, spread: 12, ammo: 150, speed: 675, flight: 130, range: 186, shotRadius: 2,
       color: '#ffd9a0', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
-    firebird: { size: 2, weight: 10, ammo: 16 },
-    seagull: { size: 2, weight: 9, ammo: 12 },
+    firebird: { size: 2, weight: 10, ammo: 16, ...FIREBIRD },
+    // 手動導引：form 'guided' 不找目標，跟著發射者的車頭轉，每步最多轉 turn 度。
+    seagull: { size: 2, weight: 9, ammo: 12, ...WARHEAD, form: 'guided', speed: 150, accel: 5.625, topSpeed: 303.75, life: 100, turn: 4, cooldown: 100, blast: 'small' },
     remoteBomb: { size: 2, weight: 4, ammo: 15 },
     homingMine: { size: 2, weight: 5, ammo: 10 },
     waveSmall: { size: 2, weight: 8, ...WAVE, damage: 6912, cooldown: 60, cost: 16384, speed: 503, range: 387, shotRadius: 12, knockSteps: 13, knockForce: 992 },
@@ -187,29 +200,42 @@ const TUNING = {
     // 換位雷射：每步最多轉 turn 度追最近的敵車，打中後兩車停 stopSteps 步再互換位置。
     changeLaser: { size: 2, weight: 6, form: 'swap', damage: 0, cooldown: 1, cost: 4096, speed: 435, flight: 320, range: 320, shotRadius: 16, turn: 2, stopSteps: 30, single: true, color: '#9ff6ff' },
     laserBlade: { size: 2, weight: 3, ...MELEE, damage: 960, drain: 60, cooldown: 8, reach: 102, shotRadius: 9, hitStop: 5, invuln: 6, knockSteps: 14, knockForce: 1024 },
-    albatross: { size: 3, weight: 13, ammo: 24 },
+    albatross: { size: 3, weight: 13, ammo: 24, ...ALBATROSS },
     ap88: { size: 1, weight: 8, ...AP_SMALL, damage: 2304, cooldown: 30, ammo: 20, speed: 1200, flight: 284, range: 284, muzzle: 11776 },
     he88: { size: 1, weight: 9, ...HE, cooldown: 50, ammo: 15, speed: 1020, flight: 238, range: 238, muzzle: 11776, blast: 'small' },
-    albatrossEx: { size: 1, weight: 13, ammo: 16 },
-    clusterA: { size: 1, weight: 14, ammo: 4 },
+    albatrossEx: { size: 1, weight: 13, ammo: 16, ...ALBATROSS, muzzle: 11776 },
+    clusterA: { size: 1, weight: 14, ammo: 4, ...CLUSTER, speed: 285, childLife: 40, cone: 100, blast: 'small', muzzle: 11776 },
     neutron: { size: 1, weight: 6, ...BEAM, pierce: true, damage: 4608, cooldown: 30, cost: 4096, speed: 120, range: 386, muzzle: 11776, color: '#b8ff9a', hitStop: 7, knockSteps: 11, knockForce: 896 },
     ap105: { size: 2, weight: 10, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
     he105: { size: 2, weight: 13, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
-    clusterB: { size: 2, weight: 26, ammo: 8 },
+    clusterB: { size: 2, weight: 26, ammo: 8, ...CLUSTER, speed: 282.65625, childLife: 50, cone: 95, blast: 'medium', muzzle: 11520 },
     blackhole: { size: 2, weight: 14, ammo: 2 },
     waveMid: { size: 2, weight: 10, ...WAVE, damage: 8448, cooldown: 90, cost: 24576, speed: 503, flight: 580, range: 647, shotRadius: 21, muzzle: 11520, knockSteps: 16, knockForce: 1088 },
     ap125: { size: 3, weight: 17, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
     he125: { size: 3, weight: 20, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
-    parachute: { size: 3, weight: 23, ammo: 10 },
-    gorgon: { size: 3, weight: 22, ammo: 1 },
+    // 降落傘炸彈：4 顆往外飄（每步減速 decel 到 minSpeed），每步下降 fall 加最多 fallRandom；再按一次引爆一顆。
+    parachute: {
+      size: 3, weight: 23, ammo: 10, ...ROCKET, carries: 'chute', damage: 0, speed: 210, cooldown: 10, dropSpeed: 203, decel: 3.984375, minSpeed: 13,
+      fall: .94, fallRandom: .24, blast: 'large', blastSteps: 12, muzzle: 13056,
+    },
+    // 戈爾貢：form 'lob' 拋物線（射出高度 height、往上初速 rise、重力 gravity），落地 delay 步後一次大爆炸，
+    // 再每 ringGap 步一次小爆炸，排在 rings 這三圈、每圈 4 個。兩種爆炸都用 3 級爆炸的傷害，半徑另給。
+    gorgon: {
+      size: 3, weight: 22, ammo: 1, ...WARHEAD, form: 'lob', speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 26, rise: 4.5,
+      gravity: .195, cooldown: 90, delay: 30, bigRadius: 92.6, ringRadius: 57.9, rings: [100, 150, 200], ringGap: 4, muzzle: 13056,
+    },
     waveLarge: { size: 3, weight: 20, ...WAVE_LARGE, muzzle: 13056 },
     apt120: { size: 4, weight: 15, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 40, speed: 960, flight: 361, range: 361, muzzle: 15360 },
     // blastSteps 蓋掉爆炸等級的有效步數：同樣是 1 級爆炸，實測 105mm 扣兩次、戰車的 120mm 只扣一次。
     het120: { size: 4, weight: 19, ...HE, cooldown: 60, ammo: 30, speed: 960, flight: 361, range: 361, muzzle: 13824, blast: 'medium', blastSteps: 8 },
     apt140: { size: 4, weight: 22, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 40, speed: 900, flight: 360, range: 360, muzzle: 16384 },
     het155: { size: 4, weight: 26, ...HE, cooldown: 70, ammo: 30, speed: 900, flight: 360, range: 360, muzzle: 13824, blast: 'large' },
-    clusterT: { size: 4, weight: 31, ammo: 8 },
-    godbird: { size: 4, weight: 33, ammo: 10 },
+    clusterT: { size: 4, weight: 31, ammo: 8, ...CLUSTER, speed: 279.375, childLife: 55, cone: 90, blast: 'medium', spreadAngles: [-75, -25, 25, 75], muzzle: 13824 },
+    // 神鳥：子彈頭散開 scatter 步後繞著頂點轉（每步 orbit 度），再按一次每隔 diveGap 步依序俯衝，追 diveReach 內的敵車。
+    godbird: {
+      size: 4, weight: 33, ammo: 10, ...ROCKET, carries: 'bird', damage: 3584, hitStop: 4, knockSteps: 10, knockForce: 256, speed: 187.5,
+      cooldown: 90, dropSpeed: 199, scatter: 24, orbit: 1, diveGap: 12, diveReach: 260, fall: 3.2, muzzle: 13824,
+    },
     waveT: { size: 4, weight: 20, ...WAVE_LARGE, muzzle: 13824 },
     horn: { size: 0, weight: 0 },
     shield: { size: 0, weight: 5 },
@@ -299,6 +325,7 @@ const CAR_INFO = {
 
 // 裝備的身分（不放進可調的數值表）：type 是種類（small 小型武器、main 主砲、special 特殊裝備）；
 // ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。turret 是戰車砲塔（T 級）：自己轉向敵人。
+// scarce 的電腦車只有彈數表上那幾發，不像其他武器用不完。
 const GRADES = { small: '小型武器', main: '主砲', special: '特殊裝備' };
 const WEAPON_INFO = {
   pilebunker: { name: '打樁槍', type: 'small', ready: true, desc: '近身戰用打擊武器：按住每隔一小段時間刺一下，擊退最強，每下耗 1 發。' },
@@ -320,8 +347,8 @@ const WEAPON_INFO = {
   fireGun: { name: '火焰槍', type: 'small', desc: '火焰噴射器' },
   napalm: { name: '汽油彈砲', type: 'small', desc: '中距離火焰彈' },
   shotgun: { name: '50mm 霰彈槍', type: 'small', ready: true, desc: '按一下射出三顆（正前與左右各偏 12 度）、耗 3 彈。先直飛約 130 點再落下，約 186 點消失。' },
-  firebird: { name: '火鳥飛彈', type: 'small', desc: '小型自動追蹤飛彈' },
-  seagull: { name: '海鷗飛彈', type: 'small', desc: '低速手動追蹤飛彈' },
+  firebird: { name: '火鳥飛彈', type: 'small', ready: true, desc: '小型自動追蹤飛彈：追著車頭左右 100 度內最近的敵車，命中扣三次傷害。' },
+  seagull: { name: '海鷗飛彈', type: 'small', ready: true, desc: '低速手動導引飛彈：發射後跟著自己的車頭轉，轉車就能引導它。' },
   remoteBomb: { name: '1kg 遙控炸彈', type: 'small', desc: '小型、可以隨時引爆的炸彈' },
   homingMine: { name: '追蹤地雷', type: 'small', desc: '會鎖定最近敵車的地雷' },
   waveSmall: { name: '小型波導砲', type: 'small', ready: true, battery: true, desc: '威力強大的貫穿光球，要半條以上的電。' },
@@ -329,28 +356,28 @@ const WEAPON_INFO = {
   tractor: { name: '牽引光束', type: 'small', ready: true, battery: true, desc: '按住時把車頭前方附近的車吸過來，不造成傷害。' },
   changeLaser: { name: '換位雷射', type: 'small', ready: true, battery: true, desc: '追著敵車飛，打中後兩車停一下再互換位置，不造成傷害。' },
   laserBlade: { name: '雷射劍', type: 'small', ready: true, battery: true, desc: '大型雷射劍：按住才伸出，比雷射矛長。' },
-  albatross: { name: '信天翁飛彈', type: 'small', desc: '中型自動追蹤飛彈' },
+  albatross: { name: '信天翁飛彈', type: 'small', ready: true, desc: '中型自動追蹤飛彈：追著車頭左右 80 度內最近的敵車，爆炸比火鳥大。' },
   ap88: { name: '88mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，按一下射一發，射程約 284 點。' },
   he88: { name: '88mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 238 點時爆炸；爆風敵我和自己都傷得到。按一下射一發。' },
-  albatrossEx: { name: '信天翁 EX', type: 'main', desc: '裝在外部的信天翁飛彈' },
-  clusterA: { name: '多彈頭彈 A', type: 'main', desc: '撒出大量子彈的炸彈' },
+  albatrossEx: { name: '信天翁 EX', type: 'main', ready: true, desc: '裝在主砲位置的信天翁飛彈。' },
+  clusterA: { name: '多彈頭彈 A', type: 'main', ready: true, desc: '母彈直飛一段後分裂成 3 發追蹤飛彈。' },
   neutron: { name: '中子光束', type: 'main', ready: true, battery: true, desc: '很慢的大威力貫穿光束。' },
   ap105: { name: '105mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，威力比 88mm 大。按一下射一發，射程約 293 點。' },
   he105: { name: '105mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 242 點時爆炸，直接打中時爆風扣兩次；自己也傷得到。' },
-  clusterB: { name: '多彈頭彈 B', type: 'main', desc: '多彈頭彈 A 的兩倍' },
+  clusterB: { name: '多彈頭彈 B', type: 'main', ready: true, desc: '分裂成 3 發追蹤飛彈，爆炸比多彈頭彈 A 大。' },
   blackhole: { name: '黑洞彈', type: 'main', desc: '爆炸後產生超重力場的炸彈' },
   waveMid: { name: '中型波導砲', type: 'main', ready: true, battery: true, desc: '貫穿光球，射程長，要四分之三的電。' },
   ap125: { name: '125mm 穿甲彈', type: 'main', ready: true, desc: '威力最大的穿甲彈。按一下射一發，射程約 295 點。' },
   he125: { name: '125mm 高爆彈', type: 'main', ready: true, desc: '大範圍爆炸，打中、撞牆或飛到約 243 點時引爆；自己也傷得到。' },
-  parachute: { name: '降落傘炸彈', type: 'main', desc: '撒出附降落傘子彈的炸彈' },
-  gorgon: { name: '戈爾貢飛彈', type: 'main', desc: '波及大範圍的超大型飛彈' },
+  parachute: { name: '降落傘炸彈', type: 'main', ready: true, desc: '往上射出 4 顆降落傘炸彈；再按一次引爆一顆，沒引爆的落地才爆。' },
+  gorgon: { name: '戈爾貢飛彈', type: 'main', ready: true, desc: '拋出超大型飛彈，落地後一次大爆炸再接 12 次爆炸，範圍極大。', scarce: true },
   waveLarge: { name: '大型波導砲', type: 'main', ready: true, battery: true, desc: '最大的貫穿光球，要充滿電才能發射。' },
   apt120: { name: '120mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '戰車砲塔自己轉向最近的敵人，按住發射鍵時停住。射程約 361 點。' },
   het120: { name: '120mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；砲彈會爆炸，射程約 361 點。按住發射鍵時砲塔停住。' },
   apt140: { name: '140mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔，威力大。射程約 360 點。按住發射鍵時砲塔停住。' },
   het155: { name: '155mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；大範圍爆炸，射程約 360 點。按住發射鍵時砲塔停住。' },
-  clusterT: { name: '多彈頭砲', type: 'main', turret: true, desc: '戰車用多彈頭飛彈' },
-  godbird: { name: '神鳥飛彈', type: 'main', turret: true, desc: '在空中撒出子彈的飛彈' },
+  clusterT: { name: '多彈頭砲', type: 'main', ready: true, turret: true, desc: '戰車砲塔自動瞄準，母彈分裂成 4 發追蹤飛彈。' },
+  godbird: { name: '神鳥飛彈', type: 'main', ready: true, turret: true, desc: '在空中放出 4 顆子彈頭繞圈，再按一次依序俯衝。' },
   waveT: { name: 'T 型波導砲', type: 'main', ready: true, battery: true, turret: true, desc: '自動瞄準的戰車用波導砲，要充滿電才能發射。' },
   horn: { name: '喇叭', type: 'special', desc: '喇叭' },
   shield: { name: '護盾', type: 'special', desc: '開啟時讓所有攻擊無效' },

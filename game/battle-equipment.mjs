@@ -1,6 +1,10 @@
 import { WEAPONS, canAutoFire, clamp, usableWeapon, weaponStats } from './catalog.mjs';
 
 export const SHOT_PITCH = 2; // 子彈最多前進這麼遠就檢查一次碰撞，避免穿過碰撞區。
+const LOW_HEIGHT = 16; // 從空中落下的子彈降到這個高度以下才碰得到車。
+// 不照射程消失、各有自己飛法的武器形式。
+const FLIGHTS = ['missile', 'guided', 'cluster', 'lob', 'rocket'];
+const AIRBURST = ['rocket', 'chute', 'bird']; // 同一槽還有這些在場上時，按鍵是操控它們，不能再射。
 const DEG = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -35,6 +39,7 @@ export class BattleEquipment {
       const held = Boolean(input.fire & bit) || autoNow;
       if (spec.form === 'melee') return this.#melee(car, cars, gun, spec, held, tuning);
       if (spec.form === 'tractor') return this.#tractor(car, cars, gun, spec, held, tuning);
+      if (spec.form === 'rocket' && this.#command(car, cars, gun, spec, index, tuning, autoNow)) return;
       // 新按下可以比按住提早 tapAhead 步。
       const triggered = ((input.press & bit) && gun.cd <= (spec.tapAhead ?? 0)) ||
         (gun.cd === 0 && (autoNow || (spec.mode === 'auto' && (input.fire & bit))));
@@ -45,6 +50,30 @@ export class BattleEquipment {
       // 連發打到一半停手超過一組的冷卻時間，下次重新從第一發算起。
       else if (gun.fired && gun.cd === 0 && !(input.fire & bit) && ++gun.idle >= spec.cooldown) gun.fired = 0;
     });
+  }
+
+  // 降落傘炸彈與神鳥的子彈還在場上時：再按一次引爆一顆／叫它們俯衝。自動發射的神鳥在敵人進入俯衝範圍時才俯衝。
+  // gun.followUp 給戰鬥面板顯示現在按下去會做什麼。回傳 true 表示這一槽這一步不能發射。
+  #command(car, cars, gun, spec, index, tuning, autoNow) {
+    const live = this.shots.filter(shot => shot.owner === car.id && shot.slot === index && AIRBURST.includes(shot.form) && shot.range);
+    const chutes = live.filter(shot => shot.form === 'chute');
+    const waiting = live.filter(shot => shot.form === 'bird' && shot.wait === null);
+    gun.followUp = chutes.length ? 'detonate' : waiting.length ? 'dive' : null;
+    if (!live.length) return false;
+    const pressed = Boolean(car.input.press & 1 << index);
+    if (pressed && chutes.length) {
+      const picked = chutes[Math.floor(this.#world.random() * chutes.length)];
+      this.#explode(picked, true, tuning);
+      picked.range = 0;
+    }
+    const inReach = () => waiting.some(bird => cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && distance(bird, other) <= bird.diveReach));
+    if (waiting.length && (pressed || autoNow && inReach())) this.#dive(waiting);
+    return true;
+  }
+
+  // 依序出發，每顆隔 diveGap 步。
+  #dive(birds) {
+    birds.forEach((bird, order) => { bird.wait = order * bird.diveGap; });
   }
 
   #powered(car, cost) {
@@ -134,7 +163,8 @@ export class BattleEquipment {
   }
 
   viewShots() {
-    return this.shots.map(({ id, x, y, angle, color, team, key, flown, flight }) => ({ id, x, y, angle, color, team, key, drop: flown > flight }));
+    return this.shots.filter(shot => !shot.hidden).map(({ id, x, y, angle, color, team, key, form, flown, flight, z }) =>
+      ({ id, x, y, angle, color, team, key, form, height: z ?? 0, drop: flown > flight }));
   }
 
   // T 級主砲的砲塔角度相對於車頭。砲塔對準最近的敵人，沒有敵人時轉回車頭。
@@ -188,7 +218,21 @@ export class BattleEquipment {
       const turned = angle + (pellet ? (pellet % 2 ? -1 : 1) * Math.ceil(pellet / 2) * spec.spread * DEG : 0);
       // marks 記下貫穿光束打過誰、打的哪一面。
       const shot = { ...spec, id: this.#world.nextId(), owner: car.id, team: car.team, key: gun.key, slot: index, x, y, angle: turned, damage, pitch: spec.speed / 60, flown: 0, marks: {} };
-      if (wall) this.#explode({ ...shot, ...wall }, false, tuning);
+      if (FLIGHTS.includes(spec.form)) {
+        Object.assign(shot, { range: Infinity, flight: Infinity, age: 0, z: spec.height ?? 0, vz: spec.rise ?? 0, lead: angle - car.angle });
+        // 母彈和往上射的飛彈貼著牆射：母彈直接撞壞，往上射的改從車身中心升空。
+        if (wall && spec.form === 'cluster') continue;
+        if (wall && spec.form === 'rocket') Object.assign(shot, { x: car.x, y: car.y });
+        else if (wall) {
+          Object.assign(shot, wall);
+          if (spec.form === 'lob') this.#land(shot);
+          else {
+            this.#explode(shot, false, tuning);
+            continue;
+          }
+        }
+        this.shots.push(shot);
+      } else if (wall) this.#explode({ ...shot, ...wall }, false, tuning);
       else this.shots.push(shot);
     }
     this.#world.addEffect({ kind: 'flash', ...(wall ?? { x, y }), angle, size: 17, life: .10, color: spec.color });
@@ -205,33 +249,199 @@ export class BattleEquipment {
     return null;
   }
 
-  // 子彈逐段檢查牆壁和車輛，射手本人除外。停頓或無敵中的車會讓子彈穿過。
   #advanceShots(cars, tuning) {
+    const born = [];
     for (const shot of this.shots) {
-      if (shot.form === 'swap') this.#home(shot, cars);
-      let travel = Math.min(shot.pitch, shot.range - shot.flown);
-      shot.flown += travel;
-      while (travel > 0) {
-        const part = Math.min(SHOT_PITCH, travel);
-        travel -= part;
-        shot.x += Math.cos(shot.angle) * part;
-        shot.y += Math.sin(shot.angle) * part;
-        if (this.#world.blocked(shot.x, shot.y)) { this.#explode(shot, false, tuning); shot.range = 0; break; }
-        const struck = cars.some(car => {
-          if (car.id === shot.owner || car.hp <= 0 || car.removed) return false;
-          return this.#strikeWith(shot, car);
-        });
-        if (struck) { this.#explode(shot, true, tuning); shot.range = 0; break; }
-      }
-      // 飛到射程盡頭就是落地，高爆彈照樣爆炸。
-      if (shot.range && shot.flown >= shot.range) this.#explode(shot, false, tuning);
-      // 電漿火球：移動後減速到最低速，時間到就消失。
-      if (shot.form === 'plasma') {
-        shot.pitch = Math.max(shot.minSpeed / 60, shot.pitch * shot.decay);
-        if (--shot.life <= 0) shot.range = 0;
-      }
+      // 同一步裡被引爆的彈體不再飛。
+      if (!shot.range) continue;
+      if (shot.form === 'missile' || shot.form === 'guided') this.#fly(shot, cars, tuning);
+      else if (shot.form === 'cluster') this.#carry(shot, cars, born);
+      else if (shot.form === 'lob') this.#lob(shot, cars);
+      else if (shot.form === 'fuse') this.#barrage(shot, tuning);
+      else if (shot.form === 'rocket') this.#climb(shot, born);
+      else if (shot.form === 'chute') this.#drift(shot, cars, tuning);
+      else if (shot.form === 'bird') this.#bird(shot, cars);
+      else this.#bullet(shot, cars, tuning);
     }
-    this.shots = this.shots.filter(shot => shot.flown < shot.range);
+    this.shots = this.shots.filter(shot => shot.flown < shot.range).concat(born);
+  }
+
+  // 往前走 travel 點，逐段檢查牆和車（射手本人除外；停頓或無敵中的車會讓彈體穿過）。
+  // 停下來時回傳 'wall' 或 'car'，走完回傳 null。
+  #travel(shot, cars, travel) {
+    while (travel > 0) {
+      const part = Math.min(SHOT_PITCH, travel);
+      travel -= part;
+      shot.x += Math.cos(shot.angle) * part;
+      shot.y += Math.sin(shot.angle) * part;
+      if (this.#world.blocked(shot.x, shot.y)) return 'wall';
+      if (this.#contact(shot, cars)) return 'car';
+    }
+    return null;
+  }
+
+  #contact(shot, cars) {
+    return cars.some(car => car.id !== shot.owner && car.hp > 0 && !car.removed && this.#strikeWith(shot, car));
+  }
+
+  // 子彈、砲彈與光束：直線飛到射程盡頭。
+  #bullet(shot, cars, tuning) {
+    if (shot.form === 'swap') this.#home(shot, cars);
+    const travel = Math.min(shot.pitch, shot.range - shot.flown);
+    shot.flown += travel;
+    const stop = this.#travel(shot, cars, travel);
+    if (stop) {
+      this.#explode(shot, stop === 'car', tuning);
+      shot.range = 0;
+    }
+    // 飛到射程盡頭就是落地，高爆彈照樣爆炸。
+    if (shot.range && shot.flown >= shot.range) this.#explode(shot, false, tuning);
+    // 電漿火球：移動後減速到最低速，時間到就消失。
+    if (shot.form === 'plasma') {
+      shot.pitch = Math.max(shot.minSpeed / 60, shot.pitch * shot.decay);
+      if (--shot.life <= 0) shot.range = 0;
+    }
+  }
+
+  #accelerate(shot) {
+    shot.pitch = Math.min(shot.topSpeed / 60, shot.pitch + shot.accel / 60);
+  }
+
+  // 飛彈：自動追蹤的找目標，手動導引的跟著發射者的車頭（發射者倒下後直飛）。撞到東西或時間到就爆炸。
+  #fly(shot, cars, tuning) {
+    shot.age++;
+    this.#accelerate(shot);
+    if (shot.form === 'guided') {
+      const owner = cars.find(car => car.id === shot.owner && car.hp > 0 && !car.removed);
+      if (owner) this.#steer(shot, owner.angle + shot.lead, shot.turn);
+    } else if (shot.age % shot.turnEvery === 0) this.#home(shot, cars, shot.cone);
+    const stop = this.#travel(shot, cars, shot.pitch);
+    if (!stop && shot.age < shot.life) return;
+    this.#explode(shot, stop === 'car', tuning);
+    shot.range = 0;
+  }
+
+  // 多彈頭的母彈：直飛，撞到東西就沒了；飛 split 步後分裂成追蹤飛彈。
+  #carry(shot, cars, born) {
+    shot.age++;
+    if (this.#travel(shot, cars, shot.pitch)) {
+      shot.range = 0;
+      return;
+    }
+    if (shot.age < shot.split) return;
+    shot.range = 0;
+    for (const spread of shot.spreadAngles) {
+      born.push({
+        ...shot, id: this.#world.nextId(), form: 'missile', angle: shot.angle + spread * DEG, pitch: shot.childSpeed / 60,
+        life: shot.childLife, age: 0, range: Infinity,
+      });
+    }
+  }
+
+  // 拋物線：落地或撞到東西就停下來，等著連續爆炸。
+  #lob(shot, cars) {
+    shot.age++;
+    this.#accelerate(shot);
+    shot.z += shot.vz;
+    shot.vz -= shot.gravity;
+    if (this.#travel(shot, cars, shot.pitch) || shot.z <= 0 || shot.age >= shot.life) this.#land(shot);
+  }
+
+  #land(shot) {
+    Object.assign(shot, { form: 'fuse', age: 0, z: 0 });
+  }
+
+  // 落地 delay 步後一次大爆炸，之後每 ringGap 步在三圈上各炸一個。
+  #barrage(shot, tuning) {
+    const step = ++shot.age - shot.delay;
+    const count = shot.rings.length * 4;
+    if (step < 0 || step % shot.ringGap) return;
+    const index = step / shot.ringGap - 1;
+    const huge = tuning.blasts.huge;
+    let { x, y } = shot;
+    if (index >= 0) {
+      const ring = Math.floor(index / 4);
+      const angle = shot.angle + ((index % 4) * 90 + ring * 45) * DEG;
+      x += Math.cos(angle) * shot.rings[ring];
+      y += Math.sin(angle) * shot.rings[ring];
+    }
+    const radius = index < 0 ? shot.bigRadius : shot.ringRadius;
+    this.#blasts.push({ ...huge, radius, x, y, left: huge.groundSteps });
+    this.#world.addEffect({ kind: 'blast', level: 'huge', air: false, x, y, size: radius, zoom: radius / huge.radius, life: .35, color: '#ffb347' });
+    shot.hidden = true;
+    if (index >= count - 1) shot.range = 0;
+  }
+
+  // 往上射的飛彈：升到頂點後往車頭的 X 字 4 個方向放出子彈。升空中碰不到任何東西；水平方向碰到牆就停住。
+  #climb(shot, born) {
+    shot.age++;
+    const left = Math.max(0, 1 - shot.age / shot.climb);
+    shot.z = shot.apex * (1 - left * left);
+    const x = shot.x + Math.cos(shot.angle) * shot.pitch;
+    const y = shot.y + Math.sin(shot.angle) * shot.pitch;
+    if (!this.#world.blocked(x, y)) Object.assign(shot, { x, y });
+    if (shot.age < shot.climb) return;
+    shot.range = 0;
+    for (let order = 0; order < 4; order++) {
+      const child = {
+        ...shot, id: this.#world.nextId(), form: shot.carries, angle: shot.angle + (45 + order * 90) * DEG, pitch: shot.dropSpeed / 60,
+        age: 0, range: Infinity,
+      };
+      if (child.form === 'chute') child.sink = shot.fall + this.#world.random() * shot.fallRandom;
+      else Object.assign(child, { wait: null, apexX: shot.x, apexY: shot.y });
+      born.push(child);
+    }
+  }
+
+  // 降落傘炸彈：往外飄一段再慢慢降落；降到車的高度碰到車、或落地時爆炸。
+  #drift(shot, cars, tuning) {
+    shot.age++;
+    shot.pitch = Math.max(shot.minSpeed / 60, shot.pitch - shot.decel / 60);
+    const x = shot.x + Math.cos(shot.angle) * shot.pitch;
+    const y = shot.y + Math.sin(shot.angle) * shot.pitch;
+    if (!this.#world.blocked(x, y)) Object.assign(shot, { x, y });
+    shot.z -= shot.sink;
+    const touched = shot.z <= LOW_HEIGHT && cars.some(car =>
+      car.id !== shot.owner && car.hp > 0 && !car.removed && this.#world.touch(car, shot.x, shot.y, shot.shotRadius) !== null);
+    if (!touched && shot.z > 0) return;
+    this.#explode(shot, touched, tuning);
+    shot.range = 0;
+  }
+
+  // 神鳥的子彈頭：散開、繞著頂點轉，收到俯衝命令（或發射者倒下）後下降並衝向 diveReach 內最近的敵車。
+  #bird(shot, cars) {
+    shot.age++;
+    if (shot.wait === null && !cars.some(car => car.id === shot.owner && car.hp > 0 && !car.removed)) {
+      this.#dive(this.shots.filter(other => other.owner === shot.owner && other.slot === shot.slot && other.form === 'bird' && other.wait === null));
+    }
+    if (shot.age <= shot.scatter) {
+      shot.x += Math.cos(shot.angle) * shot.pitch;
+      shot.y += Math.sin(shot.angle) * shot.pitch;
+      return;
+    }
+    if (shot.wait === null || shot.wait > 0) {
+      if (shot.wait !== null) shot.wait--;
+      const [dx, dy] = [shot.x - shot.apexX, shot.y - shot.apexY];
+      const around = Math.atan2(dy, dx) + shot.orbit * DEG;
+      const radius = Math.hypot(dx, dy);
+      shot.x = shot.apexX + Math.cos(around) * radius;
+      shot.y = shot.apexY + Math.sin(around) * radius;
+      shot.angle = around + Math.PI / 2;
+      return;
+    }
+    shot.z -= shot.fall;
+    const target = this.#nearest(shot, cars.filter(car => distance(shot, car) <= shot.diveReach));
+    if (target) {
+      shot.angle = Math.atan2(target.y - shot.y, target.x - shot.x);
+      const move = Math.min(shot.pitch, distance(shot, target));
+      shot.x += Math.cos(shot.angle) * move;
+      shot.y += Math.sin(shot.angle) * move;
+    }
+    if (shot.z <= LOW_HEIGHT && this.#contact(shot, cars)) shot.range = 0;
+    else if (shot.z <= 0) {
+      this.#world.addEffect({ kind: 'hit', x: shot.x, y: shot.y, size: 22, life: .2, color: shot.color });
+      shot.range = 0;
+    }
   }
 
   // 彈體碰車：回傳 true 表示這一發到此為止。
@@ -265,13 +475,22 @@ export class BattleEquipment {
     if (this.#world.strike(car, shot, mark === 'front' ? 'rear' : 'front', from)) shot.marks[car.id] = 'done';
   }
 
-  // 追著最近的敵車轉，每步最多 turn 度。
-  #home(shot, cars) {
+  // cars 裡離彈體最近的活著的敵車；沒有是 null。
+  #nearest(shot, cars) {
     const enemies = cars.filter(car => car.team !== shot.team && car.hp > 0 && !car.removed);
-    if (!enemies.length) return;
-    const target = enemies.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest);
-    const rate = shot.turn * DEG;
-    shot.angle += clamp(angleDelta(Math.atan2(target.y - shot.y, target.x - shot.x), shot.angle), -rate, rate);
+    return enemies.length ? enemies.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest) : null;
+  }
+
+  #steer(shot, wanted, degrees) {
+    const rate = degrees * DEG;
+    shot.angle += clamp(angleDelta(wanted, shot.angle), -rate, rate);
+  }
+
+  // 轉向最近的敵車，一次最多 turn 度；給 cone 時只找飛行方向左右 cone 度內的。
+  #home(shot, cars, cone = 180) {
+    const ahead = cars.filter(car => Math.abs(angleDelta(Math.atan2(car.y - shot.y, car.x - shot.x), shot.angle)) <= cone * DEG);
+    const target = this.#nearest(shot, ahead);
+    if (target) this.#steer(shot, Math.atan2(target.y - shot.y, target.x - shot.x), shot.turn);
   }
 
   // 引爆時讀取當下的爆風數值。直擊的持續步數優先沿用彈體在發射時記下的數值。

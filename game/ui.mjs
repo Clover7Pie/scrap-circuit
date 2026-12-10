@@ -314,6 +314,7 @@ export function battleHUD(state, keys, tuning = DEFAULTS) {
   if (!own) return '';
   const status = gun => {
     if (!usableWeapon(gun)) return '不可用';
+    if (gun.followUp) return gun.followUp === 'dive' ? '再按俯衝' : '再按引爆';
     const wait = gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒';
     const cost = powerCost(gun.key, tuning);
     if (cost) return own.battery < cost ? '電量不足' : '用電' + wait;

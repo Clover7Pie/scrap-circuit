@@ -22,6 +22,7 @@ Outputs, all in <out> (the one folder to replace when swapping art):
   shell.png     the shell of the 88 - 155mm cannons (identical too), pointing up
   <weapon>Shot.png  what each beam or melee weapon puts on the field, as the guide pictures it (the pile points down,
                 everything else up; the three wave guns share one ball)
+  <weapon>Drop.png  the bomb or warhead released by the two upward-fired missiles
   blast<level><air|ground>.png  the largest frame of each explosion; levels 2 and 3 share their animation
   index.mjs     sheet sizes and each direction's drawing offset; the game reads only this
 
@@ -47,11 +48,15 @@ VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10, 'mbt': 3
 # 主砲代號 -> 原作的主砲零件編號。45 起是戰車砲塔（T），顏色跟著車身。
 CANNONS = {'ap88': 30, 'he88': 31, 'ap105': 35, 'he105': 36, 'ap125': 40, 'he125': 41,
            'apt120': 45, 'het120': 46, 'apt140': 47, 'het155': 48,
-           'neutron': 34, 'waveMid': 39, 'waveLarge': 44, 'waveT': 51}
+           'neutron': 34, 'waveMid': 39, 'waveLarge': 44, 'waveT': 51,
+           'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'parachute': 42, 'gorgon': 43, 'clusterT': 49, 'godbird': 50}
 # 光束與近戰武器放到場上的圖：遊戲的武器代號 -> 攻略圖的零件編號。
 SHOTS = {'pilebunker': 1, 'laserSpear': 12, 'buzzsaw': 13, 'laserVulcan': 14, 'triLaser': 15, 'particleGun': 16,
          'waveSmall': 24, 'plasma': 25, 'tractor': 26, 'changeLaser': 27, 'laserBlade': 28, 'neutron': 34,
-         'waveMid': 39, 'waveLarge': 44, 'waveT': 51}
+         'waveMid': 39, 'waveLarge': 44, 'waveT': 51,
+         'firebird': 20, 'seagull': 21, 'albatross': 29, 'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'gorgon': 43, 'clusterT': 49}
+# 往上射的兩種飛彈，攻略圖是「母彈、放出來的子彈」左右並排：左邊那張存成 <代號>Shot，右邊存成 <代號>Drop。
+PAIRS = {'parachute': 42, 'godbird': 50}
 
 
 def centred(image):
@@ -70,6 +75,16 @@ def keyed(path):
             if pixels[x, y][:3] == BULLET_BACKGROUND:
                 pixels[x, y] = (0, 0, 0, 0)
     return image.crop(image.getbbox())
+
+
+def split_pair(image):
+    """The two pictures of a guide image, separated by the first fully transparent column."""
+    alpha = image.getchannel('A')
+    columns = [alpha.crop((x, 0, x + 1, image.height)).getbbox() is not None for x in range(image.width)]
+    gap = columns.index(False)
+    right = gap + columns[gap:].index(True)
+    halves = (image.crop((0, 0, gap, image.height)), image.crop((right, 0, image.width, image.height)))
+    return [half.crop(half.getbbox()) for half in halves]
 
 
 def rows_sheet(rows):
@@ -166,8 +181,10 @@ def main():
     for level in range(3):
         for kind in ('air', 'ground'):
             pictures[f'blast{level}{kind}'] = f'expl_{level}_{kind}'
-    for name, source in pictures.items():
-        image = keyed(images / f'{source}.png')
+    pictures = {name: keyed(images / f'{source}.png') for name, source in pictures.items()}
+    for key, part in PAIRS.items():
+        pictures[f'{key}Shot'], pictures[f'{key}Drop'] = split_pair(keyed(images / f'wpn_{part}.png'))
+    for name, image in pictures.items():
         image.save(out / f'{name}.png', optimize=True)
         entries += picture_entry(name, image)
         print(name, image.size)

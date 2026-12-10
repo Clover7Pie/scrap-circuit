@@ -50,6 +50,7 @@ export class Battle {
       slow: (car, shot) => { if (car.hp > 0 && car.pending) car.slow = shot.slowSteps + Math.floor(this.random() * (shot.slowRandom + 1)); },
       swap: (ownerId, victim, steps) => this.startSwap(ownerId, victim, steps),
       nextId: () => ++this.sequence,
+      random: () => this.random(),
       addEffect: effect => this.effects.push(effect),
     });
     this.contacts = new Set();
@@ -195,8 +196,10 @@ export class Battle {
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
-      // 電腦車的彈藥暫時不會用完（ammo: null ＝ 不計）；撿補給與電腦補彈等 23、25 再做。
-      guns: loadout.map(entry => entry && { ...entry, id: ++this.sequence, level: 1, ammo: null, cd: 0, auto: false }),
+      // 電腦車的彈藥暫時不會用完（ammo: null ＝ 不計；戈爾貢飛彈例外）；撿補給與電腦補彈等 23、25 再做。
+      guns: loadout.map(entry => entry && {
+        ...entry, id: ++this.sequence, level: 1, ammo: WEAPONS[entry.key].scarce ? this.tuning.weapons[entry.key].ammo : null, cd: 0, auto: false,
+      }),
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
     Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random() });
