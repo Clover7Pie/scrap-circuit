@@ -1,6 +1,6 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENAS, CELL, GRID, arenaBlocked, arenaById, terrainAt } from '../game/arena.mjs';
+import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
 import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, canAutoFire, configFrom, defaultTuning, makeRoute, mergeTuning, profileFrom } from '../game/catalog.mjs';
@@ -42,9 +42,16 @@ function start(size = 1, tuning) {
   return session;
 }
 
+// 路線上的普通戰是隨機抽場；這裡固定抽到清單第一張（荒野），需要已知地形的測試才放得準。
+// 抽場是戰鬥的第一個亂數，只換掉那一個，之後的亂數序列照舊。
 function fight(session) {
+  const random = session.random;
+  let drawn = false;
+  session.random = () => drawn ? random() : (drawn = true, 0);
   session.enter(session.route.flat().find(node => node.type === 'normal'));
+  session.random = random;
   assert.equal(session.phase, 'battle');
+  assert.equal(session.battle.arena.id, 'wasteland');
   session.battle.started = 0;
   for (const car of session.battle.cars.filter(car => car.team === 1)) car.attack = 99;
   return session.battle;
@@ -1074,7 +1081,7 @@ test('傷害：滿血 32768，扣血歸零就倒下，血量不會變成負的',
   battle.setInput('host', press);
   run(battle, 20);
   assert.equal(dummy.hp, dummy.maxHp, '練習場的靶倒下後馬上重置');
-  const duel = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3));
+  const duel = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), undefined, battle.arena.id);
   const [mine] = duel.cars.filter(car => car.team === 0);
   const [enemy] = duel.cars.filter(car => car.team === 1);
   duel.cars = [mine, enemy];
@@ -1493,7 +1500,7 @@ test('子彈：敵人打出去的子彈也會打到擋在中間的其他敵人',
 });
 
 test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打倒', () => {
-  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3));
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
   battle.started = 0;
   const own = battle.cars.find(car => car.team === 0);
   const [enemy] = battle.cars.filter(car => car.team === 1);
@@ -1514,7 +1521,7 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
 
 test('電腦敵人：目標不在正前方 40 度內就不開火，剛好在內側與外側各測一次', () => {
   const shotsWhenOff = offset => {
-    const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3));
+    const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
     battle.started = 0;
     const own = battle.cars.find(car => car.team === 0);
     const [enemy] = battle.cars.filter(car => car.team === 1);
@@ -2542,7 +2549,37 @@ function eastWall(arena, x, y) {
   return GRID * CELL;
 }
 
-test('場地資料：格表 128×128、保留全部地形種類字元，出生點是荒野的原作 1P 出生點換算', () => {
+// 9 張原作場地：代號、名稱、原作的 1P 出生點 (x, z)。
+const ORIGINAL_ARENAS = [
+  ['wasteland', '荒野', 376, 440],
+  ['city', '市區', 192, 296],
+  ['atoll', '環礁', 376, 440],
+  ['spaceport', '太空港', 120, 208],
+  ['construction', '建設用地', 232, 312],
+  ['snowfield', '雪原', 272, 552],
+  ['fortress', '堡壘', 128, 120],
+  ['stadium', '競技場', 304, 472],
+  ['airport', '機場', 96, 224],
+];
+
+test('場地資料：9 張原作場地都登記，名稱正確，出生點是原作 1P 出生點換算（x+12、z+4）', () => {
+  assert.deepEqual(Object.keys(ARENAS), ORIGINAL_ARENAS.map(([id]) => id));
+  for (const [id, name, x, z] of ORIGINAL_ARENAS) {
+    assert.equal(ARENAS[id].name, name);
+    assert.deepEqual(ARENAS[id].spawn, { x: x + 12, y: z + 4 }, name + ' 出生點');
+  }
+});
+
+test('場地資料：每張場地的背景圖是 1024×1024 的 PNG', async () => {
+  const { readFile } = await import('node:fs/promises');
+  for (const arena of Object.values(ARENAS)) {
+    const png = await readFile(new URL(arena.image));
+    assert.equal(png.toString('latin1', 1, 4), 'PNG', arena.name);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1024, 1024], arena.name);
+  }
+});
+
+test('場地資料：格表 128×128、保留全部地形種類字元，外框封死', () => {
   for (const [id, arena] of Object.entries(ARENAS)) {
     assert.equal(arena.id, id);
     assert.equal(arena.size, GRID * CELL);
@@ -2553,9 +2590,46 @@ test('場地資料：格表 128×128、保留全部地形種類字元，出生�
       for (const [col, row] of [[i, 0], [i, GRID - 1], [0, i], [GRID - 1, i]]) assert.ok(terrainAt(arena, col * CELL, row * CELL) < 2, id + ' 外框沒封死');
     }
   }
-  assert.deepEqual(ARENAS.wasteland.spawn, { x: 376 + 12, y: 440 + 4 });
-  assert.equal(ARENAS.wasteland.name, '荒野');
   assert.equal(arenaById('不存在').id, 'wasteland');
+});
+
+const arenaIds = ORIGINAL_ARENAS.map(([id]) => id).sort();
+
+test('抽場：BOSS 固定機場、試車場固定競技場，不消耗亂數', () => {
+  const never = () => assert.fail('固定場地不該抽亂數');
+  assert.equal(chooseArena('boss', never), 'airport');
+  assert.equal(chooseArena('test', never), 'stadium');
+});
+
+test('抽場：一般與菁英戰把亂數範圍平均分給 9 張場地', () => {
+  for (const type of ['normal', 'elite']) {
+    const drawn = Array.from({ length: 9 }, (_, i) => chooseArena(type, () => (i + .5) / 9));
+    assert.deepEqual(drawn.sort(), arenaIds, type);
+  }
+});
+
+test('抽場：戰鬥用自己的亂數抽場，同一組種子可重現，不同種子抽得到全部場地', () => {
+  const arenaOf = (type, seed) => new Battle(players4().slice(0, 1), 5, type, 0, seeded(seed)).view().arena;
+  // 種子拉開距離：測試用的亂數第一個值在相近的種子之間幾乎一樣。
+  const seeds = Array.from({ length: 200 }, (_, i) => (i + 1) * 104729);
+  for (const type of ['normal', 'elite']) {
+    const drawn = seeds.map(seed => arenaOf(type, seed));
+    assert.deepEqual(seeds.map(seed => arenaOf(type, seed)), drawn, type + ' 同種子應重現');
+    assert.deepEqual([...new Set(drawn)].sort(), arenaIds, type + ' 沒有抽到全部場地');
+  }
+  for (const seed of seeds.slice(0, 20)) {
+    assert.equal(arenaOf('boss', seed), 'airport');
+    assert.equal(arenaOf('test', seed), 'stadium');
+  }
+});
+
+test('抽場：大廳與路線圖的試車場用競技場，BOSS 節點用機場', () => {
+  const lobby = new Session(profile, 1, seeded(51));
+  assert.equal(lobby.view('host').battle.arena, 'stadium');
+  const session = start();
+  assert.equal(session.view('host').battle.arena, 'stadium', '路線圖試車場');
+  session.enter(session.route.flat().find(node => node.type === 'boss'));
+  assert.equal(session.view('host').battle.arena, 'airport');
 });
 
 test('場地碰撞：圓形碰到擋車格或離開世界就被擋，貼著地板則不擋', () => {
@@ -2572,40 +2646,123 @@ test('場地碰撞：圓形碰到擋車格或離開世界就被擋，貼著地�
   assert.equal(arenaBlocked(arena, arena.spawn.x, arena.spawn.y, 20), false);
 });
 
-test('出生點：各種戰鬥、各種人數、多組種子都不在牆裡、不重疊，敵人離出生點至少 400', () => {
-  const { spawn } = ARENAS.wasteland;
-  for (let size = 1; size <= 4; size++) {
-    for (let seed = 1; seed <= 12; seed++) {
-      const specs = [['battle', seed % 15 + 1, 0], ['elite', seed % 15 + 1, 0], ['boss', 15, seed % BOSSES.length], ['test', 1, 0]];
-      for (const [type, floor, boss] of specs) {
-        const label = size + ' 人 ' + type + ' 種子 ' + seed;
-        const battle = new Battle(players4().slice(0, size), floor, type, boss, seeded(seed));
-        assert.equal(battle.view().arena, 'wasteland');
-        const cars = battle.cars;
-        for (const car of cars) assert.ok(!battle.blocked(car.x, car.y, car.radius), label + ' ' + car.kind + ' 在牆裡');
-        cars.forEach((a, i) => cars.slice(i + 1).forEach(b => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, label + ' 重疊')));
-        const [first, ...rest] = cars.filter(car => car.team === 0);
-        assert.deepEqual([first.x, first.y], [spawn.x, spawn.y], label + ' 第一位不在出生點');
-        for (const other of rest) assert.ok(Math.hypot(other.x - spawn.x, other.y - spawn.y) < 120, label + ' 隊友離出生點太遠');
-        if (type !== 'test') {
-          const enemies = cars.filter(car => car.team === 1);
+// 開車能到哪裡（測試自己算，不借用遊戲的判斷）：從場地出生點起每次上下左右移半格，
+// 車身（半徑 radius 的圓）全程不能碰到擋車格。
+function drivableFrom(arena, radius) {
+  const node = CELL / 2;
+  const side = GRID * CELL / node + 1;
+  const free = new Uint8Array(side * side);
+  for (let row = 0; row < side; row++) {
+    for (let col = 0; col < side; col++) free[row * side + col] = arenaBlocked(arena, col * node, row * node, radius) ? 0 : 1;
+  }
+  const seen = new Uint8Array(side * side);
+  const queue = [arena.spawn.y / node * side + arena.spawn.x / node];
+  seen[queue[0]] = free[queue[0]];
+  // 世界邊緣的點一定被擋，所以左右相鄰不會繞到另一列。
+  for (let head = 0; head < queue.length; head++) {
+    for (const next of [queue[head] - 1, queue[head] + 1, queue[head] - side, queue[head] + side]) {
+      if (free[next] && !seen[next]) { seen[next] = 1; queue.push(next); }
+    }
+  }
+  const around = value => [Math.floor(value / node), Math.ceil(value / node)];
+  return {
+    free: free.reduce((total, open) => total + open, 0),
+    reached: seen.reduce((total, open) => total + open, 0),
+    canReach: (x, y) => around(y).some(row => around(x).some(col => seen[row * side + col] === 1)),
+  };
+}
+// 兩點之間的直線沒有任何擋車格（子彈直直打得過去）。
+function openLine(arena, from, to) {
+  const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y));
+  return Array.from({ length: steps + 1 }, (_, i) => i / (steps || 1))
+    .every(part => !arenaBlocked(arena, from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, 0));
+}
+function assertParked(battle, label) {
+  for (const car of battle.cars) assert.ok(!battle.blocked(car.x, car.y, car.radius), `${label} ${car.id} 在牆裡`);
+  battle.cars.forEach((a, i) => battle.cars.slice(i + 1).forEach(b =>
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, `${label} ${a.id} 與 ${b.id} 重疊`)));
+}
+
+for (const [id, name] of ORIGINAL_ARENAS) {
+  test(`出生點（${name}）：1～4 位玩家都不卡牆、不重疊，第一位在出生點、隊友在旁邊且中間沒有牆`, () => {
+    for (let size = 1; size <= 4; size++) {
+      const battle = new Battle(players4().slice(0, size), 1, 'battle', 0, seeded(size), undefined, id);
+      const { spawn } = battle.arena;
+      assert.equal(battle.view().arena, id);
+      assertParked(battle, size + ' 人');
+      const [first, ...rest] = battle.cars.filter(car => car.team === 0);
+      assert.equal(rest.length, size - 1);
+      assert.deepEqual([first.x, first.y], [spawn.x, spawn.y], '第一位不在出生點');
+      for (const other of rest) {
+        assert.ok(Math.hypot(other.x - spawn.x, other.y - spawn.y) < 120, '隊友離出生點太遠');
+        assert.ok(openLine(battle.arena, spawn, other), `隊友 ${other.id} 隔在牆後`);
+      }
+    }
+  });
+
+  test(`出生點（${name}）：練習場的兩個靶不卡牆，開車到得了，從出生點直線打得到`, () => {
+    for (let size = 1; size <= 4; size++) {
+      const battle = new Battle(players4().slice(0, size), 1, 'test', 0, seeded(1), undefined, id);
+      assertParked(battle, size + ' 人');
+      const targets = battle.cars.filter(car => car.team === 1);
+      assert.deepEqual(targets.map(car => car.role), ['dummy', 'turret']);
+      const map = drivableFrom(battle.arena, targets[0].radius);
+      for (const target of targets) {
+        assert.ok(map.canReach(target.x, target.y), `${target.name} 開車到不了`);
+        assert.ok(openLine(battle.arena, battle.arena.spawn, target), `${target.name} 從出生點看過去隔著牆`);
+      }
+    }
+    // 實際對著靶開一槍，扣得到血。
+    for (const role of ['dummy', 'turret']) {
+      const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(1), undefined, id);
+      const own = battle.cars.find(car => car.team === 0);
+      const target = battle.cars.find(car => car.role === role);
+      battle.cars = [own, target];
+      target.attack = 99;
+      own.guns[1].auto = false;
+      const { spawn } = battle.arena;
+      const angle = Math.atan2(target.y - spawn.y, target.x - spawn.x);
+      const back = Math.min(200, Math.hypot(target.x - spawn.x, target.y - spawn.y));
+      place(own, target.x - Math.cos(angle) * back, target.y - Math.sin(angle) * back, angle);
+      battle.setInput(own.id, press);
+      run(battle, 30);
+      assert.ok(target.hp < target.maxHp, `${target.name} 打不到`);
+    }
+  });
+
+  test(`出生點（${name}）：多組種子的敵車與 BOSS 不卡牆、離出生點至少 400，而且從玩家出生點開車到得了`, () => {
+    let map;
+    for (let size = 1; size <= 4; size++) {
+      for (let seed = 1; seed <= 20; seed++) {
+        for (const [type, floor] of [['battle', seed % 15 + 1], ['elite', seed % 15 + 1], ['boss', 15]]) {
+          const label = size + ' 人 ' + type + ' 種子 ' + seed;
+          const battle = new Battle(players4().slice(0, size), floor, type, seed % BOSSES.length, seeded(seed * 104729), undefined, id);
+          const { spawn } = battle.arena;
+          assertParked(battle, label);
+          map ??= drivableFrom(battle.arena, Math.max(...battle.cars.map(car => car.radius)));
+          const enemies = battle.cars.filter(car => car.team === 1);
           assert.ok(enemies.length >= 1);
-          for (const enemy of enemies) assert.ok(Math.hypot(enemy.x - spawn.x, enemy.y - spawn.y) >= 400, label + ' 敵人太近');
+          for (const enemy of enemies) {
+            assert.ok(Math.hypot(enemy.x - spawn.x, enemy.y - spawn.y) >= 400, label + ' 敵人太近');
+            assert.ok(map.canReach(enemy.x, enemy.y), `${label} 敵人在 (${enemy.x}, ${enemy.y})，開車到不了`);
+          }
         }
       }
     }
-  }
-});
+    // 放得下車的地方全部互通，所以不只上面抽到的位置，任何種子都不會生在被牆圍住的空地。
+    assert.equal(map.reached, map.free, '有開車到不了的空地');
+  });
+}
 
 test('出生點：同一組種子位置相同，不同種子位置不同', () => {
-  const where = seed => new Battle(players4().slice(0, 1), 5, 'battle', 0, seeded(seed)).cars.filter(car => car.team === 1).map(car => [car.x, car.y].join());
+  const where = seed => new Battle(players4().slice(0, 1), 5, 'battle', 0, seeded(seed), undefined, 'wasteland').cars.filter(car => car.team === 1).map(car => [car.x, car.y].join());
   assert.deepEqual(where(7), where(7));
   assert.notDeepEqual(where(7), where(8));
 });
 
 test('場地碰撞：車開向牆會被擋在牆前', () => {
   const arena = ARENAS.wasteland;
-  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5), undefined, 'wasteland');
   const car = battle.cars.find(entry => entry.team === 0);
   const wall = eastWall(arena, 600, 444);
   Object.assign(car, { x: 600, y: 444, angle: 0, speed: 0 });
@@ -2617,7 +2774,7 @@ test('場地碰撞：車開向牆會被擋在牆前', () => {
 
 test('場地碰撞：子彈撞牆消失，不會穿牆', () => {
   const arena = ARENAS.wasteland;
-  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5), undefined, 'wasteland');
   const car = battle.cars.find(entry => entry.team === 0);
   const wall = eastWall(arena, 600, 444);
   Object.assign(car, { x: wall - 150, y: 444, angle: 0, speed: 0 });
@@ -2637,7 +2794,7 @@ test('場地碰撞：子彈撞牆消失，不會穿牆', () => {
 
 test('場地碰撞：牆隔著的目標不會被電弧或爆炸傷到（沿線有牆就不算）', () => {
   const arena = ARENAS.wasteland;
-  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5), undefined, 'wasteland');
   // 貼著外框兩側（一個在場內，一個在場外）：中間隔著擋車格。
   assert.equal(battle.clearSegment({ x: 500, y: 444 }, { x: 500, y: 500 }), true);
   assert.equal(battle.clearSegment({ x: 500, y: 444 }, { x: 500, y: 20 }), false);
@@ -2646,7 +2803,7 @@ test('場地碰撞：牆隔著的目標不會被電弧或爆炸傷到（沿線�
 
 test('敵人遇到前方的牆會繞開，不會一直頂著牆', () => {
   const arena = ARENAS.wasteland;
-  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(2));
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(2), undefined, 'wasteland');
   battle.started = 0;
   const [enemy] = battle.cars.filter(car => car.team === 1);
   const car = battle.cars.find(entry => entry.team === 0);
@@ -2712,7 +2869,7 @@ test('鏡頭：畫布與世界座標在兩種鏡頭下都能來回換算', () =>
 });
 
 test('鏡頭：沒有自己的車時改看活著的隊友，再沒有就看出生點；滑鼠瞄準用世界座標', () => {
-  const battle = new Battle(players4().slice(0, 2), 1, 'test', 0, seeded(3));
+  const battle = new Battle(players4().slice(0, 2), 1, 'test', 0, seeded(3), undefined, 'wasteland');
   const [own, mate] = battle.cars.filter(car => car.team === 0);
   assert.equal(cameraFocus(battle.view(), 'p0').id, 'p0');
   assert.equal(cameraFocus(battle.view(), 'nobody').id, own.id);
@@ -2741,22 +2898,33 @@ test('鏡頭：別人的戰鬥游標以世界座標傳送，經自己的鏡頭�
   assert.notEqual(battleCursorPoint({ x: 50 / 1024, y: 50 / 1024 }, 1024, whole, box, canvasBox, layer), null);
 });
 
+test('場地名稱：9 張場地的戰鬥畫面標題都顯示場地名稱與戰鬥種類', () => {
+  const session = start();
+  fight(session);
+  const view = session.view('host');
+  for (const [id, name] of ORIGINAL_ARENAS) {
+    view.battle.arena = id;
+    assert.ok(campaign(view, '', uiFor()).includes(`<h2>${name} · 普通戰</h2>`), name);
+  }
+});
+
 test('戰場畫面資料只帶場地代號，不含格表；單人、多人、大廳與戰鬥都一樣', () => {
-  const secret = ARENAS.wasteland.terrain.slice(2000, 2060);
+  const secrets = Object.values(ARENAS).map(arena => arena.terrain.slice(8000, 8060));
   const solo = start(1);
   const lobby = new Session(profile, 2, seeded(51));
   lobby.join('guest-1', { ...profile, name: '車手-1' });
-  const views = [lobby.view('host'), lobby.view('guest-1')];
+  const views = [[lobby.view('host'), 'stadium'], [lobby.view('guest-1'), 'stadium']];
   fight(solo);
-  views.push(solo.view('host'));
+  views.push([solo.view('host'), 'wasteland']);
   const team = start(2);
   team.enter(team.route[3][0]);
-  views.push(team.view('host'), team.view('guest-1'));
-  for (const view of views) {
-    assert.equal(view.battle.arena, 'wasteland');
+  const drawn = team.battle.arena.id;
+  views.push([team.view('host'), drawn], [team.view('guest-1'), drawn]);
+  for (const [view, arena] of views) {
+    assert.equal(view.battle.arena, arena);
     assert.ok(!('map' in view.battle) && !('terrain' in view.battle));
     const text = JSON.stringify(view.battle);
-    assert.ok(!text.includes(secret), '戰場畫面資料不該帶格表');
+    assert.ok(secrets.every(secret => !text.includes(secret)), '戰場畫面資料不該帶格表');
     assert.ok(text.length < 12000, '戰場畫面資料太大：' + text.length);
   }
 });

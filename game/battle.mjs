@@ -21,7 +21,7 @@ function carGeometry(hit) {
 
 export class Battle {
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
-  constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type)) {
+  constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type, random)) {
     this.random = random;
     this.tuning = mergeTuning(defaultTuning(), tuning);
     this.playerCount = players.length;
@@ -39,8 +39,12 @@ export class Battle {
     this.started = type === 'test' ? 0 : this.tuning.battle.startDelay;
     for (const player of players) this.addPlayer(player);
     if (type === 'test') {
-      const { x, y } = this.arena.spawn;
-      this.cars.push(this.enemy('buggy', x + 240, y - 60, 'fixed', 'dummy'), this.enemy('buggy', x + 320, y + 80, 'fixed', 'turret'));
+      // 兩個靶放在出生點東側；那裡有牆的場地，改用最近一個從出生點直線打得到的空位。
+      const { spawn } = this.arena;
+      const inSight = (x, y) => this.clearSegment(spawn, { x, y }, SHOT_PITCH);
+      for (const [dx, dy, role] of [[240, -60, 'dummy'], [320, 80, 'turret']]) {
+        this.cars.push(this.enemy('buggy', spawn.x + dx, spawn.y + dy, 'fixed', role, inSight));
+      }
     } else if (type === 'boss') {
       this.cars.push(this.enemy(BOSSES[boss].id, undefined, undefined, 'boss'));
     } else {
@@ -141,10 +145,10 @@ export class Battle {
 
   // 電腦車：跟玩家一樣是一台車，帶一把 30mm 火神砲；沒指定位置時放在隨機空地，離玩家出生點至少 ENEMY_SPAWN_DISTANCE。
   // rule：floor 一般敵車、boss 血量加倍的 BOSS、fixed 練習用的固定靶（role 是 dummy 不動不打、turret 原地轉向開火）。
-  enemy(kind, x, y, rule, role = null) {
+  enemy(kind, x, y, rule, role = null, accept = undefined) {
     const geometry = carGeometry(this.tuning.cars[kind].hit);
     const radius = Math.max(geometry.front.radius, geometry.rear.radius);
-    [x, y] = x === undefined ? this.farSpot(radius) : this.openSpot(x, y, radius);
+    [x, y] = x === undefined ? this.farSpot(radius) : this.openSpot(x, y, radius, accept);
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
@@ -181,9 +185,9 @@ export class Battle {
       !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - x, car.y - y) < car.radius + radius + 4);
   }
 
-  // 從指定位置往外一圈圈找，回傳最近一個空位。
-  openSpot(x, y, radius) {
-    const free = (px, py) => this.isFree(px, py, radius);
+  // 從指定位置往外一圈圈找，回傳最近一個空位；accept 可以再加限制。
+  openSpot(x, y, radius, accept = () => true) {
+    const free = (px, py) => this.isFree(px, py, radius) && accept(px, py);
     if (free(x, y)) return [x, y];
     for (let ring = 8; ring <= 480; ring += 8) {
       const steps = Math.max(8, Math.round(ring * TAU / 16));
@@ -550,8 +554,8 @@ export class Battle {
     }
   }
 
-  clearSegment(from, to) {
-    const count = Math.ceil(distance(from, to) / 12);
+  clearSegment(from, to, spacing = 12) {
+    const count = Math.ceil(distance(from, to) / spacing);
     for (let i = 1; i < count; i++) {
       if (this.blocked(from.x + (to.x - from.x) * i / count, from.y + (to.y - from.y) * i / count, 0)) return false;
     }

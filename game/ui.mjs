@@ -312,8 +312,8 @@ function selection(state, tuning) {
 }
 
 function battleScreen(state, config) {
-  const region = arenaById(state.battle?.arena).name;
-  const title = state.current.type === 'boss' ? state.boss?.name || 'BOSS' : region + ' · ' + NODES[state.current.type].name;
+  const arenaName = arenaById(state.battle?.arena).name;
+  const title = state.current.type === 'boss' ? state.boss?.name || 'BOSS' : arenaName + ' · ' + NODES[state.current.type].name;
   return panel(title, `${arena()}<div id="battle-hud" class="battle-hud"></div>
   <div class="practice-meta"><span>${controlHint(config)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
 }

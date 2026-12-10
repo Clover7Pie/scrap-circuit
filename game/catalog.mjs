@@ -189,12 +189,6 @@ export const BLESSINGS = {
 
 export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.cars[info.id] }));
 
-export const REGIONS = [
-  { name: '拆車坪', floor: '#252220', grid: '#392f26', wall: '#655043', stripe: '#c78b58' },
-  { name: '冷卻渠', floor: '#1b2729', grid: '#2c3c3d', wall: '#3b5357', stripe: '#80b2a6' },
-  { name: '輸送線', floor: '#25212a', grid: '#392e40', wall: '#584962', stripe: '#ab91bd' },
-];
-
 export const NODES = {
   traveler: { name: '神秘人', symbol: '◇' }, normal: { name: '普通戰', symbol: '×' },
   elite: { name: '菁英戰', symbol: '✦' }, treasure: { name: '寶箱', symbol: '▣' },

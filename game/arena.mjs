@@ -1,15 +1,29 @@
+import { AIRPORT } from './arenas/airport.mjs';
+import { ATOLL } from './arenas/atoll.mjs';
+import { CITY } from './arenas/city.mjs';
+import { CONSTRUCTION } from './arenas/construction.mjs';
+import { FORTRESS } from './arenas/fortress.mjs';
+import { SNOWFIELD } from './arenas/snowfield.mjs';
+import { SPACEPORT } from './arenas/spaceport.mjs';
+import { STADIUM } from './arenas/stadium.mjs';
 import { WASTELAND } from './arenas/wasteland.mjs';
+import { pick } from './catalog.mjs';
 
 // 場地資料：每張場地一個檔案放在 arenas/（背景圖與地形格表一起），在這裡以代號登記。
 // 世界座標 = 背景圖像素；一格 CELL 像素；地形種類 0 與 1 擋車、子彈與地雷，其餘是地板。
 export const CELL = 8;
 export const GRID = 128;
-export const ARENAS = { [WASTELAND.id]: WASTELAND };
+const LIST = [WASTELAND, CITY, ATOLL, SPACEPORT, CONSTRUCTION, SNOWFIELD, FORTRESS, STADIUM, AIRPORT];
+export const ARENAS = Object.fromEntries(LIST.map(arena => [arena.id, arena]));
 export const DEFAULT_ARENA = WASTELAND.id;
 export const arenaById = id => ARENAS[id] ?? ARENAS[DEFAULT_ARENA];
 
-// 這場戰鬥用哪張場地。目前只有荒野一張；之後加更多張時在這裡依戰鬥種類抽選。
-export const chooseArena = () => DEFAULT_ARENA;
+// 這場戰鬥用哪張場地：BOSS 固定機場、試車場固定競技場，其他戰鬥用戰鬥的亂數從全部場地平均抽一張。
+export function chooseArena(type, random = Math.random) {
+  if (type === 'boss') return AIRPORT.id;
+  if (type === 'test') return STADIUM.id;
+  return pick(LIST, random).id;
+}
 
 const grids = new WeakMap();
 function gridOf(arena) {
