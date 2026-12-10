@@ -1955,6 +1955,22 @@ test('數值表：執行中替換立即套用，目前血量不超過新上限',
   assert.equal(raised.hp, 50 + bonus);
 });
 
+test('數值表：執行中替換時，蛛后召喚的護衛沿用召喚護衛的半徑', () => {
+  const session = new Session(profile);
+  const spider = new Battle([session.players[0]], 15, 'boss', 2, seeded(3));
+  spider.started = 0;
+  const escorts = () => spider.cars.filter(car => car.team === 1 && car.kind === 'dart');
+  for (let frame = 0; frame < 60 * 20 && !escorts().length; frame++) {
+    spider.cars.find(car => car.team === 0).hp = 999;
+    spider.step(1 / 60);
+  }
+  assert.ok(escorts().length, '蛛后沒有召喚護衛');
+  spider.setTuning({});
+  assert.ok(escorts().every(car => car.radius === 19));
+  spider.setTuning({ bosses: { spider: { summon: { radius: 23 } } } });
+  assert.ok(escorts().every(car => car.radius === 23));
+});
+
 test('數值表：執行中替換也套用到大廳與路線圖試車場，並夾住帶進下一場的血量', () => {
   const lobby = new Session(profile, 1, seeded(51));
   lobby.setTuning({ cars: { dart: { hp: 40, speed: 100 } } });

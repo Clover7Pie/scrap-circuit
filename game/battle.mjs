@@ -53,7 +53,7 @@ export class Battle {
         }
       } else {
         car.maxHp = this.enemyMaxHp(car);
-        car.radius = this.enemyStats(car.kind).radius;
+        car.radius = (car.rule === 'summon' ? this.tuning.bosses.spider.summon : this.enemyStats(car.kind)).radius;
       }
       car.hp = Math.min(car.hp, car.maxHp);
     }
