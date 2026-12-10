@@ -997,14 +997,19 @@ test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
 const vulcan = defaultTuning().weapons.vulcan;
 const buggy = defaultTuning().cars.buggy;
 const press = { throttle: 0, turn: 0, aim: null, fire: 0, press: 1 << 1 };
-const place = (car, x, y, angle, speed = 0) => Object.assign(car, { x, y, angle, moveAngle: angle, speed });
+// 固定靶（練習場）會慢慢回到原位，所以搬動它時原位一起更新。
+const place = (car, x, y, angle, speed = 0) => {
+  Object.assign(car, { x, y, angle, moveAngle: angle, speed });
+  if (car.home) car.home = { x, y };
+  return car;
+};
 const angleGap = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 // 練習場：一台玩家車（自動發射關閉，按鍵才開火）和一台不動不打的靶車，其他車都移走；兩台都放在出生點附近的空地。
-function lab(patch) {
-  const session = new Session(profile, 1, seeded(9), patch);
+function lab(patch, seed = 9) {
+  const session = new Session(profile, 1, seeded(seed), patch);
   for (const item of session.players[0].slots) if (item) item.auto = false;
-  const battle = new Battle(session.players, 1, 'test', 0, seeded(9), patch);
+  const battle = new Battle(session.players, 1, 'test', 0, seeded(seed), patch);
   const own = battle.cars.find(car => car.team === 0);
   const dummy = battle.cars.find(car => car.role === 'dummy');
   battle.cars = [own, dummy];
@@ -1018,8 +1023,8 @@ const probe = (battle, from, target, damage = vulcan.damage) => battle.shots.pus
 });
 
 // 從 bearing 方向 120 點外朝靶車開一槍（靶車車頭朝 facing），回傳靶車少掉的血。
-function damageFrom(facing, bearing, patch) {
-  const { battle, own, dummy, spawn } = lab(patch);
+function damageFrom(facing, bearing, patch, seed) {
+  const { battle, own, dummy, spawn } = lab(patch, seed);
   place(dummy, spawn.x, spawn.y, facing);
   place(own, spawn.x + Math.cos(bearing) * 120, spawn.y + Math.sin(bearing) * 120, bearing + Math.PI);
   battle.setInput('host', press);
@@ -1038,7 +1043,9 @@ test('裝甲：打正面扣前裝甲、打背面扣後裝甲、打側面兩個�
   assert.equal(damageFrom(-Math.PI / 2, 0), rear, '從右側打');
   assert.equal(damageFrom(Math.PI / 2, 0), rear, '從左側打');
   assert.equal(damageFrom(Math.PI, Math.PI / 2), rear, '東西向的車被南邊打');
-  for (const facing of [Math.PI, 0]) assert.equal(damageFrom(facing, 0), damageFrom(facing, 0), '同樣的打法每次扣一樣多');
+  for (const [facing, expected] of [[0, front], [Math.PI, rear]]) {
+    for (const seed of [1, 2, 3, 77, 12345]) assert.equal(damageFrom(facing, 0, undefined, seed), expected, `亂數種子 ${seed} 也扣一樣多`);
+  }
   // 數值表改了裝甲，扣的血跟著變。
   assert.equal(damageFrom(0, 0, { cars: { buggy: { armor: { front: 500 } } } }), vulcan.damage - 500);
   assert.equal(damageFrom(Math.PI, 0, { cars: { buggy: { armor: { rear: 50 } } } }), vulcan.damage - 50);
@@ -1125,13 +1132,16 @@ test('被打中：擊退是額外往遠離攻擊的方向推，推的距離隨�
     place(own, spawn.x + 120, spawn.y, Math.PI);
     battle.setInput('host', press);
     let hit = 0;
+    let moved = null;
     for (let step = 1; step <= 30; step++) {
       const hp = dummy.hp;
       battle.step();
       if (dummy.hp < hp && !hit) hit = step;
+      // 擊退剛結束的那一步量位移（之後固定靶會慢慢回原位）。
+      if (hit && !moved && !dummy.knock && !dummy.pending && dummy.hitStop === 0 && step > hit + 1) moved = { dx: dummy.x - spawn.x, dy: dummy.y - spawn.y };
     }
-    assert.ok(hit);
-    return { dx: dummy.x - spawn.x, dy: dummy.y - spawn.y, weight: dummy.weight };
+    assert.ok(hit && moved);
+    return { ...moved, weight: dummy.weight };
   };
   const light = knocked();
   assert.equal(light.weight, 225);
@@ -1150,26 +1160,109 @@ test('被打中：只有真的受傷才會停頓，30mm 火神砲打中固定停
   place(own, spawn.x + 120, spawn.y, Math.PI);
   battle.setInput('host', press);
   let stops = 0;
-  for (let step = 0; step < 20; step++) {
+  let maxInvuln = 0;
+  const hits = [];
+  for (let step = 1; step <= 20; step++) {
+    if (hits.length) probe(battle, own, dummy);
+    const hp = dummy.hp;
     battle.step();
-    if (dummy.hitStop > 0) stops++;
+    if (dummy.hitStop > 0 && (!hits.length || (hits.length === 1 && dummy.hp === hp))) stops++;
+    maxInvuln = Math.max(maxInvuln, dummy.invuln);
+    if (dummy.hp < hp) hits.push(step);
   }
   assert.equal(vulcan.hitStop, 1);
   assert.equal(vulcan.invuln, 0);
   assert.equal(stops, 1);
+  assert.equal(maxInvuln, 0, '被 30mm 打中沒有無敵時間');
+  // 停頓只有 1 步，沒有無敵，所以緊接著的下一發在停頓結束那一步就又打得中。
+  assert.deepEqual(hits.slice(0, 2).map((step, index, all) => index ? step - all[0] : 0), [0, 2]);
+});
+
+test('敵人的武器暫時不耗彈藥：連射超過 100 發之後仍然會開火', () => {
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(4));
+  const own = battle.cars.find(car => car.team === 0);
+  const turret = battle.cars.find(car => car.role === 'turret');
+  battle.cars = [own, turret];
+  own.hp = own.maxHp = 1e12;
+  own.guns[1].auto = false;
+  const { x, y } = battle.arena.spawn;
+  place(own, x, y, 0);
+  place(turret, x + 200, y, Math.PI);
+  turret.attack = 0;
+  let late = 0;
+  let fired = 0;
+  for (let step = 0; step < 14 * 140; step++) {
+    battle.step();
+    own.x = x; // 被打退的車搬回原位，讓靶車一直打得到
+    own.y = y;
+    fired += battle.shots.filter(shot => shot.team === 1 && shot.flown < shot.pitch + 1e-9).length;
+    if (step >= 14 * 120) late += battle.shots.filter(shot => shot.team === 1).length;
+  }
+  assert.ok(fired > 100, `一共只打出 ${fired} 發`);
+  assert.ok(late > 0, '第 120 發以後敵人沒有再開火');
+  assert.notEqual(turret.guns[1].ammo, 0);
+});
+
+test('練習場的靶被打倒就地重置：致命一擊不再套用停頓、無敵與擊退', () => {
+  const stun = { weapons: { vulcan: { hitStop: 5, invuln: 4, knockSteps: 3, knockForce: 512 } } };
+  const { battle, own, dummy, spawn } = lab(stun);
+  place(dummy, spawn.x, spawn.y, 0);
+  place(own, spawn.x + 120, spawn.y, Math.PI);
+  dummy.hp = 100;
+  battle.setInput('host', press);
+  run(battle, 20);
+  assert.equal(dummy.hp, dummy.maxHp, '靶倒下後重置');
+  assert.deepEqual([dummy.hitStop, dummy.invuln, dummy.pending, dummy.knock], [0, 0, null, null]);
+  assert.deepEqual([dummy.x, dummy.y], [spawn.x, spawn.y]);
+  // 撞死也一樣：靶重置後沒有停頓，撞的那一台照常停頓。
+  const crash = ram(1184, { dummyHp: 1 });
+  assert.equal(crash.dummy.hp, crash.dummy.maxHp);
+  assert.deepEqual([crash.dummy.hitStop, crash.dummy.pending], [0, null]);
+  assert.ok(crash.own.hitStop > 0);
+});
+
+test('固定靶被打退後會慢慢回到原位：擊退看得到，連續被打也不會越飄越遠', () => {
+  const knock = { weapons: { vulcan: { hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 512 } } };
+  const { battle, own, dummy, spawn } = lab(knock);
+  place(dummy, spawn.x, spawn.y, 0);
+  place(own, spawn.x + 120, spawn.y, Math.PI);
+  battle.setInput('host', press);
+  let hit = 0;
+  let pushed = 0;
+  for (let step = 1; step <= 40; step++) {
+    const hp = dummy.hp;
+    battle.step();
+    if (dummy.hp < hp && !hit) hit = step;
+    if (hit && !dummy.knock && !pushed && dummy.hitStop === 0 && step > hit + 1) pushed = dummy.x - spawn.x;
+  }
+  assert.ok(pushed < -1, `擊退要看得到，實際 ${pushed}`);
+  assert.ok(Math.abs(dummy.x - spawn.x) < 1e-9 && Math.abs(dummy.y - spawn.y) < 1e-9, '之後回到原位');
+  // 持續開火：每 14 步打一次，位移始終在一次擊退的範圍內。
+  const sustained = lab(knock);
+  place(sustained.dummy, sustained.spawn.x, sustained.spawn.y, 0);
+  place(sustained.own, sustained.spawn.x + 120, sustained.spawn.y, Math.PI);
+  sustained.own.guns[1].auto = true;
+  let farthest = 0;
+  for (let step = 0; step < 600; step++) {
+    sustained.battle.step();
+    farthest = Math.max(farthest, Math.hypot(sustained.dummy.x - sustained.spawn.x, sustained.dummy.y - sustained.spawn.y));
+  }
+  assert.ok(farthest > 1 && farthest < 12, `最遠離開原位 ${farthest}`);
 });
 
 // 撞擊：own 以 speed 從西邊撞向靶車（靶車車頭朝 facing）。
-function ram(speed, { gap = 100, throttle = 1, weights } = {}) {
+function ram(speed, { gap = 100, throttle = 1, weights, facing = 0, dummyHp } = {}) {
   const { battle, own, dummy, spawn } = lab();
-  place(dummy, spawn.x + gap / 2, spawn.y, 0);
+  place(dummy, spawn.x + gap / 2, spawn.y, facing);
+  if (dummyHp) dummy.hp = dummyHp;
+  const startHp = dummy.hp;
   place(own, spawn.x - gap / 2, spawn.y, 0, speed);
   if (weights) [own.weight, dummy.weight] = weights;
   let contact = null;
   for (let step = 1; step <= 60 && !contact; step++) {
     battle.setInput('host', { throttle, turn: 0, aim: null, fire: 0, press: 0 });
     battle.step();
-    if (own.hp < own.maxHp || dummy.hp < dummy.maxHp || own.hitStop > 0 || dummy.hitStop > 0) contact = step;
+    if (own.hp < own.maxHp || dummy.hp !== startHp || own.hitStop > 0 || dummy.hitStop > 0) contact = step;
   }
   assert.ok(contact, '沒有撞上');
   return { battle, own, dummy, contact };
@@ -1194,6 +1287,14 @@ test('車撞車：傷害 ＝ 衝撞力 × 速度係數 × 重量係數 ÷ 2 － 
   assert.equal(dummy.hp, hp);
 });
 
+test('車撞車：撞到對方車頭（前裝甲）時扣前裝甲，傷害仍大於 0', () => {
+  const { dummy, own } = ram(1184, { facing: Math.PI });
+  assert.equal(dummy.maxHp - dummy.hp, 768 / 2 - buggy.armor.front);
+  assert.ok(dummy.maxHp - dummy.hp > 0);
+  assert.equal(own.hp, own.maxHp);
+  assert.equal(dummy.hitStop, Math.floor(256 / 32) + 1);
+});
+
 test('車撞車：撞得慢就傷不到對方（但仍會停頓），重的車撞輕的車比較痛', () => {
   const slow = ram(300, { gap: 50, throttle: 0 });
   assert.equal(slow.dummy.hp, slow.dummy.maxHp);
@@ -1204,24 +1305,30 @@ test('車撞車：撞得慢就傷不到對方（但仍會停頓），重的車�
   assert.equal(lost(ram(1184, { weights: [125, 225] })), 768 * 206 / 256 / 2 - buggy.armor.rear);
 });
 
-test('車撞車：車停頓與無敵時撞上不受傷，車撞牆則只減速', () => {
-  const { battle, own, dummy, spawn } = lab();
-  place(dummy, spawn.x + 60, spawn.y, 0);
-  place(own, spawn.x - 40, spawn.y, 0, 1184);
-  dummy.invuln = 99;
-  for (let step = 0; step < 40; step++) {
-    battle.setInput('host', { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 });
-    battle.step();
+test('車撞車：對方在無敵或停頓中撞上不受傷，車撞牆則大幅減速且不扣血', () => {
+  const throttle = { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 };
+  for (const state of [{ invuln: 99 }, { hitStop: 99 }]) {
+    const { battle, own, dummy, spawn } = lab();
+    place(dummy, spawn.x + 60, spawn.y, 0);
+    place(own, spawn.x - 40, spawn.y, 0, 1184);
+    Object.assign(dummy, state);
+    for (let step = 0; step < 40; step++) {
+      battle.setInput('host', throttle);
+      battle.step();
+    }
+    assert.equal(dummy.hp, dummy.maxHp, `${Object.keys(state)[0]} 時不受傷`);
+    assert.ok(own.x > spawn.x - 40 + 20, '撞上之前確實開過去了');
   }
-  assert.equal(dummy.hp, dummy.maxHp);
+  const { battle, own } = lab();
   const wall = eastWall(battle.arena, 600, 444);
   place(own, wall - 60, 444, 0, 1184);
   for (let step = 0; step < 60; step++) {
-    battle.setInput('host', { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 });
+    battle.setInput('host', throttle);
     battle.step();
   }
   assert.equal(own.hp, own.maxHp, '撞牆不扣血');
   assert.ok(own.x + own.radius <= wall);
+  assert.ok(own.speed < 1184 / 2, `撞牆後速度 ${own.speed} 應該大幅下降`);
 });
 
 // 直線起步：重量 weight 的越野車全油門，回傳每一步結束時的速度。
@@ -1405,22 +1512,25 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
   assert.equal(battle.result, 'loss');
 });
 
-test('電腦敵人：目標不在正前方 40 度內就不開火，先轉向', () => {
-  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3));
-  battle.started = 0;
-  const own = battle.cars.find(car => car.team === 0);
-  const [enemy] = battle.cars.filter(car => car.team === 1);
-  battle.cars = [own, enemy];
-  own.guns[1].auto = false;
-  const { x, y } = battle.arena.spawn;
-  place(own, x, y, 0);
-  place(enemy, x + 200, y, 0);
-  enemy.attack = 0;
-  battle.step();
-  assert.equal(battle.shots.filter(shot => shot.team === 1).length, 0);
-  place(enemy, x + 200, y, Math.PI);
-  battle.step();
-  assert.equal(battle.shots.filter(shot => shot.team === 1).length, 1);
+test('電腦敵人：目標不在正前方 40 度內就不開火，剛好在內側與外側各測一次', () => {
+  const shotsWhenOff = offset => {
+    const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3));
+    battle.started = 0;
+    const own = battle.cars.find(car => car.team === 0);
+    const [enemy] = battle.cars.filter(car => car.team === 1);
+    battle.cars = [own, enemy];
+    own.guns[1].auto = false;
+    const { x, y } = battle.arena.spawn;
+    place(own, x, y, 0);
+    // 敵車在玩家東邊，車頭正對玩家是朝西（π）；再偏 offset 度。
+    place(enemy, x + 200, y, Math.PI + offset * Math.PI / 180);
+    enemy.attack = 0;
+    battle.step();
+    return battle.shots.filter(shot => shot.team === 1).length;
+  };
+  assert.equal(defaultTuning().enemy.fireAngle, 40);
+  for (const offset of [0, 39, -39]) assert.equal(shotsWhenOff(offset), 1, `偏 ${offset} 度要開火`);
+  for (const offset of [41, -41, 90, 180]) assert.equal(shotsWhenOff(offset), 0, `偏 ${offset} 度不開火`);
 });
 
 test('敵人數量：單人 1～3 台隨樓層增加，菁英戰多 1 台，每多一位玩家多 1 台，數字都在數值表', () => {
@@ -1468,6 +1578,18 @@ test('戰鬥結束後的回血是最大血量的比例，單人、多人都一�
   for (const enemy of lowBattle.cars.filter(entry => entry.team === 1)) enemy.hp = 0;
   frames(low, 1);
   assert.equal(low.players[0].hp, Math.ceil(32768 * .18) + Math.ceil(32768 * .03));
+
+  // 2 人：每個人各自以自己的最大血量比例回血。
+  const team = start(2);
+  const teamBattle = fight(team);
+  const [one, two] = teamBattle.cars.filter(entry => entry.team === 0);
+  one.hp = 20000;
+  two.hp = 10;
+  for (const enemy of teamBattle.cars.filter(entry => entry.team === 1)) enemy.hp = 0;
+  frames(team, 1);
+  assert.equal(team.phase, 'reward');
+  const heal = Math.ceil(32768 * .03);
+  assert.deepEqual(team.players.map(entry => entry.hp), [20000 + heal, Math.ceil(32768 * .18) + heal]);
 });
 
 test('救援：倒下的玩家被隊友靠近 2.5 秒後以 25% 血量救起', () => {
@@ -1480,11 +1602,10 @@ test('救援：倒下的玩家被隊友靠近 2.5 秒後以 25% 血量救起', (
   two.x = one.x + 35;
   two.y = one.y;
   for (const opponent of battle.cars.filter(car => car.team === 1)) opponent.attack = 99;
-  for (let frame = 0; frame < 149; frame++) battle.step();
-  assert.equal(one.hp, 0, '還沒滿 2.5 秒');
-  for (let frame = 0; frame < 8; frame++) battle.step();
-  assert.ok(one.hp > 0);
-  assert.ok(one.hp <= Math.ceil(32768 * .25));
+  let steps = 0;
+  while (one.hp === 0 && steps < 300) { battle.step(); steps++; }
+  assert.ok(steps >= 150 && steps <= 152, `救起花了 ${steps} 步`);
+  assert.equal(one.hp, Math.ceil(32768 * defaultTuning().battle.reviveHpFraction));
 });
 
 // 簡單的自動駕駛：全油門朝最近的敵車開過去並瞄準它（用的是玩家一般的輸入訊息）。
@@ -1715,8 +1836,13 @@ test('配裝容量限制：關閉時同樣的操作一律接受', () => {
   const session = limitedMap('buggy', false);
   for (const slot of [0, 2, 3, 4, 5]) assert.equal(put(session, 'vulcan', slot), true);
   assert.deepEqual(equipped(session), Array(6).fill('vulcan'));
+  const before = layout(session);
   session.dispatch('host', { type: 'equip', id: session.view('host').self.slots[1].id, slot: 5 });
   assert.deepEqual(equipped(session), Array(6).fill('vulcan'));
+  assert.notEqual(layout(session), before, '第 1 格與第 5 格的武器真的對調了');
+  const swapped = before.split(',');
+  [swapped[1], swapped[5]] = [swapped[5], swapped[1]];
+  assert.equal(layout(session), swapped.join());
 });
 
 test('配裝容量限制：背包裡的武器不算容量', () => {
@@ -2061,6 +2187,7 @@ test('作弊背包：開啟配裝容量限制時，大廳超載的配置會重�
   for (let slot = 0; slot < 6; slot++) cheat(session, { type: 'cheatEquip', key: 'vulcan', level: 1, slot });
   session.dispatch('host', { type: 'loadLimit', on: true });
   assert.deepEqual(player.slots.map(item => item?.key ?? null), [null, 'vulcan', null, null, null, null]);
+  assert.equal(player.slots[1].id, player.starterItem.id, '留下的是起始武器');
   assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[0], null);
 
   const fitting = solo();
@@ -2089,7 +2216,8 @@ test('數值表：開局傳入自訂數值，武器傷害與車輛血量跟著�
     const session = new Session({ ...profile, auto: false }, 1, seeded(51), tuning);
     const { cars, arena } = session.lobbyBattle;
     Object.assign(cars.find(car => car.id === 'host'), { x: arena.spawn.x, y: arena.spawn.y, angle: 0, speed: 0 });
-    Object.assign(cars.find(car => car.kind === 'buggy' && car.team === 1 && car.role === 'dummy'), { x: arena.spawn.x + 200, y: arena.spawn.y });
+    const target = cars.find(car => car.kind === 'buggy' && car.team === 1 && car.role === 'dummy');
+    Object.assign(target, { x: arena.spawn.x + 200, y: arena.spawn.y, home: { x: arena.spawn.x + 200, y: arena.spawn.y } });
     session.dispatch('host', { ...neutralInput, press: 1 << 1 });
     frames(session, 40);
     const view = session.view('host');

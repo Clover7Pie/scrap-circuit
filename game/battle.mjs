@@ -5,6 +5,7 @@ const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 const STEP = 1 / 60; // 原作的一次更新 ＝ 本作的一步（1/60 秒）；速度值 ÷ 256 ＝ 每步移動的像素
 const ENEMY_SPAWN_DISTANCE = 400;
+const EASE_HOME = 2; // 固定靶每步回原位的距離
 const SHOT_PITCH = 2; // 子彈每次最多前進這麼遠就檢查一次碰撞，避免高速子彈穿過碰撞區
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -144,11 +145,11 @@ export class Battle {
     const geometry = carGeometry(this.tuning.cars[kind].hit);
     const radius = Math.max(geometry.front.radius, geometry.rear.radius);
     [x, y] = x === undefined ? this.farSpot(radius) : this.openSpot(x, y, radius);
-    const spec = this.tuning.weapons.vulcan;
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
-      guns: [null, { id: ++this.sequence, key: 'vulcan', level: 1, ammo: spec.ammo, cd: 0, auto: false }, null, null, null, null],
+      // 電腦車的彈藥暫時不會用完（ammo: null ＝ 不計）；撿補給與電腦補彈等 23、25 再做。
+      guns: [null, { id: ++this.sequence, key: 'vulcan', level: 1, ammo: null, cd: 0, auto: false }, null, null, null, null],
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
     Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random() });
@@ -253,6 +254,7 @@ export class Battle {
       }
     }
     if (car.knock) this.knockback(car);
+    else if (car.rule === 'fixed') this.easeHome(car);
     if (car.team === 1) this.think(car, players);
     this.control(car);
   }
@@ -268,6 +270,19 @@ export class Battle {
     if (!this.blocked(x, car.y, car.radius)) car.x = x;
     if (!this.blocked(car.x, y, car.radius)) car.y = y;
     if (--knock.left <= 0) car.knock = null;
+  }
+
+  // 練習場的固定靶：被打退後每步往原位挪 2 點（停頓與擊退期間不動）。
+  easeHome(car) {
+    const dx = car.home.x - car.x;
+    const dy = car.home.y - car.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 1e-9) return;
+    const move = Math.min(EASE_HOME, length) / length;
+    const x = car.x + dx * move;
+    const y = car.y + dy * move;
+    if (!this.blocked(x, car.y, car.radius)) car.x = x;
+    if (!this.blocked(car.x, y, car.radius)) car.y = y;
   }
 
   resetDummy(car) {
@@ -463,10 +478,13 @@ export class Battle {
   }
 
   // 扣血（含舊成長系統的受傷加成與護罩減傷）；歸零時留下爆炸特效，練習場的靶則直接重置。
+  // 回傳 true 表示這次扣血讓車倒下（練習場的靶倒下後已重置，呼叫的人不要再對它套用停頓與擊退）。
   damage(car, amount) {
     car.hp = Math.max(0, car.hp - amount * (car.incoming || 1) * (car.shield > 0 ? this.tuning.battle.shieldDamageFactor : 1));
     this.effects.push({ kind: car.hp ? 'hit' : 'ring', x: car.x, y: car.y, size: car.hp ? 12 : 46, life: car.hp ? .18 : .49, color: car.color });
-    if (car.hp === 0 && this.type === 'test') this.resetDummy(car);
+    if (car.hp > 0) return false;
+    if (this.type === 'test') this.resetDummy(car);
+    return true;
   }
 
   // 一次攻擊命中：傷害 ＝ 攻擊力 － 被打那一面的裝甲，≤ 0 就不受傷、也沒有後續；有傷害則依序停頓、無敵、擊退。
@@ -475,8 +493,7 @@ export class Battle {
     if (this.immune(car)) return false;
     const amount = attack.damage - car.armor[side];
     if (amount <= 0) return true;
-    this.damage(car, amount);
-    if (car.hp <= 0) return true;
+    if (this.damage(car, amount)) return true;
     const dx = car.x - from.x;
     const dy = car.y - from.y;
     const length = Math.hypot(dx, dy);
@@ -525,9 +542,9 @@ export class Battle {
     const hits = [[a, b, bSide ?? 'front'], [b, a, aSide]].map(([rammer, victim, side]) => [victim, blow(rammer, victim, side)]);
     // 先判斷兩邊能不能受傷再一起扣，才不會因為誰先算而互相影響。
     const hurt = hits.map(([victim, { damage }]) => !this.immune(victim) && damage > 0);
-    hits.forEach(([victim, { damage }], index) => { if (hurt[index]) this.damage(victim, damage); });
-    for (const [victim, { stop }] of hits) {
-      if (victim.hp <= 0) continue;
+    const down = hits.map(([victim, { damage }], index) => hurt[index] && this.damage(victim, damage));
+    for (const [index, [victim, { stop }]] of hits.entries()) {
+      if (down[index] || victim.hp <= 0) continue;
       victim.hitStop = Math.max(victim.hitStop, stop);
       victim.pending ??= { invuln: 0, knockSteps: 0, force: 0, dx: 0, dy: 0 };
     }
