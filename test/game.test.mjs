@@ -1999,6 +1999,25 @@ test('壓路機慢速時和一般車一樣會撞開對方，不能穿過去', ()
   assert.ok(own.x < dummy.x, '穿過去了');
 });
 
+test('電腦壓路機車頭朝著牆也轉得出來，不會永遠卡住', () => {
+  const session = new Session(profile, 1, seeded(9));
+  const battle = new Battle(session.players, 1, 'battle', 0, seeded(9), undefined, 'wasteland');
+  battle.started = 0;
+  const own = battle.cars.find(car => car.team === 0);
+  for (const gun of own.guns.filter(Boolean)) gun.auto = false;
+  const foe = battle.enemy('roller', 400, 444, 'floor');
+  battle.cars = [own, foe];
+  let wall = 400;
+  while (!battle.blocked(wall + 1, 444, foe.radius)) wall++;
+  place(foe, wall, 444, 0);
+  // 玩家固定在牆的反方向，電腦車得掉頭才追得到。
+  for (let step = 0; step < 240; step++) {
+    Object.assign(own, { x: wall - 250, y: 444, speed: 0, hp: own.maxHp });
+    battle.step();
+  }
+  assert.ok(Math.hypot(foe.x - wall, foe.y - 444) > 50, '4 秒後還卡在牆邊');
+});
+
 test('壓路機車身：一直貼著的話，每次停頓 12 步、無敵 2 步過後再打一次；隊友照樣打得到', () => {
   const { battle, own, dummy, spawn } = lab(undefined, 9, 'roller');
   const hits = [];

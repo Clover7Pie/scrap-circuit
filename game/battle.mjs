@@ -525,7 +525,10 @@ export class Battle {
     const desired = approach ? toTarget : toTarget + Math.PI;
     const obstacle = this.blocked(car.x + Math.cos(desired) * 58, car.y + Math.sin(desired) * 58, car.radius + 8);
     input.aim = desired + (obstacle ? this.detour(car, desired) : 0);
-    input.throttle = Math.abs(angleDelta(input.aim, car.angle)) >= rules.turnSlowAngle * DEG ? rules.turnSlowThrottle : 1;
+    const sharp = Math.abs(angleDelta(input.aim, car.angle)) >= rules.turnSlowAngle * DEG;
+    // 輪胎車要有速度才轉得動：還沒到最低可轉向速度時踩滿，否則貼著牆的重車（壓路機）會永遠轉不出來。
+    const rolling = Math.abs(car.speed) >= (this.tuning.cars[car.kind].steer.minSpeed ?? 0);
+    input.throttle = sharp && rolling ? rules.turnSlowThrottle : 1;
   }
 
   // 這一步子彈要走的路切成小段逐段檢查：撞牆就消失；碰到車的碰撞區就依碰到的面扣裝甲。
