@@ -1682,6 +1682,43 @@ test('救援：倒下的玩家被隊友靠近 2.5 秒後以 25% 血量救起', (
   assert.equal(one.hp, Math.ceil(32768 * defaultTuning().battle.reviveHpFraction));
 });
 
+test('救援：救起的車是靜止的，不帶著倒下前的速度（壓路機不會一復活就撞傷救它的人）', () => {
+  const [first] = players4();
+  const team = new Battle([{ ...first, id: 'p0', car: 'roller' }, { ...first, id: 'p1' }], 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  team.started = 0;
+  const [roller, mate] = team.cars.filter(car => car.team === 0);
+  const enemy = team.cars.find(car => car.team === 1);
+  enemy.role = 'dummy';
+  team.cars = [roller, mate, enemy];
+  // 關掉自動射擊：這裡只看車身有沒有撞傷人。
+  for (const car of [roller, mate]) for (const gun of car.guns.filter(Boolean)) gun.auto = false;
+  place(roller, 388, 444, 0, 1536);
+  place(mate, 456, 444, 0);
+  roller.hp = 0;
+  let steps = 0;
+  while (roller.hp === 0 && steps < 300) { team.step(); steps++; }
+  assert.ok(roller.hp > 0, '沒有救起來');
+  assert.deepEqual([roller.speed, roller.moveAngle], [0, roller.angle]);
+  const before = mate.hp;
+  run(team, 30);
+  assert.equal(mate.hp, before);
+});
+
+test('數值表：戰鬥中把車身調大，貼著牆的車會挪到空位，不會卡在牆裡', () => {
+  const { battle, own } = lab();
+  const wall = eastWall(battle.arena, 400, 444);
+  place(own, wall - own.radius - 1, 444, 0);
+  assert.ok(!battle.blocked(own.x, own.y, own.radius));
+  const before = own.radius;
+  battle.setTuning({ cars: { buggy: { hit: { size: defaultTuning().cars.buggy.hit.size * 2 } } } });
+  assert.ok(own.radius > before);
+  assert.ok(!battle.blocked(own.x, own.y, own.radius), '車身還卡在牆裡');
+  // 沒被牆卡到的車留在原地。
+  const spot = [own.x, own.y];
+  battle.setTuning({ cars: { buggy: { hit: { size: defaultTuning().cars.buggy.hit.size * 2 }, hp: 100 } } });
+  assert.deepEqual([own.x, own.y], spot);
+});
+
 // 簡單的自動駕駛：全油門朝最近的敵車開過去並瞄準它（用的是玩家一般的輸入訊息）。
 function pilot(session) {
   for (const player of session.players) {

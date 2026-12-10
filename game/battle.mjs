@@ -68,6 +68,14 @@ export class Battle {
       }
       car.hp = Math.min(car.hp, car.maxHp);
     }
+    for (const car of this.cars) this.unstick(car);
+  }
+
+  // 車身變大後原地可能卡在牆裡（卡住就開不動），挪到最近的空位；沒碰到牆的車不動。
+  unstick(car) {
+    if (!this.blocked(car.x, car.y, car.radius)) return;
+    const others = this.cars.filter(entry => entry !== car);
+    [car.x, car.y] = this.openSpot(car.x, car.y, car.radius, car, () => true, others);
   }
 
   bossScale() {
@@ -139,11 +147,8 @@ export class Battle {
       const current = this.cars.find(entry => entry.id === player.id);
       if (changed) {
         Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: car.moveAngle, speed: car.speed });
-        // 換成比較大的車時，原地可能卡在牆裡（卡住就開不動），挪到最近的空位。
-        if (this.blocked(current.x, current.y, current.radius)) {
-          const others = this.cars.filter(entry => entry !== current);
-          [current.x, current.y] = this.openSpot(current.x, current.y, current.radius, current, () => true, others);
-        }
+        // 換成比較大的車時，原地可能卡在牆裡。
+        this.unstick(current);
       }
       current.color = player.color;
       current.name = player.name;
@@ -334,7 +339,8 @@ export class Battle {
       car.hp = Math.ceil(car.maxHp * rules.reviveHpFraction);
       car.shield = rules.reviveShield;
       car.revive = 0;
-      Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
+      // 救起來是靜止的：留著倒下前的速度的話，壓路機一復活就會撞傷旁邊救它的人。
+      Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
       this.effects.push({ kind: 'ring', x: car.x, y: car.y, size: 68, life: .65, color: '#baf18c' });
     }
   }
