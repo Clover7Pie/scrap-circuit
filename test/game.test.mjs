@@ -3783,6 +3783,25 @@ test('金手指畫面：表單包含每個欄位，改過的欄位有標示並�
   assert.match(tuningFormHtml({}, table), /data-path="extras\.flag"/);
 });
 
+test('金手指分類：每台車、每把武器各一顆按鈕，加上電腦敵車、戰鬥規則、補給，每個欄位組都歸得到類', async () => {
+  const { tuningCategories, tuningFormHtml, tuningTabsHtml } = await tuningData();
+  const defaults = defaultTuning();
+  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'enemy', 'battle', 'economy'];
+  assert.deepEqual(tuningCategories(defaults).map(category => category.id), ids);
+  assert.deepEqual(tuningCategories(defaults)[0], { id: 'cars.buggy', title: '越野車', subtitle: '輪胎車' });
+  for (const { title, subtitle } of tuningCategories(defaults)) assert.match(title + subtitle, /[一-鿿]/);
+  const sections = [...tuningFormHtml({}, defaults).matchAll(/<section class="tuning-group" data-category="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual([...new Set(sections)], ids);
+
+  const tabs = tuningTabsHtml({ cars: { rally: { armor: { front: 1 } } } }, 'cars.buggy', defaults);
+  const button = id => tabs.match(new RegExp(`<button[^>]*data-category="${id.replace('.', '\\.')}"[^>]*>`))[0];
+  assert.match(button('cars.buggy'), /aria-pressed="true"/);
+  assert.doesNotMatch(button('cars.buggy'), /changed/);
+  assert.match(button('cars.rally'), /aria-pressed="false" class="changed"/);
+  assert.equal(tabs.match(/aria-pressed="true"/g).length, 1);
+  assert.doesNotMatch(tuningTabsHtml({}, null, defaults), /aria-pressed="true"|changed/);
+});
+
 test('金手指畫面：目前的每個欄位與分組都有中文名稱，英文代號以小字保留', async () => {
   const { fieldLabel, groupLabel, tuningFields, tuningFormHtml } = await tuningData();
   const defaults = defaultTuning();

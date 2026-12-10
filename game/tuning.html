@@ -12,6 +12,11 @@
     .tuning-bar h1 { font-size: 1.3rem; margin-bottom: .45rem; }
     .tuning-bar .button-row { flex-wrap: wrap; margin-top: .5rem; }
     .tuning-bar input[type=search] { flex: 1 1 14rem; }
+    .tuning-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: .4rem; margin-top: 1rem; }
+    .tuning-tabs button { padding: .38rem .36rem; }
+    .tuning-tabs strong, .tuning-tabs small { display: block; }
+    .tuning-tabs small { font-size: .66rem; margin-top: .11rem; color: var(--mute); }
+    .tuning-tabs button.changed strong::after { content: " ●"; color: var(--rust); }
     .tuning-status { margin: .3rem 0 0; font-size: .85rem; color: var(--mute); }
     .tuning-status.ok { color: var(--green); }
     .tuning-status.warn { color: var(--rust); }

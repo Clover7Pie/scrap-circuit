@@ -1,11 +1,13 @@
 // 金手指網頁：列出數值表的所有欄位，改了立即存進 localStorage（只存差異），並用 BroadcastChannel 通知同一個瀏覽器裡的遊戲分頁。
 import { defaultTuning } from './catalog.mjs';
-import { TUNING_CHANNEL, exportTuning, getPath, loadTuningDiff, parseFieldText, saveTuningDiff, tuningFields, tuningFormHtml, withFieldValue } from './tuning-data.mjs';
+import { TUNING_CHANNEL, exportTuning, getPath, loadTuningDiff, parseFieldText, saveTuningDiff, tuningCategories, tuningFields, tuningFormHtml, tuningTabsHtml, withFieldValue } from './tuning-data.mjs';
 
 const defaults = defaultTuning();
 const fields = new Map(tuningFields(defaults).map(field => [field.id, field]));
 const version = window.gameVersion || '';
 let diff = loadTuningDiff(localStorage);
+// 目前看的分類（一台車、一把武器或一組規則）。
+let selected = tuningCategories(defaults)[0].id;
 
 const root = document.getElementById('tuning-app');
 root.innerHTML = `<div class="tuning-bar">
@@ -19,20 +21,24 @@ root.innerHTML = `<div class="tuning-bar">
     <p id="tuning-count" class="tuning-status"></p>
     <p id="tuning-status" class="tuning-status" role="status" aria-live="polite"></p>
   </div>
+  <div id="tuning-tabs" class="tuning-tabs" role="group" aria-label="分類"></div>
   <div id="tuning-form"></div>`;
 const form = document.getElementById('tuning-form');
+const tabs = document.getElementById('tuning-tabs');
 const search = document.getElementById('tuning-search');
 const statusLine = document.getElementById('tuning-status');
 
+// 打了搜尋字就跨所有分類找（按鈕都不選中）；沒打字只顯示選中的分類。
 function applyFilter() {
   const query = search.value.trim().toLowerCase();
+  tabs.innerHTML = tuningTabsHtml(diff, query ? null : selected, defaults);
   for (const group of form.querySelectorAll('.tuning-group')) {
     let shown = 0;
     for (const row of group.querySelectorAll('.tuning-field')) {
       row.hidden = Boolean(query) && !row.dataset.search.includes(query);
       if (!row.hidden) shown++;
     }
-    group.hidden = shown === 0;
+    group.hidden = shown === 0 || (!query && group.dataset.category !== selected);
   }
 }
 
@@ -47,6 +53,7 @@ function markRow(row, field) {
   const changed = getPath(diff, field.path) !== undefined;
   row.classList.toggle('changed', changed);
   row.querySelector('[data-act="reset-field"]').hidden = !changed;
+  tabs.innerHTML = tuningTabsHtml(diff, search.value.trim() ? null : selected, defaults);
   const count = tuningFields(diff).length;
   document.getElementById('tuning-count').textContent = count ? `已修改 ${count} 個欄位（和預設值不同）` : '目前全部都是預設值。';
 }
@@ -103,7 +110,13 @@ search.addEventListener('input', applyFilter);
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-act]');
   if (!button) return;
-  if (button.dataset.act === 'reset-field') {
+  if (button.dataset.act === 'category') {
+    selected = button.dataset.category;
+    search.value = '';
+    applyFilter();
+    // 按鈕列整個重畫過，把鍵盤焦點放回剛按的那一顆。
+    tabs.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+  } else if (button.dataset.act === 'reset-field') {
     const field = fields.get(button.dataset.path);
     const row = button.closest('.tuning-field');
     const input = row.querySelector('input');

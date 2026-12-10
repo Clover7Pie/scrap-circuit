@@ -1,6 +1,6 @@
 // 金手指（調整數值）用的純資料函式：不碰 DOM，遊戲與調整網頁共用，也方便測試。
 // 儲存的是「和預設值不同的部分」（差異）：之後預設值改了，沒被調過的欄位會跟著新預設。
-import { defaultTuning, mergeTuning } from './catalog.mjs';
+import { CARS, WEAPONS, defaultTuning, mergeTuning } from './catalog.mjs';
 import { fieldLabel, groupLabel } from './tuning-labels.mjs';
 
 export { fieldLabel, groupLabel };
@@ -133,6 +133,28 @@ function fieldRow(field, defaultValue, changed) {
     `<button type="button" data-act="reset-field" data-path="${path}" title="還原這個欄位的預設值"${changed ? '' : ' hidden'}>還原</button></div>`;
 }
 
+// 分類按鈕：車與武器一項一類，其他照數值表的第一層分。
+export const categoryOf = path => path.slice(0, path[0] === 'cars' || path[0] === 'weapons' ? 2 : 1).join('.');
+const SECTION_SUBTITLES = { enemy: '對手行為', battle: '救援與 BOSS', economy: '彈藥與修車' };
+
+export function tuningCategories(defaults = defaultTuning()) {
+  const ids = [...new Set(tuningFields(defaults).map(field => categoryOf(field.path)))];
+  return ids.map(id => {
+    const [section, key] = id.split('.');
+    if (section === 'cars') return { id, title: CARS[key]?.name ?? key, subtitle: CARS[key]?.role ?? '車' };
+    if (section === 'weapons') return { id, title: WEAPONS[key]?.name ?? key, subtitle: '武器' };
+    return { id, title: groupLabel([section]), subtitle: SECTION_SUBTITLES[section] ?? '其他' };
+  });
+}
+
+// 按鈕列：選中的那一類 aria-pressed；裡面有改過的欄位時加上 changed，切到別類也看得出來。
+export function tuningTabsHtml(diff, selected, defaults = defaultTuning()) {
+  const changed = new Set(tuningFields(diff).map(field => categoryOf(field.path)));
+  return tuningCategories(defaults).map(({ id, title, subtitle }) =>
+    `<button type="button" data-act="category" data-category="${escapeHtml(id)}" aria-pressed="${id === selected}"${changed.has(id) ? ' class="changed"' : ''}>` +
+    `<strong>${escapeHtml(title)}</strong><small>${escapeHtml(subtitle)}</small></button>`).join('');
+}
+
 // 金手指表單：數值表裡的每個欄位一列，依巢狀路徑分組、以中文名稱顯示；和預設值不同的欄位加上 changed。
 export function tuningFormHtml(diff, defaults = defaultTuning()) {
   const effective = effectiveTuning(diff, defaults);
@@ -140,8 +162,8 @@ export function tuningFormHtml(diff, defaults = defaultTuning()) {
   for (const field of tuningFields(defaults)) {
     const group = field.path.slice(0, -1).join(' › ');
     const current = { ...field, value: getPath(effective, field.path) };
-    if (!groups.has(group)) groups.set(group, { title: groupLabel(field.path.slice(0, -1)), rows: [] });
+    if (!groups.has(group)) groups.set(group, { title: groupLabel(field.path.slice(0, -1)), category: categoryOf(field.path), rows: [] });
     groups.get(group).rows.push(fieldRow(current, field.value, !sameValue(current.value, field.value)));
   }
-  return [...groups].map(([group, { title, rows }]) => `<section class="tuning-group"><h2>${escapeHtml(title)} <small>${escapeHtml(group)}</small></h2>${rows.join('')}</section>`).join('');
+  return [...groups].map(([group, { title, category, rows }]) => `<section class="tuning-group" data-category="${escapeHtml(category)}"><h2>${escapeHtml(title)} <small>${escapeHtml(group)}</small></h2>${rows.join('')}</section>`).join('');
 }
