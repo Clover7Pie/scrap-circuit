@@ -205,4 +205,7 @@ export function drawGarage(canvas, kind, color) {
   context.stroke();
   context.restore();
   drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: color ?? CARS[kind].color, hp: 1, radius: 15 }, 1.2);
+  // 圖還在下載時上面畫的是方塊車。車庫不像戰場每格重畫，載完要自己再畫一次。
+  const pending = sheets.get('buggy');
+  if (pending && !pending.complete) pending.addEventListener('load', () => drawGarage(canvas, kind, color), { once: true });
 }

@@ -1734,6 +1734,34 @@ test('名稱與圖像：越野車、30mm 火神砲、原作圖像，沒有圖時
   assert.ok(calls.includes('fill') || calls.includes('fillRect'));
 });
 
+test('車庫的車：圖還沒載完先畫方塊車，載完自動重畫成原作圖像', async () => {
+  // 加查詢字串拿一份全新的模組，才不會把假的圖像留在快取裡給別的測試用。
+  const { drawGarage } = await import('../game/paint.mjs?garage');
+  const saved = globalThis.Image;
+  const images = [];
+  globalThis.Image = class {
+    constructor() { Object.assign(this, { complete: false, naturalWidth: 0, listeners: [] }); images.push(this); }
+    addEventListener(type, listener) { if (type === 'load') this.listeners.push(listener); }
+    load() { Object.assign(this, { complete: true, naturalWidth: 1 }); for (const listener of this.listeners.splice(0)) listener(); }
+  };
+  try {
+    const calls = [];
+    const context = new Proxy({}, { get: (_, name) => () => { calls.push(name); }, set: () => true });
+    const canvas = { width: 216, height: 150, getContext: () => context };
+    drawGarage(canvas, 'buggy', '#ff716b');
+    assert.ok(!calls.includes('drawImage'));
+    calls.length = 0;
+    images[0].load();
+    assert.ok(calls.includes('drawImage'), '圖載完要自己重畫');
+    calls.length = 0;
+    drawGarage(canvas, 'buggy', '#ff716b');
+    assert.ok(calls.includes('drawImage'));
+    assert.equal(images[0].listeners.length, 0, '圖已經載好就不再等');
+  } finally {
+    if (saved === undefined) delete globalThis.Image; else globalThis.Image = saved;
+  }
+});
+
 const equipped = (session, id = 'host') => session.view(id).self.slots.map(item => item?.key ?? null);
 function limitedMap(car, limit = true) {
   const session = new Session({ ...profile, car }, 1, seeded(51));
