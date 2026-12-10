@@ -1,4 +1,7 @@
-﻿const PREFIX = 'scrap-tower-v1-';
+﻿import { defaultTuning } from './catalog.mjs';
+import { cleanDiff, diffTuning, effectiveTuning } from './tuning-data.mjs';
+
+const PREFIX = 'scrap-tower-v1-';
 const SCRIPT = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
 const PULSE = 700;
 const TIMEOUT = 5200;
@@ -18,6 +21,10 @@ export function joinRefusal(knownSeat) {
 }
 
 const gameVersion = () => document.getElementById('game-version')?.textContent.trim() || '';
+
+// 送給隊員的只有和預設值不同的部分：PeerJS 的 JSON 通道單則訊息超過 16300 位元組會被拒絕，整份數值表之後會超過。
+// 房主與隊員版本相同（加入時檢查），預設值一定一致。
+const tuningMessage = session => ({ type: 'tuning', diff: diffTuning(defaultTuning(), session.tuning) });
 
 export function roomCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -140,7 +147,7 @@ export class HostRoom {
         clearTimeout(helloDeadline);
         this.connections.set(id, { connection, last: Date.now(), tuningVersion: this.session.tuningVersion });
         connection.send({ type: 'welcome', id, view: this.session.view(id) });
-        connection.send({ type: 'tuning', tuning: this.session.tuning });
+        connection.send(tuningMessage(this.session));
         return;
       }
       const link = this.connections.get(id);
@@ -167,7 +174,7 @@ export class HostRoom {
       // 數值表不放進每次的畫面資料，只在版本變動時另外送一次。
       if (link.tuningVersion !== this.session.tuningVersion) {
         link.tuningVersion = this.session.tuningVersion;
-        link.connection.send({ type: 'tuning', tuning: this.session.tuning });
+        link.connection.send(tuningMessage(this.session));
       }
       link.connection.send({ type: 'state', view: this.session.view(id) });
     }
@@ -253,7 +260,7 @@ export class GuestRoom {
         } else if (ready && this.connection === connection && data.type === 'state') {
           this.callbacks.state(data.view);
         } else if (ready && this.connection === connection && data.type === 'tuning') {
-          this.callbacks.tuning?.(data.tuning);
+          this.callbacks.tuning?.(effectiveTuning(cleanDiff(data.diff)));
         } else if (data.type === 'hostLeft') {
           this.close();
           this.callbacks.ended('房主已退出房間。');

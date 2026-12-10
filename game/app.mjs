@@ -1,4 +1,4 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, equipOverflow, mergeTuning, placeOverflow, profileFrom, validKey } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, equipOverflow, placeOverflow, profileFrom, validKey } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
@@ -441,6 +441,7 @@ async function createRoom() {
     const link = await HostRoom.open(code, owned);
     if (attempt !== flow) { link.close(); return; }
     host = link;
+    owned.setTuning(session.tuning); // 建房間的期間金手指的調整套在舊的單人局，要帶過來
     session = owned;
     room = code;
     startHostClock();
@@ -472,7 +473,7 @@ async function joinRoom(code) {
       },
       tuning(table) {
         if (attempt !== flow) return;
-        guestTuning = mergeTuning(defaultTuning(), table);
+        guestTuning = table;
         if (room) { updateHUD(); render(true); }
       },
       ended(text) { if (attempt === flow) leave(text); },

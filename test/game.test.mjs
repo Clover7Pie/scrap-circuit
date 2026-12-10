@@ -2908,6 +2908,33 @@ test('金手指：隊員重連後也會再收到一次數值表', () => withFake
   assert.ok(host);
 }));
 
+test('金手指：房主只送和預設值不同的部分，數值表變大也不會超過連線的單則訊息上限', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('TUNE04', session));
+  track(await GuestRoom.open('TUNE04', profile, quiet));
+  const link = [...host.connections.values()][0].connection;
+  const sent = [];
+  const send = link.send.bind(link);
+  link.send = data => { sent.push(structuredClone(data)); send(data); };
+  session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2200 } } } });
+  host.sendViews();
+  assert.deepEqual(sent.filter(data => data.type === 'tuning'), [{ type: 'tuning', diff: { weapons: { vulcan: { damage: 2200 } } } }]);
+}));
+
+test('金手指：隊員只收下數值表裡本來就有、型別相符的欄位', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('TUNE05', session));
+  const received = [];
+  track(await GuestRoom.open('TUNE05', profile, { ...quiet, tuning: table => received.push(table) }));
+  const wait = () => new Promise(resolve => setTimeout(resolve, 20));
+  await wait();
+  [...host.connections.values()][0].connection.send({ type: 'tuning', diff: { cars: { buggy: { name: '<img src=x>', hp: 'many', weight: 300 } } } });
+  await wait();
+  assert.equal(received.at(-1).cars.buggy.name, undefined);
+  assert.equal(received.at(-1).cars.buggy.hp, 32768);
+  assert.equal(received.at(-1).cars.buggy.weight, 300);
+}));
+
 test('金手指：沒有提供 tuning 回呼的舊呼叫方式也不會出錯', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
   const session = new Session(profile, 2, seeded(7));
   const host = track(await HostRoom.open('TUNE03', session));
