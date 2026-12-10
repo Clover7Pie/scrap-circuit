@@ -4,7 +4,7 @@ import { CARS, WEAPONS } from './catalog.mjs';
 
 // cars.<車>.<這裡的鍵>：每台車共用。
 const CAR_FIELDS = {
-  hp: '血量上限', front: '前排容量（格）', rear: '後排容量（格）', weight: '車體重量',
+  hp: '血量上限', front: '朝前容量（格）', rear: '朝後容量（格）', main: '主砲尺寸上限（1＝S、2＝M、3＝L、4＝T）', weight: '車體重量',
   'armor.front': '前裝甲', 'armor.rear': '後裝甲',
   'hit.size': '碰撞區大小係數', 'hit.scale': '碰撞區縮放係數',
   'hit.frontRadius': '前碰撞圓半徑', 'hit.rearRadius': '後碰撞圓半徑',
@@ -27,7 +27,7 @@ const CAR_FIELDS = {
 
 // weapons.<武器>.<這裡的鍵>：每把武器共用。
 const WEAPON_FIELDS = {
-  size: '佔用格數', weight: '重量', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
+  size: '佔用格數／主砲尺寸', weight: '重量', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
   speed: '彈速（每秒距離）', flight: '直飛距離（之後畫成落下）', range: '射程', shotRadius: '子彈半徑', color: '子彈顏色',
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
 };
@@ -43,14 +43,13 @@ const OTHER_FIELDS = {
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
   'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
-  'economy.ammoPackRounds': '每包通用彈藥發數', 'economy.ammoRewardPacks': '獎勵給幾包彈藥',
   'economy.postBattleHealFraction': '戰後回血比例', 'economy.postBattleMinHpFraction': '戰後血量保底比例',
   'economy.campRepairFraction': '據點維修回血比例',
 };
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  enemy: '電腦敵車', battle: '戰鬥規則', economy: '補給與回復',
+  enemy: '電腦敵車', battle: '戰鬥規則', economy: '回復與維修',
 };
 const NAMED = { cars: CARS, weapons: WEAPONS };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;

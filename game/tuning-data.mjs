@@ -133,14 +133,21 @@ function fieldRow(field, defaultValue, changed) {
     `<button type="button" data-act="reset-field" data-path="${path}" title="還原這個欄位的預設值"${changed ? '' : ' hidden'}>還原</button></div>`;
 }
 
-// 分類按鈕：車與武器一項一類，其他照數值表的第一層分。
-export const categoryOf = path => path.slice(0, path[0] === 'cars' || path[0] === 'weapons' ? 2 : 1).join('.');
-const SECTION_SUBTITLES = { enemy: '對手行為', battle: '救援與 BOSS', economy: '彈藥與修車' };
+// 分類按鈕：車與能用的武器一項一類，還沒做出行為的裝備合成一類，其他照數值表的第一層分。
+const PENDING = 'weapons.pending';
+export const categoryOf = path => path[0] === 'weapons' && WEAPONS[path[1]] && !WEAPONS[path[1]].ready ? PENDING :
+  path.slice(0, path[0] === 'cars' || path[0] === 'weapons' ? 2 : 1).join('.');
+const SECTION_SUBTITLES = { enemy: '對手行為', battle: '救援與 BOSS', economy: '戰後與據點回血' };
 
 export function tuningCategories(defaults = defaultTuning()) {
   const ids = [...new Set(tuningFields(defaults).map(field => categoryOf(field.path)))];
+  if (ids.includes(PENDING)) {
+    ids.splice(ids.indexOf(PENDING), 1);
+    ids.splice(ids.findLastIndex(id => id.startsWith('weapons.')) + 1, 0, PENDING);
+  }
   return ids.map(id => {
     const [section, key] = id.split('.');
+    if (id === PENDING) return { id, title: '尚未可用的裝備', subtitle: '容量、重量、彈數' };
     if (section === 'cars') return { id, title: CARS[key]?.name ?? key, subtitle: CARS[key]?.role ?? '車' };
     if (section === 'weapons') return { id, title: WEAPONS[key]?.name ?? key, subtitle: '武器' };
     return { id, title: groupLabel([section]), subtitle: SECTION_SUBTITLES[section] ?? '其他' };

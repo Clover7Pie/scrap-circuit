@@ -1,4 +1,4 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, equipOverflow, placeOverflow, profileFrom, validKey } from './catalog.mjs';
+﻿import { DEFAULT_KEYS, DEFAULT_MESSAGES, LOAD_PROBLEMS, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, disarms, mountFor, mountProblem, profileFrom, validKey } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
@@ -6,12 +6,11 @@ import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
 import { createMusic } from './music.mjs';
 import { TUNING_CHANNEL, cleanDiff, loadTuningDiff } from './tuning-data.mjs';
-import { $, ammoDialog, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, inviteCode, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
+import { $, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, inviteCode, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
 const root = $('#app');
 const dialog = $('#settings');
-const ammoBox = $('#ammo-dialog');
 const quickMenu = $('#quick-menu');
 const tip = $('#item-tooltip');
 let tipQuery = '';
@@ -47,7 +46,7 @@ const underPointer = target => {
 
 function refreshTip() {
   if (!tipQuery) return;
-  const targets = dialog.open || ammoBox.open ? [] : [...root.querySelectorAll(tipQuery)];
+  const targets = dialog.open ? [] : [...root.querySelectorAll(tipQuery)];
   const target = targets.find(tipByFocus ? entry => entry === document.activeElement : underPointer);
   if (target) showTip(target, tipByFocus);
   else hideTip();
@@ -69,14 +68,13 @@ window.addEventListener('click', music.resume, true);
 window.addEventListener('keydown', music.resume, true);
 // 目前生效的數值表：單人與房主取自己的 session，隊員取房主送來的（還沒收到前用預設值）。畫面上的數字與送出前的檢查都讀這份。
 let guestTuning = defaultTuning();
-const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, ammoOpen: false, eraser: false, chatDraft: '',
+const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, eraser: false, chatDraft: '',
   cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null,
   get tuning() { return session ? session.tuning : guestTuning; } };
 // 金手指網頁存在 localStorage 的調整（只含和預設值不同的部分）；每次開新的一局都重新讀，所以重開遊戲後沿用調過的值。
 const savedTuning = () => loadTuningDiff(localStorage);
 const newSession = (capacity = 1) => new Session(profile, capacity, Math.random, savedTuning());
 let cheatHtml = '';
-let ammoShown = '';
 let session = newSession();
 let state = session.view('host');
 let host = null;
@@ -130,17 +128,21 @@ function notify(message) {
   toastTimeout = setTimeout(() => { toast.hidden = true; }, 3100);
 }
 
+// 放不下的原因在送出前先提示；房主端會再檢查一次。
 function equip(id, slot) {
-  const over = state.loadLimit && equipOverflow(state.self.car, state.self.slots, state.self.bag, id, slot, ui.tuning);
-  if (over) return notify(over === 'front' ? '前排容量不足' : '後排容量不足');
+  const item = [...state.self.slots, ...state.self.bag].find(entry => entry?.id === id);
+  if (!item) return;
+  if (disarms(state.self.slots, item, slot)) return notify(LOAD_PROBLEMS.unarmed);
+  const { problem } = mountFor(state.self.car, state.self.slots, item, slot, ui.tuning);
+  if (problem) return notify(LOAD_PROBLEMS[problem]);
   send({ type: 'equip', id, slot });
 }
 
 // 回傳 false 代表被容量限制擋下（沒有送出）。
 function cheatEquip(key, slot) {
-  const over = state.loadLimit && placeOverflow(state.self.car, state.self.slots, key, slot, ui.tuning);
-  if (over) {
-    notify(over === 'front' ? '前排容量不足' : '後排容量不足');
+  const { problem } = mountFor(state.self.car, state.self.slots, { key }, slot, ui.tuning);
+  if (problem) {
+    notify(LOAD_PROBLEMS[problem]);
     return false;
   }
   send({ type: 'cheatEquip', key, level: ui.cheatLevels[key] ?? 1, slot });
@@ -236,7 +238,6 @@ function leave(message = '') {
   waitingLink = false;
   ui.connecting = false;
   ui.selected = null;
-  ui.ammoOpen = false;
   ui.chatDraft = '';
   if ($('#chat-input')) $('#chat-input').value = '';
   mapOffset = null;
@@ -285,7 +286,6 @@ function render(force = false) {
   if (changed) {
     pointer = null;
     ui.selected = null;
-    ui.ammoOpen = false;
     ui.cheatPick = null;
     routePointer = null;
     routeDraft = null;
@@ -303,7 +303,6 @@ function render(force = false) {
   $('#top-quick').hidden = state.phase === 'lobby' || state.phase === 'end' || !room;
   document.body.dataset.phase = state.phase;
   renderCheat();
-  renderAmmo();
   displayedPhase = state.phase;
   displayedRevision = state.revision;
   selectedRoom = room;
@@ -331,24 +330,6 @@ function render(force = false) {
   renderPause();
   updateHUD();
   refreshTip();
-}
-
-// 通用彈藥補給對話框：地圖階段、還有彈藥、還有可補的武器時才開；補完一把後保持開著，沒得補就自動關。
-function renderAmmo() {
-  const html = ui.ammoOpen && state.phase === 'map' ? ammoDialog(state, ui.tuning) : '';
-  if (!html) {
-    ui.ammoOpen = false;
-    if (ammoBox.open) ammoBox.close();
-    return;
-  }
-  if (ammoShown !== html) {
-    // 重建內容會弄丟焦點：補給後讓焦點留在同一把武器，那把補滿而消失時就落到第一個按鈕。
-    const focused = ammoBox.contains(document.activeElement) ? document.activeElement.dataset.item : null;
-    ammoBox.innerHTML = html;
-    ammoShown = html;
-    if (focused !== null) (ammoBox.querySelector(`[data-item="${focused}"]`) ?? ammoBox.querySelector('button'))?.focus({ preventScroll: true });
-  }
-  if (!ammoBox.open) { hideTip(); ammoBox.showModal(); }
 }
 
 function renderPause() {
@@ -437,7 +418,6 @@ async function createRoom() {
   render(true);
   try {
     const owned = newSession(ui.roomSize);
-    owned.dispatch('host', { type: 'loadLimit', on: session.loadLimit === true });
     const link = await HostRoom.open(code, owned);
     if (attempt !== flow) { link.close(); return; }
     host = link;
@@ -597,10 +577,14 @@ function actions(button) {
     case 'return': if (guest) return leave(); return send({ type: 'exit' });
     case 'leave': return leave();
     case 'car': return updateProfile({ car: button.dataset.key });
-    case 'starter': return updateProfile({ starter: button.dataset.key });
-    case 'start-slot': return updateProfile({ slot: Number(button.dataset.index) });
+    case 'auto-all': return updateProfile({ auto: button.getAttribute('aria-pressed') !== 'true' });
+    case 'mount': {
+      const slot = state.self.slots.findIndex(item => item?.id === Number(button.dataset.id));
+      const problem = slot < 0 ? null : mountProblem(state.self.car, state.self.slots, slot, button.dataset.mount, ui.tuning);
+      if (problem) return notify(LOAD_PROBLEMS[problem] ?? '這件裝備不能這樣掛載');
+      return send({ type: 'mount', id: Number(button.dataset.id), mount: button.dataset.mount });
+    }
     case 'color': return updateProfile({ color: button.dataset.color });
-    case 'load-limit': return send({ type: 'loadLimit', on: button.getAttribute('aria-pressed') !== 'true' });
     case 'solo': return send({ type: 'ready' });
     case 'host': return createRoom();
     case 'copy': return copyCode();
@@ -613,19 +597,10 @@ function actions(button) {
     case 'camp': return send({ type: 'camp', action: button.dataset.key, slot: Number(button.dataset.index) });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
-      ui.ammoOpen = false;
       return render(true);
-    case 'ammo-open':
-      if (!ammoDialog(state, ui.tuning)) return notify('目前沒有可補給的武器。');
-      ui.ammoOpen = true;
-      ui.selected = null;
-      return render(true);
-    case 'ammo-target': return send({ type: 'useAmmo', weapon: Number(button.dataset.item) });
-    case 'ammo-close': ui.ammoOpen = false; return render(true);
     case 'run-slot': {
       const slot = Number(button.dataset.index);
       const item = state.self.slots[slot];
-      ui.ammoOpen = false;
       if (ui.selected && item?.id !== ui.selected) {
         equip(ui.selected, slot);
         ui.selected = null;
@@ -634,7 +609,6 @@ function actions(button) {
     }
     case 'unequip':
       ui.selected = null;
-      ui.ammoOpen = false;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
     case 'cheat-close': ui.cheatOpen = false; return render(true);
     case 'cheat-tuning': return openTuningPage();
@@ -672,7 +646,6 @@ function actions(button) {
     }
     case 'cheat-gear': return send({ type: 'cheatGear', key: button.dataset.key, delta: Number(button.dataset.delta) });
     case 'auto-fire':
-      if (state.phase === 'lobby' && Number(button.dataset.id) === state.self.starterItem?.id) return updateProfile({ auto: button.getAttribute('aria-pressed') !== 'true' });
       return send({ type: 'autoFire', id: Number(button.dataset.id), on: button.getAttribute('aria-pressed') !== 'true' });
     case 'brush': ui.eraser = false; return render(true);
     case 'eraser': ui.eraser = true; return render(true);
@@ -685,12 +658,6 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-act]');
   if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true') actions(button);
 });
-// 關閉後把焦點還給背包的彈藥格（原本的按鈕已隨畫面重繪而消失）。
-ammoBox.addEventListener('close', () => {
-  ui.ammoOpen = false;
-  setTimeout(() => $('.ammo-cell')?.focus({ preventScroll: true }));
-});
-ammoBox.addEventListener('click', event => { if (event.target === ammoBox) { ui.ammoOpen = false; render(true); } });
 $('#top-settings').addEventListener('click', openSettings);
 const tapVersion = tapCounter();
 $('#game-version').addEventListener('click', () => {
@@ -820,7 +787,6 @@ function textEntry(target) {
 window.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   if (attemptsBind(event)) return;
-  if (ammoBox.open) return; // ESC 由原生對話框關閉，其餘按鍵一律不處理。
   if (event.code === 'Escape' && !dialog.open) { event.preventDefault(); openSettings(); return; }
   if (typing(event.target) || dialog.open || state.paused || waitingLink) return;
   unlockAudio();
@@ -1078,7 +1044,7 @@ cheatBox.addEventListener('drop', event => {
 function localInput() {
   const keys = config.keys[config.mode];
   const mouse = config.mode === 'mouse';
-  const frozen = dialog.open || ammoBox.open || !quickMenu.hidden || state.paused || waitingLink;
+  const frozen = dialog.open || !quickMenu.hidden || state.paused || waitingLink;
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   const view = mouse && pointer && own ? arenaView() : null;
   const target = view ? canvasToWorld(view, pointer) : null;

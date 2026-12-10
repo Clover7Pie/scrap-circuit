@@ -1,7 +1,8 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, defaultTuning, equipOverflow, loadOverflow, makeRoute, mergeTuning, pick, placeOverflow, profileFrom, sample,
+  MAX_WEAPON_LEVEL, WEAPONS, canAutoFire, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor, mountProblem, mountsFor, pick,
+  profileFrom, sample, usableWeapon,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -10,9 +11,10 @@ const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
-// 寶箱可出現的東西：停用舊成長系統時只有武器（目前只有 30mm 火神砲）。
-const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...Object.keys(WEAPONS)] : Object.keys(WEAPONS);
-const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
+// 獎勵只出現已做出行為的裝備（目前只有 30mm 火神砲）。
+const rewardKeys = () => Object.keys(WEAPONS).filter(key => WEAPONS[key].ready);
+const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...rewardKeys()] : rewardKeys();
+const rewardLabel = key => (GEAR[key] || WEAPONS[key]).name;
 
 export class Session {
   // tuning 是數值表（可只給要改的部分）；整局與每場戰鬥的數值都從這裡讀，執行中可用 setTuning 替換。
@@ -33,7 +35,6 @@ export class Session {
     this.serial = 0;
     this.countdown = 0;
     this.refillCarry = 0;
-    this.loadLimit = false;
     this.lobbyBattle = new Battle([], 1, 'test', 0, random, this.tuning);
     this.mapBattle = null;
     this.join('host', profile);
@@ -93,18 +94,17 @@ export class Session {
       return true;
     }
     if (this.phase !== 'lobby' || this.players.length >= this.capacity) return false;
-    // 舊版個人設定的車與起始武器已移除，一律換成越野車與 30mm 火神砲。
-    const { car, starter, slot } = profileFrom(profile);
+    // 舊版個人設定裡已移除的車一律換成越野車；起始武器改成各車的預設裝備。
+    const { car } = profileFrom(profile);
     const player = {
-      id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
+      id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: this.tuning.cars[car].hp, bonusHp: 0, gear: [], curses: [],
-      slots: Array(6).fill(null), bag: [], ammo: 0, options: [], done: false,
-      intel: false, blessing: null, autoStarter: profile.auto !== false,
+      slots: [], bag: [], options: [], done: false,
+      intel: false, blessing: null, auto: profile.auto !== false,
     };
-    player.starterItem = this.starterItem(player);
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
-    this.placeStarter(player);
+    this.equipDefaults(player);
     this.players.push(player);
     this.lobbyBattle.syncTest(this.players);
     this.touch();
@@ -153,31 +153,22 @@ export class Session {
     this.touch();
   }
 
-  item(key) {
-    const item = { id: ++this.serial, key, level: 1, ammo: this.tuning.weapons[key].ammo ?? null };
-    if (canAutoFire(item, this.tuning)) item.auto = true;
+  item(key, auto = true) {
+    const item = { id: ++this.serial, key, mount: mountsFor(key)[0], level: 1, ammo: this.tuning.weapons[key].ammo ?? null };
+    if (canAutoFire(item, this.tuning)) item.auto = auto;
     return item;
   }
 
-  starterItem(player) {
-    const item = this.item(player.starter);
-    item.auto = player.autoStarter;
-    return item;
+  // 開局或換車：6 格換成那台車的預設裝備。
+  equipDefaults(player) {
+    player.slots = defaultLoadout(player.car).map(({ key, mount, standsFor }) =>
+      Object.assign(this.item(key, player.auto), standsFor ? { mount, standsFor } : { mount }));
   }
 
-  // 清空武器格，起始武器放到選的起始格；配裝限制開著而那一排裝不下（主力戰車沒有後排容量）時，改放裝得下的格子。
-  placeStarter(player) {
-    player.slots.fill(null);
-    const fits = slot => !this.loadLimit || !placeOverflow(player.car, player.slots, player.starter, slot, this.tuning);
-    player.slots[[player.slot, 1, 0, 2, 4, 3, 5].find(fits) ?? player.slot] = player.starterItem;
-  }
-
-  setAutoStarter(player, on) {
-    if (player.ready || typeof on !== 'boolean') return;
-    player.autoStarter = on;
-    player.starterItem.auto = on;
-    this.lobbyBattle.syncTest(this.players);
-    this.touch();
+  // 整組開關自動開火；之後新拿到的武器也照這個設定。
+  setAllAuto(player, on) {
+    player.auto = on;
+    for (const item of [...player.slots, ...player.bag]) if (canAutoFire(item, this.tuning)) item.auto = on;
   }
 
   setAutoFire(player, id, on) {
@@ -192,6 +183,14 @@ export class Session {
     this.touch();
   }
 
+  setMount(player, id, mount) {
+    const slot = player.slots.findIndex(item => item?.id === id);
+    if (slot < 0 || mountProblem(player.car, player.slots, slot, mount, this.tuning)) return;
+    player.slots[slot].mount = mount;
+    if (this.phase === 'lobby') this.lobbyBattle.syncTest(this.players);
+    this.touch();
+  }
+
   resetLobby() {
     this.phase = 'lobby';
     this.players = this.active;
@@ -203,12 +202,10 @@ export class Session {
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: this.tuning.cars[player.car].hp, bonusHp: 0, gear: [], curses: [],
-        bag: [], ammo: 0, options: [], done: false, intel: false, blessing: null,
+        bag: [], options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
-      player.starterItem = this.starterItem(player);
-      player.slots = Array(6).fill(null);
-      this.placeStarter(player);
+      this.equipDefaults(player);
     }
     this.lobbyBattle = new Battle(this.players, 1, 'test', 0, this.random, this.tuning);
     this.touch();
@@ -245,7 +242,7 @@ export class Session {
       this.treasures = keys.map((key, index) => ({ id: index, key, claimant: null }));
     } else if (node.type === 'camp') {
       if (node.floor === 14) this.bossRevealed = true;
-      for (const player of this.active) player.options = LEGACY_GROWTH ? ['repair', 'ammo', 'upgrade'] : ['repair', 'ammo'];
+      for (const player of this.active) player.options = LEGACY_GROWTH ? ['repair', 'upgrade'] : ['repair'];
     } else {
       this.phase = 'battle';
       this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random, this.tuning);
@@ -300,39 +297,19 @@ export class Session {
   }
 
   rollReward(elite = false) {
-    // 目前只有一把武器，菁英戰也不排除起始武器；停用舊成長系統時，原本的設備那一格換成另一把不同的武器（沒有就只剩彈藥）。
-    const weapons = Object.keys(WEAPONS);
-    if (!LEGACY_GROWTH) return [...sample(weapons, 2, this.random), 'ammo'];
+    // 最多兩件不同的裝備；停用舊成長系統前，另一格是設備。
+    if (!LEGACY_GROWTH) return sample(rewardKeys(), 2, this.random);
     const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
-    return [pick(weapons, this.random), gear, 'ammo'];
+    return [pick(rewardKeys(), this.random), gear];
   }
 
   grant(player, key) {
     if (Object.hasOwn(WEAPONS, key)) {
-      player.bag.push(this.item(key));
+      player.bag.push(this.item(key, player.auto));
     } else if (LEGACY_GROWTH && Object.hasOwn(GEAR, key)) {
       player.gear.push(key);
       if (key === 'plate' || key === 'shell') this.moreHealth(player, key === 'plate' ? 24 : 42);
-    } else if (key === 'ammo') {
-      this.supply(player);
     }
-  }
-
-  supply(player) {
-    const { ammoPackRounds, ammoRewardPacks } = this.tuning.economy;
-    for (let index = 0; index < ammoRewardPacks; index++) {
-      player.ammo += ammoPackRounds;
-    }
-  }
-
-  // 通用彈藥合成單一總量：補給量取總量與武器缺口的較小值，用完歸零。
-  useAmmo(player, weaponId) {
-    const weapon = [...player.slots, ...player.bag].find(item => item?.id === weaponId);
-    if (!player.ammo || !canRefillWeapon(weapon, this.tuning)) return;
-    const rounds = Math.min(player.ammo, this.tuning.weapons[weapon.key].ammo - weapon.ammo);
-    weapon.ammo += rounds;
-    player.ammo -= rounds;
-    this.touch();
   }
 
   moreHealth(player, amount) {
@@ -367,7 +344,7 @@ export class Session {
     if (selected === 2) this.grant(player, pick(high, this.random));
     if (selected === 3) this.moreHealth(player, 20);
     if (selected === 4) {
-      const weapon = player.slots.find(Boolean);
+      const weapon = player.slots.find(usableWeapon);
       if (weapon) weapon.level++;
     }
     if (selected === 5) {
@@ -375,7 +352,6 @@ export class Session {
       player.blessing = pick(Object.keys(BLESSINGS), this.random);
       this.log(player, '得到了 ' + BLESSINGS[player.blessing].name, true);
     }
-    if (selected === 7) this.supply(player);
     this.complete(player);
   }
 
@@ -395,12 +371,6 @@ export class Session {
       const max = this.maxHp(player);
       player.hp = Math.min(max, player.hp + Math.ceil(max * this.tuning.economy.campRepairFraction));
     }
-    if (action === 'ammo') {
-      for (const item of [...player.slots.filter(Boolean), ...player.bag]) {
-        if (this.tuning.weapons[item.key].ammo) item.ammo = this.tuning.weapons[item.key].ammo;
-      }
-      this.supply(player);
-    }
     if (action === 'upgrade') {
       if (!LEGACY_GROWTH || !isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= MAX_WEAPON_LEVEL) return;
       player.slots[slot].level++;
@@ -413,8 +383,10 @@ export class Session {
     const bagIndex = player.bag.findIndex(item => item.id === id);
     const equippedIndex = player.slots.findIndex(item => item?.id === id);
     const item = bagIndex >= 0 ? player.bag[bagIndex] : player.slots[equippedIndex];
-    if (!item) return;
-    if (this.loadLimit && equipOverflow(player.car, player.slots, player.bag, id, slot, this.tuning)) return;
+    if (!item || disarms(player.slots, item, slot)) return;
+    const { mount, problem } = mountFor(player.car, player.slots, item, slot, this.tuning);
+    if (problem) return;
+    item.mount = mount;
     if (bagIndex >= 0) {
       player.bag.splice(bagIndex, 1);
       if (player.slots[slot]) player.bag.push(player.slots[slot]);
@@ -431,8 +403,10 @@ export class Session {
     if (message.type === 'cheatEquip') {
       const { key, slot } = message;
       if (!Object.hasOwn(WEAPONS, key) || !isSlot(slot)) return;
-      if (this.loadLimit && placeOverflow(player.car, player.slots, key, slot, this.tuning)) return;
-      const item = this.item(key);
+      const item = this.item(key, player.auto);
+      const { mount, problem } = mountFor(player.car, player.slots, item, slot, this.tuning);
+      if (problem) return;
+      item.mount = mount;
       item.level = LEGACY_GROWTH && Number.isInteger(message.level) ? clamp(message.level, 1, MAX_WEAPON_LEVEL) : 1;
       if (player.slots[slot] && phase === 'map') player.bag.push(player.slots[slot]);
       player.slots[slot] = item;
@@ -531,6 +505,7 @@ export class Session {
     if (message.type === 'autoFire') {
       if (phase === 'map' || phase === 'battle') return this.setAutoFire(player, message.id, message.on);
     }
+    if (message.type === 'mount' && (phase === 'map' || phase === 'lobby' && !player.ready)) return this.setMount(player, message.id, message.mount);
     if (message.type === 'cursor') {
       if (message.surface !== phase || message.node !== (this.current?.id ?? null)) return;
       if (Number.isFinite(message.x) && Number.isFinite(message.y)) {
@@ -540,42 +515,23 @@ export class Session {
     }
     if (typeof message.type === 'string' && message.type.startsWith('cheat')) return this.cheat(player, phase, message);
     if (this.phase === 'lobby') {
-      if (message.type === 'autoFire') {
-        if (message.id === player.starterItem.id) this.setAutoStarter(player, message.on);
-        else if (!player.ready) {
-          this.setAutoFire(player, message.id, message.on);
-          this.lobbyBattle.syncTest(this.players);
-        }
+      if (message.type === 'autoFire' && !player.ready) {
+        this.setAutoFire(player, message.id, message.on);
+        this.lobbyBattle.syncTest(this.players);
       }
       if (message.type === 'profile' && !player.ready && message.profile && typeof message.profile === 'object') {
         const profile = message.profile;
-        // 只有換車、換起始武器或起始格時才重設武器格；改名、換色、切換自動開火不動作弊背包放的武器。
-        let reset = false;
-        if (Object.hasOwn(CARS, profile.car) && player.car !== profile.car) { player.car = profile.car; reset = true; }
-        if (STARTERS.includes(profile.starter) && player.starter !== profile.starter) {
-          player.starter = profile.starter;
-          player.starterItem = this.starterItem(player);
-          reset = true;
-        }
-        if (isSlot(profile.slot) && player.slot !== profile.slot) { player.slot = profile.slot; reset = true; }
-        if (typeof profile.auto === 'boolean') player.autoStarter = player.starterItem.auto = profile.auto;
+        // 只有換車才重設裝備；改名、換色不動逐件的掛載方式、自動開火與作弊背包放的裝備。
+        // 整組自動開火只在偏好真的改變時套用。
+        if (typeof profile.auto === 'boolean' && profile.auto !== player.auto) this.setAllAuto(player, profile.auto);
         if (shortText(profile.name, 16)) player.name = shortText(profile.name, 16);
         if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
-        if (reset) this.placeStarter(player);
+        if (Object.hasOwn(CARS, profile.car) && player.car !== profile.car) {
+          player.car = profile.car;
+          this.equipDefaults(player);
+        }
         player.hp = this.maxHp(player);
         this.lobbyBattle.syncTest(this.players);
-        this.touch();
-      }
-      if (message.type === 'loadLimit' && id === 'host' && !player.ready && typeof message.on === 'boolean') {
-        this.loadLimit = message.on;
-        // 作弊背包可能放出超載的配置；開啟限制時，超載的玩家重設為只剩起始武器。
-        if (message.on) {
-          for (const entry of this.players) {
-            if (!loadOverflow(entry.car, entry.slots, this.tuning)) continue;
-            this.placeStarter(entry);
-          }
-          this.lobbyBattle.syncTest(this.players);
-        }
         this.touch();
       }
       if (message.type === 'ready' && !player.ready) {
@@ -596,8 +552,9 @@ export class Session {
         else this.touch();
       }
       if (message.type === 'equip') this.equip(player, message.id, message.slot);
-      if (message.type === 'useAmmo') this.useAmmo(player, message.weapon);
-      if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] && player.slots.filter(Boolean).length > 1) {
+      // 收進背包後至少要留一把能開火的武器。
+      if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] &&
+        (!usableWeapon(player.slots[message.slot]) || player.slots.filter(usableWeapon).length > 1)) {
         player.bag.push(player.slots[message.slot]);
         player.slots[message.slot] = null;
         this.touch();
@@ -639,7 +596,7 @@ export class Session {
     const phase = this.phaseFor(self);
     return {
       phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
-      layer: this.layer, capacity: this.capacity, loadLimit: this.loadLimit, countdown: this.countdown,
+      layer: this.layer, capacity: this.capacity, countdown: this.countdown,
       players: this.players.map(({ id, name, color, ready, connected, done, car, open }) => ({ id, name, color, ready, connected, done, car, open: open === true })),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,

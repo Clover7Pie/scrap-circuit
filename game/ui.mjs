@@ -1,10 +1,10 @@
 ﻿import {
   BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, NODES, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, defaultTuning, loadTotals, weaponModifiers, weaponStats,
+  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, defaultTuning, loadTotals, usableWeapon, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
-import { AMMO_COLOR, icon } from './icons.mjs';
+import { icon } from './icons.mjs';
 
 // 畫面上的數字讀「目前生效的數值表」（金手指可能調過；隊員用房主送來的）。沒傳的話用預設值。
 const DEFAULTS = defaultTuning();
@@ -41,12 +41,13 @@ function crewList(state) {
 
 function carSection(p, locks, tuning) {
   const car = { ...CARS[p.car], ...tuning.cars[p.car] };
+  const weight = car.weight + p.slots.reduce((total, item) => total + (item ? tuning.weapons[item.key].weight : 0), 0);
   const stat = (label, value, max) => `<div class="stat"><label>${label}</label><div class="track" aria-hidden="true"><span style="width:${Math.min(100, value / max * 100)}%"></span></div><output>${value}</output></div>`;
   return panel('戰車選擇', `<div class="panel-body">
     <div class="vehicle-art"><div class="vehicle-name"><strong>${car.name}</strong><small>${car.spec}</small></div>
     <canvas id="vehicle-drawing" width="216" height="150" aria-hidden="true"></canvas></div>
     <div class="car-list">${Object.entries(CARS).map(([key, car]) => btn('car', `${car.name}<small>${car.role}</small>`, key === p.car ? 'active' : '', `data-key="${key}"${disabled(locks)}`)).join('')}</div>
-    <div class="stats">${stat('生命', car.hp, 32768)}${stat('極速', car.maxSpeed, 1536)}${stat('前裝甲', car.armor.front, 600)}${stat('後裝甲', car.armor.rear, 600)}${stat('重量', car.weight, 620)}</div>
+    <div class="stats">${stat('生命', car.hp, 32768)}${stat('極速', car.maxSpeed, 1536)}${stat('前裝甲', car.armor.front, 600)}${stat('後裝甲', car.armor.rear, 600)}${stat('重量', weight, 620)}</div>
     </div>`, 'vehicle-panel', '<span>車身性能</span>');
 }
 
@@ -56,40 +57,55 @@ function autoToggle(item, locked = false) {
   return btn('auto-fire', '自動', 'auto-toggle', `data-id="${item.id}" aria-pressed="${on}" aria-label="自動開火" title="自動開火：${on ? '開' : '關'}"${disabled(locked)}`);
 }
 
-function loadCount(p, row, tuning) {
-  const key = row ? 'rear' : 'front';
-  return `<span class="load-count">${row ? '後排' : '前排'} ${loadTotals(p.slots, tuning)[key]}/${tuning.cars[p.car][key]}</span>`;
+// 前後各用了多少容量，以及主砲能裝到多大。
+function loadCounts(p, tuning) {
+  const totals = loadTotals(p.slots, tuning);
+  const car = tuning.cars[p.car];
+  return `<div class="load-counts"><span>朝前 ${totals.front}/${car.front}</span><span>朝後 ${totals.rear}/${car.rear}</span><span>主砲上限 ${MAIN_SIZES[car.main] ?? car.main}</span></div>`;
 }
 
-function slotButtons(p, keys, phase, selected, locks = false, limit = false, tuning = DEFAULTS) {
-  return `<div class="slots">${p.slots.map((item, index) => (limit && index % 3 === 0 ? loadCount(p, index / 3, tuning) : '') + '<div class="slot-cell">' + btn(phase === 'lobby' ? 'start-slot' : 'run-slot',
-    `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small><strong>${item ? WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') : '空位'}</strong>`,
-    'slot' + (item ? '' : ' slot-empty') + (item && (item.id === selected || phase === 'lobby') ? ' active' : ''),
-    `data-index="${index}" ${item ? weaponTip('weapon', item.id) : ''} ${item && phase === 'map' ? 'draggable="true"' : ''}${disabled(locks || phase !== 'lobby' && phase !== 'map')}`) +
-    autoToggle(item, locks || phase !== 'lobby' && phase !== 'map') + '</div>').join('')}</div>`;
+const weaponName = item => WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
+
+// 小型武器可以切換朝前朝後，其他裝備的掛載方式固定，只顯示標籤。
+function mountTag(item, locked) {
+  const label = MOUNT_LABELS[item.mount];
+  if (WEAPONS[item.key].type !== 'small') return `<span class="mount-tag mount-fixed">${label}</span>`;
+  const next = item.mount === 'rear' ? 'front' : 'rear';
+  return btn('mount', label, 'mount-tag mount-toggle', `data-id="${item.id}" data-mount="${next}" aria-label="${weaponName(item)}目前${label}，改成${MOUNT_LABELS[next]}" title="點一下改成${MOUNT_LABELS[next]}"${disabled(locked)}`);
 }
 
-function loadSection(p, keys, locked, limit, tuning) {
-  return panel('起始武器', `<div class="panel-body">
-    <div class="weapon-list">${STARTERS.map(key => btn('starter', `<strong>${WEAPONS[key].name}</strong><small>${WEAPONS[key].grade}</small>`, key === p.starter ? 'active' : '', `data-key="${key}"${disabled(locked)}`)).join('')}</div>
-    <div class="weapon-spec">${WEAPONS[p.starter].desc}</div>
-    <div class="slot-heading"><h3>武器裝備格</h3><span>起始裝備 1 件</span></div>
-    ${slotButtons(p, keys, 'lobby', null, locked, limit, tuning)}
-    </div>`, 'load-panel', '<span>任選一格</span>');
+// 大廳的裝備格只能看（掛載方式與自動開火在下面各自的鈕切換）；路線圖與戰鬥中是按鈕，用來換位。
+function slotButtons(p, keys, phase, selected, tuning = DEFAULTS) {
+  const locked = phase === 'lobby' ? p.ready : phase !== 'map';
+  return loadCounts(p, tuning) + `<div class="slots">${p.slots.map((item, index) => {
+    const title = `<small>${SLOTS[index]} <kbd>${keyLabel(keys[index])}</kbd></small>`;
+    if (!item) {
+      return '<div class="slot-cell">' + btn('run-slot', title + '<strong>空位</strong>', 'slot slot-empty', `data-index="${index}"${disabled(phase !== 'map')}`) + '</div>';
+    }
+    const ready = WEAPONS[item.key].ready;
+    const body = title + `<strong>${weaponName(item)}</strong>` + (ready ? '' : '<small class="slot-note">不可用</small>') +
+      (item.standsFor ? `<small class="slot-note">暫代 ${WEAPONS[item.standsFor].name}</small>` : '');
+    const classes = 'slot' + (ready ? '' : ' slot-unready') + (item.id === selected ? ' active' : '');
+    const tip = weaponTip('weapon', item.id);
+    const cell = phase === 'lobby' ? `<div class="${classes}" tabindex="0" data-index="${index}" ${tip}>${body}</div>` :
+      btn('run-slot', body, classes, `data-index="${index}" ${tip} ${phase === 'map' ? 'draggable="true"' : ''}${disabled(phase !== 'map')}`);
+    // 路線圖以外（大廳已準備、戰鬥中）不能改配裝；自動開火在戰鬥中仍可切換（由 HUD 提供）。
+    return `<div class="slot-cell">${cell}<div class="slot-tools">${mountTag(item, locked)}${autoToggle(item, locked)}</div></div>`;
+  }).join('')}</div>`;
 }
 
-function loadLimitRow(state) {
-  const p = state.self;
-  const label = '<span>配裝容量限制</span>';
-  if (p.id !== 'host') return `<div class="load-limit">${label}<strong>${state.loadLimit ? '開啟' : '關閉'}</strong></div>`;
-  return `<div class="load-limit">${label}` + btn('load-limit', state.loadLimit ? '開啟' : '關閉', 'load-toggle',
-    `aria-pressed="${state.loadLimit}" title="限制每排武器的佔格總和不超過車輛容量"${disabled(p.ready)}`) + '</div>';
+function loadSection(p, keys, tuning) {
+  const allOn = p.auto !== false;
+  return panel('預設裝備', `<div class="panel-body">
+    <div class="slot-heading"><h3>裝備槽</h3>${btn('auto-all', '全部自動開火：' + (allOn ? '開' : '關'), 'auto-all', `aria-pressed="${allOn}"${disabled(p.ready)}`)}</div>
+    ${slotButtons(p, keys, 'lobby', null, tuning)}
+    <p class="hint">開局帶這台車的原作裝備。標「不可用」的還沒做出來，只佔重量與容量。</p>
+    </div>`, 'load-panel', '<span>隨車種更換</span>');
 }
 
 function roomSection(state, room, ui) {
   const p = state.self;
   if (!room) return panel('進入攻塔', `<div class="panel-body">
-      ${loadLimitRow(state)}
       ${btn('solo', '單人開始遊戲　→', 'primary', disabled(ui.connecting))}
       <hr class="rule">
       <div class="subgrid"><label for="room-size">房間人數</label><select id="room-size"><option value="2"${ui.roomSize === 2 ? ' selected' : ''}>2 人</option><option value="3"${ui.roomSize === 3 ? ' selected' : ''}>3 人</option><option value="4"${ui.roomSize === 4 ? ' selected' : ''}>4 人</option></select></div>
@@ -104,7 +120,6 @@ function roomSection(state, room, ui) {
       const taken = state.players.some(player => player.id !== p.id && player.color === color);
       return btn('color', taken ? '⊘' : color === p.color ? '✓' : '', 'color-button' + (color === p.color ? ' active' : ''), `data-color="${color}" style="--dot:${color}" aria-label="${label}" title="${label}"${disabled(taken || p.ready)}`);
     }).join('')}</div>
-    ${loadLimitRow(state)}
     <div class="hint">${remaining > 0 ? '等待 ' + remaining + ' 位玩家加入。' : '全員準備後，3 秒後開始。'}</div>
     ${btn('ready', p.ready ? '已準備' : '準備開始', 'primary', disabled(p.ready))}
     ${btn('leave', '退出房間', 'ghost')}
@@ -120,7 +135,7 @@ export function lobby(state, room, ui) {
       <div class="ident"><label for="pilot-name">遊戲 ID</label><input id="pilot-name" maxlength="16" autocomplete="off" value="${escape(p.name)}"${disabled(p.ready)}></div>
       ${room ? crewList(state) : ''}</div>
     </section>
-    <div class="lobby-grid">${carSection(p, p.ready, tuning)}${loadSection(p, keys, p.ready, state.loadLimit, tuning)}${roomSection(state, room, ui)}
+    <div class="lobby-grid">${carSection(p, p.ready, tuning)}${loadSection(p, keys, tuning)}${roomSection(state, room, ui)}
     ${panel('即時試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
       <div class="practice-meta"><span>◎ 兩座標靶可重生</span><span>${controlHint(ui.config, p.car)}</span></div>`,
       'practice-panel', '<span>操作測試</span>')}
@@ -142,10 +157,11 @@ function runSide(state, room, { config, selected }, tuning) {
   const allowed = state.phase === 'map';
   const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
   const slot = p.slots.findIndex(item => item?.id === selected);
-  const equipped = panel('武器裝備區', `<div class="panel-body">
-    ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected, false, state.loadLimit, tuning)}
-    ${allowed ? '<p class="hint">先選武器再選裝備格，也可以拖放。</p>' : ''}
-    ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(p.slots.filter(Boolean).length <= 1)}`) : ''}
+  const last = usableWeapon(p.slots[slot]) && p.slots.filter(usableWeapon).length <= 1;
+  const equipped = panel('裝備區', `<div class="panel-body">
+    ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected, tuning)}
+    ${allowed ? '<p class="hint">先選裝備再選裝備槽，也可以拖放。</p>' : ''}
+    ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(last)}`) : ''}
     </div>`);
   const bag = panel('背包', `<div class="panel-body">${bagGrid(p, allowed, selected)}</div>`);
   const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car)}</div>`);
@@ -153,42 +169,17 @@ function runSide(state, room, { config, selected }, tuning) {
   return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status + talk) + '</aside>';
 }
 
-// 背包是 3 欄的格子：武器依取得順序，通用彈藥固定排最後；總格數補到 3 的倍數，至少一排。
-// 格子裡只放圖示，名稱、等級、發數都在 tooltip。
+// 背包是 3 欄的格子：依取得順序排，總格數補到 3 的倍數，至少一排。
+// 格子裡只放圖示（沒有原作圖的放名稱開頭兩個字），名稱、掛載、發數都在 tooltip。
 function bagGrid(p, allowed, selected) {
   const lock = allowed ? '' : ' aria-disabled="true"';
   const cells = p.bag.map(item => {
-    const name = WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
-    return btn('bag-item', icon(item.key, WEAPONS[item.key].color) + (item.level > 1 ? `<small class="bag-badge">＋${item.level - 1}</small>` : ''),
+    const name = weaponName(item);
+    return btn('bag-item', icon(item.key, WEAPONS[item.key].name) + (item.level > 1 ? `<small class="bag-badge">＋${item.level - 1}</small>` : ''),
       'bag-cell' + (item.id === selected ? ' active' : ''), `aria-label="${name}" ${weaponTip('weapon', item.id)}${allowed ? ' draggable="true"' : lock}`);
   });
-  if (p.ammo > 0) {
-    cells.push(btn('ammo-open', icon('ammo', AMMO_COLOR) + `<small class="bag-badge">×${p.ammo}</small>`, 'bag-cell ammo-cell',
-      `aria-label="通用彈藥 ×${p.ammo}" aria-haspopup="dialog" data-tooltip="ammo" aria-describedby="item-tooltip"${lock}`));
-  }
   while (cells.length < Math.max(3, Math.ceil(cells.length / 3) * 3)) cells.push('<span class="bag-cell bag-empty" aria-hidden="true"></span>');
   return `<div class="bag-grid" aria-label="背包格">${cells.join('')}</div>`;
-}
-
-// 通用彈藥補給對話框的內容。彈藥用完或沒有可補給的武器時回傳空字串（呼叫端據此關閉視窗）。
-export function ammoDialog(state, tuning = DEFAULTS) {
-  const player = state.self;
-  const inventory = [
-    ...player.slots.map((weapon, index) => [weapon, SLOTS[index]]),
-    ...player.bag.map(weapon => [weapon, '背包']),
-  ];
-  const targets = player.ammo > 0 ? inventory.filter(([weapon]) => canRefillWeapon(weapon, tuning)) : [];
-  if (!targets.length) return '';
-  return `<section class="dialog-shell"><div class="panel-title"><h2 id="ammo-title">選擇要補給的武器</h2><span>通用彈藥 共 ${player.ammo} 發</span></div>
-    <div class="panel-body ammo-targets">
-    ${targets.map(([weapon, location]) => {
-      const capacity = tuning.weapons[weapon.key].ammo;
-      const rounds = Math.min(player.ammo, capacity - weapon.ammo);
-      return btn('ammo-target', `<span>${WEAPONS[weapon.key].name} <small>${location}${LEGACY_GROWTH ? ' · LV ' + weapon.level : ''}</small></span>
-        <small>${weapon.ammo}/${capacity} ＋${rounds}</small>`, 'bag-item', `data-item="${weapon.id}"`);
-    }).join('')}
-    ${btn('ammo-close', '取消', 'ghost')}
-    </div></section>`;
 }
 
 function gearStrip(gear) {
@@ -252,16 +243,11 @@ function mapPractice(state, room, ui) {
   'practice-panel', `<span>${state.capacity > 1 ? '同在路線圖的隊友共用' : '操作測試'}</span>`);
 }
 
-function rewardDetails(key, { economy } = DEFAULTS) {
-  return WEAPONS[key] || GEAR[key] || {
-    name: '彈藥補給', desc: `獲得 ${economy.ammoRewardPacks} 包通用彈藥，每包 ${economy.ammoPackRounds} 發。從背包選擇要補給的武器。`, rarity: '補給',
-  };
-}
 function choice(action, name, text, attribute, label = '', unavailable = false) {
   return btn(action, `${label ? '<span class="choice-tag">' + label + '</span>' : ''}<strong>${name}</strong><small>${text}</small>`, 'choice', attribute + disabled(unavailable));
 }
-function rewardChoice(key, action, attribute, label, lock, tuning) {
-  const item = rewardDetails(key, tuning);
+function rewardChoice(key, action, attribute, label, lock) {
+  const item = WEAPONS[key] || GEAR[key];
   const tooltip = Object.hasOwn(WEAPONS, key) ? ` data-tooltip="weapon-offer" data-weapon="${key}" aria-describedby="item-tooltip"` :
     Object.hasOwn(GEAR, key) ? ` data-tooltip="gear" data-key="${key}" aria-describedby="item-tooltip"` : '';
   return choice(action, item.name, item.desc, attribute + tooltip, label || item.rarity || item.grade, lock);
@@ -284,14 +270,14 @@ function selection(state, tuning) {
       return choice('gift', GIFTS[index].name, GIFTS[index].desc, `data-index="${index}" ${upgrade}`, '旅人援助');
     }).join('') + '</div>';
     if (p.pendingGift === 'item') content += p.giftGroups.map((group, gi) => `<div class="gift-group"><h3>${p.giftGroups.length > 1 ? '第 ' + (gi + 1) + ' 組' : '選一件設備'}</h3>
-      <div class="choice-grid">${group.map((key, idx) => rewardChoice(key, 'gift-item', `data-group="${gi}" data-index="${idx}"`, '', false, tuning)).join('')}</div></div>`).join('');
+      <div class="choice-grid">${group.map((key, idx) => rewardChoice(key, 'gift-item', `data-group="${gi}" data-index="${idx}"`, '', false)).join('')}</div></div>`).join('');
   }
   if (state.phase === 'treasure') {
     title = '共用寶箱';
     content = `<p>每人選一件，先選先得。</p><div class="choice-grid">${state.treasures.map(treasure => {
       const taken = state.players.find(player => player.id === treasure.claimant);
       const label = treasure.claimant ? (taken ? '已由 ' + escape(taken.name) + ' 取得' : '已領取') : '';
-      return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant, tuning);
+      return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant);
     }).join('')}</div>`;
   }
   if (state.phase === 'camp') {
@@ -299,7 +285,6 @@ function selection(state, tuning) {
     content = bossIntel(state) + '<p>每人可選擇一次整備。</p>';
     content += '<div class="choice-grid">' +
       choice('camp', '維修車體', `恢復 ${Math.round(tuning.economy.campRepairFraction * 100)}% 最大生命。`, 'data-key="repair"', '維修') +
-      choice('camp', '補給彈藥', `補滿已持有的重型武器，另獲得 ${tuning.economy.ammoRewardPacks} 包通用彈藥。`, 'data-key="ammo"', '補給') +
       (LEGACY_GROWTH ? p.slots : []).map((item, index) => item ? choice('camp', '升級 ' + WEAPONS[item.key].name,
         item.level >= MAX_WEAPON_LEVEL ? '已達升級上限。' : '提升至等級 ' + (item.level + 1) + '。',
         `data-key="upgrade" data-index="${index}" ${weaponTip('upgrade', item.id)}`, SLOTS[index],
@@ -308,7 +293,7 @@ function selection(state, tuning) {
   if (state.phase === 'reward') {
     title = state.current.type === 'elite' ? '菁英戰獎勵' : '戰鬥獎勵';
     content = '<p>每人選擇一項戰利品。</p><div class="choice-grid">' + p.options.map(key =>
-      rewardChoice(key, 'reward', `data-key="${key}"`, '', false, tuning)).join('') + '</div>';
+      rewardChoice(key, 'reward', `data-key="${key}"`, '', false)).join('') + '</div>';
   }
   return panel(title, `<div id="selection-board" class="selection-content">${content}</div>
     ${state.phase === 'treasure' ? '<div class="cursor-layer" aria-hidden="true"></div>' : ''}`, 'selection-panel');
@@ -324,10 +309,12 @@ function battleScreen(state, config) {
 export function battleHUD(state, keys) {
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   if (!own) return '';
-  return own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? '' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
-    <small><kbd>${keyLabel(keys[index])}</kbd> ${SLOTS[index]}</small>
+  const status = gun => !usableWeapon(gun) ? '不可用' :
+    (gun.ammo === null || gun.auto === true ? '∞' : gun.ammo) + (gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒');
+  return own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? usableWeapon(gun) ? '' : ' slot-unready' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
+    <small><kbd>${keyLabel(keys[index])}</kbd> ${gun ? MOUNT_LABELS[gun.mount] : SLOTS[index]}</small>
     <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
-    ${gun ? `<small>${gun.ammo === null || gun.auto === true ? '∞' : gun.ammo}${gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒'}</small>` : ''}
+    ${gun ? `<small>${status(gun)}</small>` : ''}
     </div>${autoToggle(gun, state.paused)}</div>`).join('');
 }
 
@@ -347,10 +334,21 @@ export function campaign(state, room, ui) {
 
 const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 
+// 裝備佔多少：小型武器佔容量、主砲看尺寸、特殊裝備只佔裝備槽。
+const sizeText = (key, tuning) => {
+  const { size } = tuning.weapons[key];
+  return WEAPONS[key].type === 'main' ? `主砲 ${MAIN_SIZES[size] ?? size} 級` : WEAPONS[key].type === 'special' ? '不佔容量' : `佔 ${size} 格`;
+};
+
 function weaponRows(item, modifiers, tuning) {
   const spec = tuning.weapons[item.key];
+  const rows = [...LEGACY_GROWTH ? [['等級', String(item.level)]] : [], ['空間', sizeText(item.key, tuning)], ['重量', String(spec.weight)]];
+  if (!WEAPONS[item.key].ready) {
+    rows.push(['彈藥', spec.ammo !== undefined ? spec.ammo + ' 發' : WEAPONS[item.key].battery ? '用電池' : '—']);
+    rows.push(['狀態', '不可用（還沒做出行為）']);
+    return rows;
+  }
   const { damage, cooldown } = weaponStats(item, modifiers, tuning);
-  const rows = [...LEGACY_GROWTH ? [['等級', String(item.level)]] : [], ['空間', `佔 ${spec.size} 格`], ['重量', String(spec.weight)]];
   rows.push(['攻擊力', statNumber.format(damage)]);
   rows.push(['冷卻時間', statNumber.format(cooldown / 60) + ' 秒']);
   rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
@@ -359,7 +357,6 @@ function weaponRows(item, modifiers, tuning) {
 
 export function itemTooltip(state, target, tuning = DEFAULTS) {
   const { tooltip, item, key, weapon } = target.dataset;
-  if (tooltip === 'ammo') return `<strong>通用彈藥</strong><p>共 ${state.self.ammo} 發。點擊選擇要補給的武器。</p>`;
   if (tooltip === 'gear') {
     const gear = LEGACY_GROWTH ? GEAR[key] : null;
     return gear ? `<strong>${gear.name}</strong><p>${gear.desc}</p>` : '';
@@ -378,7 +375,8 @@ export function itemTooltip(state, target, tuning = DEFAULTS) {
   const spec = WEAPONS[selected.key];
   const modifiers = weaponModifiers(state.self, state.phase === 'battle' && state.current?.type === 'boss');
   const current = weaponRows(selected, modifiers, tuning);
-  const heading = `<strong>${spec.name}</strong><p>${spec.desc}</p>`;
+  const stand = selected.standsFor ? `<p>暫代原作預設的「${WEAPONS[selected.standsFor].name}」，那台車的武器做出來就換回去。</p>` : '';
+  const heading = `<strong>${spec.name}</strong><p>${spec.desc}</p>` + stand;
   if (!LEGACY_GROWTH || tooltip !== 'upgrade' || selected.level >= MAX_WEAPON_LEVEL) {
     return heading + '<dl>' + current.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('') + '</dl>';
   }
@@ -499,7 +497,7 @@ export function settings(config, binding, activeRun) {
     <h3>戰場鏡頭</h3>
     <div class="button-row" role="group" aria-label="戰場鏡頭">${CAMERA_MODES.map(mode => btn('camera', CAMERA_LABELS[mode], config.camera === mode ? 'active' : '', `data-key="${mode}" aria-pressed="${config.camera === mode}"`)).join('')}</div>
     <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}
-    ${SLOTS.map((label, index) => bind([null, label + '武器格'], index)).join('')}</div>
+    ${SLOTS.map((label, index) => bind([null, label + ' 按鍵'], index)).join('')}</div>
     ${config.mode === 'keys' ? '<p class="hint">全方向車（M CANNON、T KREIS）的前進、倒車、左轉、右轉改成往畫面的上、下、左、右移動，車頭用「車頭左轉／右轉」轉。其他車用不到車頭轉向鍵。</p>' : ''}
     <h3>快捷訊息</h3>
     <p class="hint">在房間內按方向鍵直接傳送。按住滑鼠中鍵或 F 鍵，會在游標位置叫出輪盤，移向訊息方向後放開即傳送，在中心放開則取消。上排數字 1–6 可直接傳送。自訂訊息最多 10 字。</p>
@@ -545,7 +543,6 @@ export function cheatPanel(state, ui) {
   const levels = ui.cheatLevels ?? {};
   const pick = ui.cheatPick ?? null;
   const levelOf = key => levels[key] ?? 1;
-  const weaponName = item => WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
   const slots = p.slots.map((item, index) => btn('cheat-slot',
     `<small>${SLOTS[index]}</small><strong>${item ? weaponName(item) : '空位'}</strong>`,
     'slot' + (item ? '' : ' slot-empty') + (pick?.type === 'slot' && pick.index === index ? ' active' : ''),
@@ -554,15 +551,17 @@ export function cheatPanel(state, ui) {
     `<strong>${WEAPONS[item.key].name}</strong>${LEGACY_GROWTH ? '<small>LV ' + item.level + '</small>' : ''}`,
     'bag-item' + (pick?.type === 'bag' && pick.id === item.id ? ' active' : ''),
     `data-id="${item.id}" draggable="true"${disabled(locked)}`)).join('')}</div>` : '';
-  const weapons = Object.entries(WEAPONS).map(([key, weapon]) => `<div class="cheat-row">` +
-    btn('cheat-weapon', `<strong>${weapon.name}</strong><small>${weapon.grade} · 佔 ${tuning.weapons[key].size} 格</small>`,
-      'bag-item' + (pick?.type === 'weapon' && pick.key === key ? ' active' : ''),
+  const weaponRow = ([key, weapon]) => `<div class="cheat-row">` +
+    btn('cheat-weapon', `<strong>${weapon.name}</strong><small>${sizeText(key, tuning)}${weapon.ready ? '' : '・不可用'}</small>`,
+      'bag-item' + (weapon.ready ? '' : ' slot-unready') + (pick?.type === 'weapon' && pick.key === key ? ' active' : ''),
       `data-key="${key}" draggable="true" title="${escape(weapon.desc)}"${disabled(locked)}`) +
     (LEGACY_GROWTH ? `<span class="cheat-level">` +
     btn('cheat-level', '↓', 'ghost', `data-key="${key}" data-delta="-1" aria-label="降低 ${weapon.name} 等級"${disabled(locked || levelOf(key) <= 1)}`) +
     `<output>LV ${levelOf(key)}</output>` +
     btn('cheat-level', '↑', 'ghost', `data-key="${key}" data-delta="1" aria-label="提高 ${weapon.name} 等級"${disabled(locked || levelOf(key) >= MAX_WEAPON_LEVEL)}`) +
-    `</span>` : '') + `</div>`).join('');
+    `</span>` : '') + `</div>`;
+  const weapons = [...new Set(Object.values(WEAPONS).map(weapon => weapon.grade))].map(grade =>
+    `<h3>${grade}</h3><div class="cheat-list">${Object.entries(WEAPONS).filter(([, weapon]) => weapon.grade === grade).map(weaponRow).join('')}</div>`).join('');
   const gear = !LEGACY_GROWTH ? '' : Object.entries(GEAR).map(([key, item]) => {
     const count = p.gear.filter(entry => entry === key).length;
     return `<div class="cheat-row"><span class="cheat-gear" title="${escape(item.desc)}"><b aria-hidden="true">${item.icon}</b> ${item.name}</span>
@@ -579,10 +578,10 @@ export function cheatPanel(state, ui) {
     <div class="panel-body cheat-body">
       <p class="hint">${hint}</p>
       <div class="slots cheat-slots">${slots}</div>
-      ${btn('cheat-trash', '🗑 垃圾桶', 'cheat-trash', `title="把選取的武器丟掉，或把武器拖進來"${disabled(locked)}`)}
+      ${btn('cheat-trash', '🗑 垃圾桶', 'cheat-trash', `title="把選取的裝備丟掉，或把裝備拖進來"${disabled(locked)}`)}
       ${btn('cheat-tuning', '金手指（調整數值）', 'cheat-tuning-link', 'title="開啟調整數值的網頁，改了立即套用到遊戲"')}
       ${bag}
-      <h3>全部武器（取用不會減少）</h3>${weapons}
+      <p class="hint">全部裝備（取用不會減少）。裝不下的會被拒絕。</p>${weapons}
       ${LEGACY_GROWTH ? '<h3>設備</h3>' + gear : ''}
     </div>`;
 }

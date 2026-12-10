@@ -10,7 +10,7 @@
 const TUNING = {
   cars: {
     buggy: {
-      hp: 32768, front: 2, rear: 2, weight: 220,
+      hp: 32768, front: 2, rear: 2, main: 2, weight: 220,
       armor: { front: 144, rear: 101 },
       // 兩個圓形碰撞區：半徑與位置的原始值乘上 size × scale ÷ 256 再除以 65536 得到像素；位置的原始值為負表示在車頭方向（9.10）。
       hit: { size: 230, scale: 208, frontRadius: 5376, rearRadius: 5376, frontOffset: -1536, rearOffset: 1024 },
@@ -27,7 +27,7 @@ const TUNING = {
     },
     // 另外 4 台輪胎車，換算方式同越野車。steer.minSpeed 16、grip.wall 11 攻略與程式資料沒寫，沿用越野車的實測值。
     rally: {
-      hp: 32768, front: 3, rear: 3, weight: 230,
+      hp: 32768, front: 3, rear: 3, main: 1, weight: 230,
       armor: { front: 259, rear: 156 },
       hit: { size: 332, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -1024, rearOffset: 3840 },
       maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11, topTaperRange: 0, topTaperFactor: 1,
@@ -36,7 +36,7 @@ const TUNING = {
       refSpeed: 1456, ramPower: 800,
     },
     roller: {
-      hp: 32768, front: 3, rear: 4, weight: 380,
+      hp: 32768, front: 3, rear: 4, main: 3, weight: 380,
       armor: { front: 404, rear: 256 },
       hit: { size: 440, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -2560, rearOffset: 2816 },
       maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3, topTaperRange: 0, topTaperFactor: 1,
@@ -48,7 +48,7 @@ const TUNING = {
       body: { lowSpeed: 864, lowDamage: 4224, highSpeed: 1536, highDamage: 4864, hitStop: 12, invuln: 2, knockSteps: 0, knockForce: 0 },
     },
     trike: {
-      hp: 32768, front: 1, rear: 3, weight: 256,
+      hp: 32768, front: 1, rear: 3, main: 2, weight: 256,
       armor: { front: 240, rear: 432 },
       hit: { size: 256, scale: 208, frontRadius: 4096, rearRadius: 4608, frontOffset: -3584, rearOffset: 3328 },
       maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 0, topTaperFactor: 1,
@@ -57,7 +57,7 @@ const TUNING = {
       refSpeed: 1184, ramPower: 768,
     },
     bus: {
-      hp: 32768, front: 4, rear: 3, weight: 488,
+      hp: 32768, front: 4, rear: 3, main: 3, weight: 488,
       armor: { front: 464, rear: 416 },
       hit: { size: 420, scale: 208, frontRadius: 4608, rearRadius: 4608, frontOffset: -2304, rearOffset: 6656 },
       maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18, topTaperRange: 0, topTaperFactor: 1,
@@ -70,7 +70,7 @@ const TUNING = {
     // 圓的位置原始值先扣掉它，才是相對車的轉動中心。前 5 台輪胎車沒有扣（沿用原本的算法）。
     // 速度倍率沒有算地形（和輪胎車一樣當作 100%）。
     mbt: {
-      hp: 32768, front: 4, rear: 0, weight: 512,
+      hp: 32768, front: 4, rear: 0, main: 4, weight: 512,
       armor: { front: 366, rear: 310 },
       hit: { size: 450, scale: 208, frontRadius: 4864, rearRadius: 4864, frontOffset: -1280, rearOffset: 3840, pivot: 2560 },
       // 加速與煞車都用目前行進方向的驅動力（前進中 accel、後退中 reverseAccel），沒有另外的煞車力。
@@ -80,7 +80,7 @@ const TUNING = {
       refSpeed: 864, ramPower: 1152,
     },
     hover: {
-      hp: 32768, front: 2, rear: 2, weight: 192,
+      hp: 32768, front: 2, rear: 2, main: 1, weight: 192,
       armor: { front: 48, rear: 18 },
       hit: { size: 256, scale: 208, frontRadius: 3328, rearRadius: 3328, frontOffset: -256, rearOffset: 2048, pivot: 2048 },
       // 原作只有一個驅動力，加速、倒車、煞車都用它（所以 accel 與 reverseAccel 相同），前後極速相同。
@@ -94,7 +94,7 @@ const TUNING = {
     // 全方向車：thrust 是推力，往指定方向加到速度上（× 256 ÷ 重量）；steer.amount 是轉車頭每步幾度。
     // 只有前面一個碰撞區（後面半徑 0），圓心就在轉動中心。
     mcannon: {
-      hp: 32768, front: 1, rear: 2, weight: 256,
+      hp: 32768, front: 1, rear: 2, main: 3, weight: 256,
       armor: { front: 66, rear: 66 },
       hit: { size: 300, scale: 208, frontRadius: 5632, rearRadius: 0, frontOffset: 3584, rearOffset: 0, pivot: 3584 },
       maxSpeed: 992, thrust: 234, coast: 18,
@@ -102,7 +102,7 @@ const TUNING = {
       refSpeed: 968, ramPower: 256,
     },
     tkreis: {
-      hp: 32768, front: 2, rear: 2, weight: 256,
+      hp: 32768, front: 2, rear: 2, main: 3, weight: 256,
       armor: { front: 352, rear: 352 },
       hit: { size: 288, scale: 208, frontRadius: 3840, rearRadius: 0, frontOffset: 5888, rearOffset: 0, pivot: 5888 },
       maxSpeed: 1024, thrust: 136, coast: 9,
@@ -110,13 +110,74 @@ const TUNING = {
       refSpeed: 992, ramPower: 256,
     },
   },
+  // 裝備依原作零件編號 1～60 排列。size：小型武器佔用的容量（1～3）、主砲尺寸（1＝S、2＝M、3＝L、4＝T）、特殊裝備 0。
+  // 用電池的裝備沒有 ammo。還沒做出行為的裝備只有容量、重量與彈數；攻擊力等數值在做行為時補。
   weapons: {
+    pilebunker: { size: 1, weight: 10, ammo: 100 },
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
     // hitStop／invuln／knockSteps／knockForce 是攻擊資料表的停頓、無敵、擊退次數（都以步為單位）與擊退力（1/256 點）。
     vulcan: {
       size: 1, weight: 5, damage: 896, cooldown: 14, ammo: 100, speed: 750, flight: 180, range: 240, shotRadius: 2, color: '#ffd9a0', mode: 'auto',
       hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
+    chaingun: { size: 1, weight: 8, ammo: 150 },
+    bomb1lb: { size: 1, weight: 5, ammo: 30 },
+    flameBomb: { size: 1, weight: 8, ammo: 20 },
+    timeBomb: { size: 1, weight: 4, ammo: 15 },
+    mine: { size: 1, weight: 5, ammo: 20 },
+    moveMine: { size: 1, weight: 5, ammo: 15 },
+    reactionBomb: { size: 1, weight: 12, ammo: 1 },
+    oil: { size: 1, weight: 4, ammo: 40 },
+    smoke: { size: 1, weight: 3, ammo: 30 },
+    laserSpear: { size: 1, weight: 1 },
+    buzzsaw: { size: 1, weight: 8 },
+    laserVulcan: { size: 1, weight: 1 },
+    triLaser: { size: 1, weight: 3 },
+    particleGun: { size: 1, weight: 3 },
+    fireGun: { size: 1, weight: 6, ammo: 20 },
+    napalm: { size: 2, weight: 9, ammo: 30 },
+    shotgun: { size: 2, weight: 8, ammo: 150 },
+    firebird: { size: 2, weight: 10, ammo: 16 },
+    seagull: { size: 2, weight: 9, ammo: 12 },
+    remoteBomb: { size: 2, weight: 4, ammo: 15 },
+    homingMine: { size: 2, weight: 5, ammo: 10 },
+    waveSmall: { size: 2, weight: 8 },
+    plasma: { size: 2, weight: 6 },
+    tractor: { size: 2, weight: 8 },
+    changeLaser: { size: 2, weight: 6 },
+    laserBlade: { size: 2, weight: 3 },
+    albatross: { size: 3, weight: 13, ammo: 24 },
+    ap88: { size: 1, weight: 8, ammo: 20 },
+    he88: { size: 1, weight: 9, ammo: 15 },
+    albatrossEx: { size: 1, weight: 13, ammo: 16 },
+    clusterA: { size: 1, weight: 14, ammo: 4 },
+    neutron: { size: 1, weight: 6 },
+    ap105: { size: 2, weight: 10, ammo: 20 },
+    he105: { size: 2, weight: 13, ammo: 15 },
+    clusterB: { size: 2, weight: 26, ammo: 8 },
+    blackhole: { size: 2, weight: 14, ammo: 2 },
+    waveMid: { size: 2, weight: 10 },
+    ap125: { size: 3, weight: 17, ammo: 30 },
+    he125: { size: 3, weight: 20, ammo: 20 },
+    parachute: { size: 3, weight: 23, ammo: 10 },
+    gorgon: { size: 3, weight: 22, ammo: 1 },
+    waveLarge: { size: 3, weight: 20 },
+    apt120: { size: 4, weight: 15, ammo: 40 },
+    het120: { size: 4, weight: 19, ammo: 30 },
+    apt140: { size: 4, weight: 22, ammo: 40 },
+    het155: { size: 4, weight: 26, ammo: 30 },
+    clusterT: { size: 4, weight: 31, ammo: 8 },
+    godbird: { size: 4, weight: 33, ammo: 10 },
+    waveT: { size: 4, weight: 20 },
+    horn: { size: 0, weight: 0 },
+    shield: { size: 0, weight: 5 },
+    energyShield: { size: 0, weight: 10 },
+    reflectShield: { size: 0, weight: 15 },
+    dash: { size: 0, weight: 13 },
+    stealth: { size: 0, weight: 31 },
+    heat: { size: 0, weight: 38 },
+    spinLeft: { size: 0, weight: 17 },
+    spinRight: { size: 0, weight: 17 },
   },
   // 電腦對手（A 型打法的簡化版）：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
   // fireRange 是本作補的開火距離上限（比子彈射程多一點）。
@@ -135,7 +196,6 @@ const TUNING = {
     practiceRefillSeconds: 2,
   },
   economy: {
-    ammoPackRounds: 6, ammoRewardPacks: 2,
     postBattleHealFraction: .03, postBattleMinHpFraction: .18, campRepairFraction: .4,
   },
 };
@@ -167,22 +227,86 @@ export function mergeTuning(base, patch) {
   return merged;
 }
 
-// move 是行駛方式：沒寫的是輪胎車，tracked 履帶、hover 氣墊、omni 全方向。它是車的身分，不放進可調的數值表。
+// move 是行駛方式：沒寫的是輪胎車，tracked 履帶、hover 氣墊、omni 全方向。loadout 是原作的預設裝備，依槽 1～6
+// （原作按鍵 A B C X Y Z）排列；小型武器後面寫朝前或朝後。兩者都是車的身分，不放進可調的數值表。
 const CAR_INFO = {
-  buggy: { name: '越野車', role: '輪胎車', spec: '數值平均的輪胎車，會甩尾；裝甲薄，前 144、後 101。', color: '#e0524a' },
-  rally: { name: '拉力車', role: '輪胎車', spec: '跑得快、煞得住的輪胎車；裝甲偏薄，前 259、後 156。', color: '#d8d8e0' },
-  roller: { name: '壓路機', role: '輪胎車', spec: '起步慢，高速時車身會傷人（含隊友）；裝甲前 404、後 256。', color: '#5f8f3a' },
-  trike: { name: '三輪機車', role: '輪胎車', spec: '後裝甲厚的輪胎車，前排容量只有 1；裝甲前 240、後 432。', color: '#3fae6a' },
-  bus: { name: '武裝巴士', role: '輪胎車', spec: '又大又重，起步與煞車都猛；裝甲最厚，前 464、後 416。', color: '#e8503a' },
-  mbt: { name: '主力戰車', role: '履帶車', move: 'tracked', spec: '停著也能原地轉、不甩尾；沒有後排容量。裝甲前 366、後 310。', color: '#8a8f5a' },
-  hover: { name: '氣墊車', role: '氣墊車', move: 'hover', spec: '轉得快，行進方向慢慢才跟上車頭，很滑；裝甲極薄，前 48、後 18。', color: '#e86fa8' },
-  mcannon: { name: 'M CANNON', role: '全方向車', move: 'omni', spec: '往任何方向直接移動，車頭另外轉；裝甲薄，前 66、後 66（只有前面的碰撞區）。', color: '#e8e4d0' },
-  tkreis: { name: 'T KREIS', role: '全方向車', move: 'omni', spec: '裝甲厚的全方向車，轉車頭較慢；前 352、後 352（只有前面的碰撞區）。', color: '#7f9ad0' },
+  buggy: { name: '越野車', role: '輪胎車', spec: '數值平均的輪胎車，會甩尾；裝甲薄，前 144、後 101。', color: '#e0524a', loadout: 'shield vulcan:front clusterB smoke:rear buzzsaw:front bomb1lb:rear' },
+  rally: { name: '拉力車', role: '輪胎車', spec: '跑得快、煞得住的輪胎車；裝甲偏薄，前 259、後 156。', color: '#d8d8e0', loadout: 'shield vulcan:front neutron oil:rear laserBlade:front remoteBomb:rear' },
+  roller: { name: '壓路機', role: '輪胎車', spec: '起步慢，高速時車身會傷人（含隊友）；裝甲前 404、後 256。', color: '#5f8f3a', loadout: 'shield laserVulcan:front firebird:front waveMid dash albatross:rear' },
+  trike: { name: '三輪機車', role: '輪胎車', spec: '後裝甲厚的輪胎車，前排容量只有 1；裝甲前 240、後 432。', color: '#3fae6a', loadout: 'shield chaingun:front waveMid moveMine:rear dash napalm:rear' },
+  bus: { name: '武裝巴士', role: '輪胎車', spec: '又大又重，起步與煞車都猛；裝甲最厚，前 464、後 416。', color: '#e8503a', loadout: 'shield particleGun:front albatross:front gorgon mine:rear firebird:rear' },
+  mbt: { name: '主力戰車', role: '履帶車', move: 'tracked', spec: '停著也能原地轉、不甩尾；沒有後排容量。裝甲前 366、後 310。', color: '#8a8f5a', loadout: 'shield albatross:front het155 heat dash reactionBomb:front' },
+  hover: { name: '氣墊車', role: '氣墊車', move: 'hover', spec: '轉得快，行進方向慢慢才跟上車頭，很滑；裝甲極薄，前 48、後 18。', color: '#e86fa8', loadout: 'shield chaingun:front albatrossEx stealth laserSpear:front napalm:rear' },
+  mcannon: { name: 'M CANNON', role: '全方向車', move: 'omni', spec: '往任何方向直接移動，車頭另外轉；裝甲薄，前 66、後 66（只有前面的碰撞區）。', color: '#e8e4d0', loadout: 'reflectShield triLaser:front gorgon spinRight fireGun:rear mine:rear' },
+  tkreis: { name: 'T KREIS', role: '全方向車', move: 'omni', spec: '裝甲厚的全方向車，轉車頭較慢；前 352、後 352（只有前面的碰撞區）。', color: '#7f9ad0', loadout: 'shield particleGun:front waveLarge energyShield fireGun:front homingMine:rear' },
 };
 
+// 裝備的身分（不放進可調的數值表）：type 是種類（small 小型武器、main 主砲、special 特殊裝備）；
+// ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。
+const GRADES = { small: '小型武器', main: '主砲', special: '特殊裝備' };
 const WEAPON_INFO = {
-  vulcan: { name: '30mm 火神砲', grade: '機槍', desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
+  pilebunker: { name: '打樁槍', type: 'small', desc: '近身戰用打擊武器' },
+  vulcan: { name: '30mm 火神砲', type: 'small', ready: true, desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
+  chaingun: { name: '20mm 鏈砲', type: 'small', desc: '三連發機槍' },
+  bomb1lb: { name: '1 磅炸彈', type: 'small', desc: '以拋物線射出的炸彈' },
+  flameBomb: { name: '火焰炸彈', type: 'small', desc: '命中後會燃燒的炸彈' },
+  timeBomb: { name: '定時炸彈', type: 'small', desc: '小型自動定時炸彈' },
+  mine: { name: '地雷', type: 'small', desc: '碰到就爆炸的地雷' },
+  moveMine: { name: '移動地雷', type: 'small', desc: '會隨機移動的地雷' },
+  reactionBomb: { name: '反應彈', type: 'small', desc: '吸收攻擊後大爆炸的炸彈' },
+  oil: { name: '機油', type: 'small', desc: '化學合成機油，壓到會打滑' },
+  smoke: { name: '煙幕彈發射器', type: 'small', desc: '煙幕彈，會讓部分攻擊爆炸' },
+  laserSpear: { name: '雷射矛', type: 'small', battery: true, desc: '小型雷射劍，有貫穿力' },
+  buzzsaw: { name: '電鋸', type: 'small', battery: true, desc: '近身戰用電動圓鋸' },
+  laserVulcan: { name: '雷射機槍', type: 'small', battery: true, desc: '中距離連射雷射槍' },
+  triLaser: { name: '三向雷射', type: 'small', battery: true, desc: '同時向 3 個方向發射的雷射槍' },
+  particleGun: { name: '粒子光束槍', type: 'small', battery: true, desc: '中口徑光束槍，有貫穿力' },
+  fireGun: { name: '火焰槍', type: 'small', desc: '火焰噴射器' },
+  napalm: { name: '汽油彈砲', type: 'small', desc: '中距離火焰彈' },
+  shotgun: { name: '50mm 霰彈槍', type: 'small', desc: '同時向 3 個方向發射的霰彈槍' },
+  firebird: { name: '火鳥飛彈', type: 'small', desc: '小型自動追蹤飛彈' },
+  seagull: { name: '海鷗飛彈', type: 'small', desc: '低速手動追蹤飛彈' },
+  remoteBomb: { name: '1kg 遙控炸彈', type: 'small', desc: '小型、可以隨時引爆的炸彈' },
+  homingMine: { name: '追蹤地雷', type: 'small', desc: '會鎖定最近敵車的地雷' },
+  waveSmall: { name: '小型波導砲', type: 'small', battery: true, desc: '威力強大的光束砲' },
+  plasma: { name: '電漿火球', type: 'small', battery: true, desc: '高壓、高溫的光彈' },
+  tractor: { name: '牽引光束', type: 'small', battery: true, desc: '近距離吸引光束' },
+  changeLaser: { name: '換位雷射', type: 'small', battery: true, desc: '互換自己和對手的位置' },
+  laserBlade: { name: '雷射劍', type: 'small', battery: true, desc: '大型雷射劍，有貫穿力' },
+  albatross: { name: '信天翁飛彈', type: 'small', desc: '中型自動追蹤飛彈' },
+  ap88: { name: '88mm 穿甲彈', type: 'main', desc: '射程長的超高速砲彈' },
+  he88: { name: '88mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  albatrossEx: { name: '信天翁 EX', type: 'main', desc: '裝在外部的信天翁飛彈' },
+  clusterA: { name: '多彈頭彈 A', type: 'main', desc: '撒出大量子彈的炸彈' },
+  neutron: { name: '中子光束', type: 'main', battery: true, desc: '大威力光束槍，有貫穿力' },
+  ap105: { name: '105mm 穿甲彈', type: 'main', desc: '射程長的超高速砲彈' },
+  he105: { name: '105mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  clusterB: { name: '多彈頭彈 B', type: 'main', desc: '多彈頭彈 A 的兩倍' },
+  blackhole: { name: '黑洞彈', type: 'main', desc: '爆炸後產生超重力場的炸彈' },
+  waveMid: { name: '中型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
+  ap125: { name: '125mm 穿甲彈', type: 'main', desc: '射程長、威力大的超高速砲彈' },
+  he125: { name: '125mm 高爆彈', type: 'main', desc: '射程長、會爆炸的砲彈' },
+  parachute: { name: '降落傘炸彈', type: 'main', desc: '撒出附降落傘子彈的炸彈' },
+  gorgon: { name: '戈爾貢飛彈', type: 'main', desc: '波及大範圍的超大型飛彈' },
+  waveLarge: { name: '大型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
+  apt120: { name: '120mm 穿甲彈（T）', type: 'main', desc: '戰車專用，射程長、威力大' },
+  het120: { name: '120mm 高爆彈（T）', type: 'main', desc: '戰車專用，射程長、會爆炸' },
+  apt140: { name: '140mm 穿甲彈（T）', type: 'main', desc: '戰車專用，射程長、威力大' },
+  het155: { name: '155mm 高爆彈（T）', type: 'main', desc: '戰車專用，射程長、會爆炸' },
+  clusterT: { name: '多彈頭砲', type: 'main', desc: '戰車用多彈頭飛彈' },
+  godbird: { name: '神鳥飛彈', type: 'main', desc: '在空中撒出子彈的飛彈' },
+  waveT: { name: 'T 型波導砲', type: 'main', battery: true, desc: '戰車用大威力光束砲' },
+  horn: { name: '喇叭', type: 'special', desc: '喇叭' },
+  shield: { name: '護盾', type: 'special', desc: '開啟時讓所有攻擊無效' },
+  energyShield: { name: '能量護盾', type: 'special', desc: '吸收光束武器的能量' },
+  reflectShield: { name: '反射護盾', type: 'special', desc: '反射部分子彈和光束武器' },
+  dash: { name: '衝刺裝置', type: 'special', desc: '瞬間超級加速' },
+  stealth: { name: '隱形裝置', type: 'special', desc: '電子光學迷彩，讓追蹤無效' },
+  heat: { name: '發熱裝置', type: 'special', desc: '讓車體變得超高溫' },
+  spinLeft: { name: '左旋轉', type: 'special', desc: '超高速向左旋轉' },
+  spinRight: { name: '右旋轉', type: 'special', desc: '超高速向右旋轉' },
 };
+for (const entry of Object.values(WEAPON_INFO)) entry.grade = GRADES[entry.type];
 
 // BOSS 是一台強化過的原作車，車種每次從現有的車隨機挑一種。
 const BOSS_INFO = Object.keys(CAR_INFO).map(id => ({
@@ -194,9 +318,6 @@ const withTuning = (info, table) => Object.fromEntries(Object.entries(info).map(
 export const CARS = withTuning(CAR_INFO, TUNING.cars);
 export const WEAPONS = withTuning(WEAPON_INFO, TUNING.weapons);
 
-export const STARTERS = ['vulcan'];
-export const AMMO_PACK_ROUNDS = TUNING.economy.ammoPackRounds;
-export const AMMO_REWARD_PACKS = TUNING.economy.ammoRewardPacks;
 export const MAX_WEAPON_LEVEL = 5;
 
 // 舊成長系統（設備、詛咒、BOSS 祝福、武器升級）的總開關。原作內容改版期間先停用：
@@ -204,40 +325,91 @@ export const MAX_WEAPON_LEVEL = 5;
 // 之後要恢復，把這裡改成 true；已停用的測試與介面需另外補回。
 export const LEGACY_GROWTH = false;
 
+// 掛載方式：小型武器自己選朝前或朝後，主砲和特殊裝備固定。
+export const MOUNT_LABELS = { front: '朝前', rear: '朝後', main: '主砲', special: '特殊' };
+export const mountsFor = key => ({ small: ['front', 'rear'], main: ['main'], special: ['special'] })[WEAPONS[key].type];
+export const LOAD_PROBLEMS = {
+  front: '前方容量不足', rear: '後方容量不足', mainSize: '主砲超過這台車能裝的大小', mainCount: '主砲只能裝一門',
+  unarmed: '至少要裝著一件能用的武器',
+};
+export const MAIN_SIZES = ['—', 'S', 'M', 'L', 'T'];
+
 export function loadTotals(slots, tuning = TUNING) {
-  const sum = cells => cells.reduce((total, item) => total + (item ? tuning.weapons[item.key].size : 0), 0);
-  return { front: sum(slots.slice(0, 3)), rear: sum(slots.slice(3, 6)) };
+  const sum = mount => slots.reduce((total, item) => total + (item?.mount === mount ? tuning.weapons[item.key].size : 0), 0);
+  return { front: sum('front'), rear: sum('rear') };
 }
 
-// 回傳超過容量的那一排（'front' 或 'rear'），裝得下則回傳 null。
-export function loadOverflow(car, slots, tuning = TUNING) {
+// 每一條限制超出多少（0 ＝ 沒超過）。朝前、朝後各自比容量；主砲限一門、另比尺寸上限；特殊裝備不佔容量。
+function overBy(car, slots, tuning) {
+  const spec = tuning.cars[car];
   const totals = loadTotals(slots, tuning);
-  return totals.front > tuning.cars[car].front ? 'front' : totals.rear > tuning.cars[car].rear ? 'rear' : null;
+  const mains = slots.filter(item => item?.mount === 'main');
+  const over = value => Math.max(0, value);
+  return {
+    front: over(totals.front - spec.front), rear: over(totals.rear - spec.rear), mainCount: over(mains.length - 1),
+    mainSize: mains.reduce((sum, item) => sum + over(tuning.weapons[item.key].size - spec.main), 0),
+  };
 }
 
-// 模擬把 id 這件武器（在背包或格子裡）放進 slot，回傳放入後超過容量的那一排。
-export function equipOverflow(car, slots, bag, id, slot, tuning = TUNING) {
-  const item = bag.find(entry => entry.id === id) ?? slots.find(entry => entry?.id === id);
-  if (!item) return null;
-  const next = slots.map(entry => entry?.id === id ? slots[slot] : entry);
-  next[slot] = item;
-  return loadOverflow(car, next, tuning);
+// 這份配置違反了哪一條（LOAD_PROBLEMS 的鍵），合法回傳 null。給 before 時只回報比 before 超出更多的那一條：
+// 金手指調低上限後，原本就超過的配裝照樣能換裝，只擋會超得更多的。
+export function loadProblem(car, slots, tuning = TUNING, before = []) {
+  const base = overBy(car, before, tuning);
+  return Object.entries(overBy(car, slots, tuning)).find(([rule, value]) => value > base[rule])?.[0] ?? null;
 }
 
-// 模擬把一件新的 key 武器放進 slot（原本在那格的會被換掉），回傳放入後超過容量的那一排。
-export function placeOverflow(car, slots, key, slot, tuning = TUNING) {
+// 把 item 放進 slot 時要用哪個掛載方式。已經在別格就是兩格對調，掛載方式跟著裝備走；
+// 新放進來的小型武器依序試被換下那件的方向、自己原本的方向、朝前、朝後。放不下時 problem 是原因。
+export function mountFor(car, slots, item, slot, tuning = TUNING) {
+  if (item.id !== undefined && slots.some(entry => entry?.id === item.id)) return { mount: item.mount, problem: null };
+  const allowed = mountsFor(item.key);
+  let first = null;
+  for (const mount of new Set([slots[slot]?.mount, item.mount, ...allowed])) {
+    if (!allowed.includes(mount)) continue;
+    const next = [...slots];
+    next[slot] = { ...item, mount };
+    const problem = loadProblem(car, next, tuning, slots);
+    if (!problem) return { mount, problem: null };
+    first ??= problem;
+  }
+  return { mount: null, problem: first };
+}
+
+// 把 slot 那件改成 mount 掛載會違反什麼；不是這件能用的掛載方式回傳 'mount'。
+export function mountProblem(car, slots, slot, mount, tuning = TUNING) {
+  const item = slots[slot];
+  if (!item || !mountsFor(item.key).includes(mount)) return 'mount';
   const next = [...slots];
-  next[slot] = { key };
-  return loadOverflow(car, next, tuning);
+  next[slot] = { ...item, mount };
+  return loadProblem(car, next, tuning, slots);
 }
 
-// 所有武器都有自動發射開關；開啟時彈藥無限。
+// 做出行為、能開火的武器。
+export const usableWeapon = item => item != null && WEAPONS[item.key]?.ready === true && WEAPONS[item.key].type !== 'special';
+
+// 把背包裡的 item 換進 slot，身上會不會一件能用的武器都不剩（兩格對調不會）。作弊背包不受這條限制。
+export function disarms(slots, item, slot) {
+  if (usableWeapon(item) || slots.some(entry => entry?.id === item.id)) return false;
+  return usableWeapon(slots[slot]) && slots.filter(usableWeapon).length === 1;
+}
+
+// 這台車開局的 6 件裝備（槽 1～6）。原作配置裡沒有任何能用的武器時，第一件朝前小型武器暫時換成 30mm 火神砲
+// （standsFor 記下原本是什麼）；那台車的任何一件武器做出行為後，就自動回到原作配置。
+export function defaultLoadout(car) {
+  const loadout = CARS[car].loadout.split(' ').map(entry => {
+    const [key, mount] = entry.split(':');
+    return { key, mount: mount ?? mountsFor(key)[0] };
+  });
+  if (!loadout.some(usableWeapon)) {
+    const stand = loadout.find(item => item.mount === 'front');
+    Object.assign(stand, { standsFor: stand.key, key: 'vulcan' });
+  }
+  return loadout;
+}
+
+// 每件能用的武器都有自動發射開關；開啟時彈藥無限。
 export function canAutoFire(item, tuning = TUNING) {
-  return item != null && tuning.weapons[item.key] !== undefined;
-}
-
-export function canRefillWeapon(item, tuning = TUNING) {
-  return item != null && tuning.weapons[item.key].ammo > item.ammo;
+  return usableWeapon(item) && tuning.weapons[item.key] !== undefined;
 }
 
 export function weaponModifiers(player, bossFight) {
@@ -296,13 +468,13 @@ export const GIFTS = [
   { name: '改裝起始武器', desc: '升級目前裝備的一件武器。' },
   { name: '內線消息', desc: '得知 BOSS 情報，並獲得一個 BOSS 戰祝福。' },
   { name: '折抵零件', desc: '三件低等設備選一件。' },
-  { name: '軍需補給', desc: '獲得兩包通用彈藥。' },
 ];
 
-// 神秘人目前可給的援助（GIFTS 的索引）。停用舊成長系統時只剩依賴武器與彈藥的兩項。
-export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [0, 7];
+// 神秘人目前可給的援助（GIFTS 的索引）。停用舊成長系統時只剩依賴武器的那一項。
+export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [0];
 
-export const SLOTS = ['左前', '中前', '右前', '左後', '中後', '右後'];
+// 6 個槽任意放，朝前朝後由每件裝備自己決定；名稱只用來對應按鍵。
+export const SLOTS = ['槽 1', '槽 2', '槽 3', '槽 4', '槽 5', '槽 6'];
 // rotateLeft／rotateRight 只有全方向車在鍵盤模式用（轉車頭）。
 export const DEFAULT_KEYS = {
   keys: {
@@ -346,15 +518,13 @@ export function configFrom(stored = {}) {
   return config;
 }
 
-// 舊版個人設定的車（dart／axle／ram）與起始武器（rivet／scatter／arc）都已移除：
-// 讀進來時車一律換成越野車、起始武器換成 30mm 火神砲；名字、起始格、顏色、自動發射偏好照舊。
+// 舊版個人設定的車（dart／axle／ram）已移除，一律換成越野車；起始武器與起始格改成各車的預設裝備，讀進來直接丟掉。
+// 名字、顏色、自動發射偏好照舊。
 export function profileFrom(stored, fallbackName = '無名車手') {
   const source = stored !== null && typeof stored === 'object' ? stored : {};
   const profile = {
     name: typeof source.name === 'string' && source.name.trim() ? Array.from(source.name.trim()).slice(0, 16).join('') : fallbackName,
     car: Object.hasOwn(CARS, source.car) ? source.car : Object.keys(CARS)[0],
-    starter: STARTERS.includes(source.starter) ? source.starter : STARTERS[0],
-    slot: Number.isInteger(source.slot) && source.slot >= 0 && source.slot < 6 ? source.slot : 1,
   };
   if (typeof source.auto === 'boolean') profile.auto = source.auto;
   if (typeof source.color === 'string') profile.color = source.color;

@@ -1,5 +1,5 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, pick, weaponModifiers, weaponStats } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, canAutoFire, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -85,7 +85,7 @@ export class Battle {
     return bossHpMultiplier + bossHpPerExtraPlayer * (this.playerCount - 1);
   }
 
-  // 車的數值 ＝ 數值表中的車種值 ＋ 武器重量（裝甲與電池等級都在預設，不加重量）× 這位玩家的設備與詛咒倍率。
+  // 車的數值 ＝ 數值表中的車種值 ＋ 身上所有裝備的重量（裝甲與電池等級都在預設，不加重量）× 這位玩家的設備與詛咒倍率。
   applyCarStats(car) {
     const profile = this.tuning.cars[car.kind];
     const { mods } = car;
@@ -156,11 +156,11 @@ export class Battle {
       }
       current.color = player.color;
       current.name = player.name;
-      current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });
+      current.guns.forEach((gun, index) => { if (gun) Object.assign(gun, { auto: player.slots[index].auto, mount: player.slots[index].mount }); });
     }
   }
 
-  // 電腦車：跟玩家一樣是一台車，帶一把 30mm 火神砲；沒指定位置時放在隨機空地，離玩家出生點至少 ENEMY_SPAWN_DISTANCE。
+  // 電腦車：跟玩家一樣是一台車，帶那台車的預設裝備（練習場的靶只帶一把 30mm 火神砲）；沒指定位置時放在隨機空地，離玩家出生點至少 ENEMY_SPAWN_DISTANCE。
   // rule：floor 一般敵車、boss 血量加倍的 BOSS、fixed 練習用的固定靶（role 是 dummy 不動不打、turret 原地轉向開火）。
   enemy(kind, x, y, rule, role = null, accept = undefined) {
     const geometry = carGeometry(this.tuning.cars[kind].hit);
@@ -168,11 +168,12 @@ export class Battle {
     // 隨機出生的敵車用最大的車身半徑找空地：不管玩家開哪台車，都開得到敵車旁邊，不會有敵車生在大車進不去的角落。
     [x, y] = x === undefined ? this.farSpot(this.largestRadius(), shape)
       : this.openSpot(x, y, Math.max(geometry.front.radius, geometry.rear.radius), shape, accept);
+    const loadout = rule === 'fixed' ? [null, { key: 'vulcan', mount: 'front' }, null, null, null, null] : defaultLoadout(kind);
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
       // 電腦車的彈藥暫時不會用完（ammo: null ＝ 不計）；撿補給與電腦補彈等 23、25 再做。
-      guns: [null, { id: ++this.sequence, key: 'vulcan', level: 1, ammo: null, cd: 0, auto: false }, null, null, null, null],
+      guns: loadout.map(entry => entry && { ...entry, id: ++this.sequence, level: 1, ammo: null, cd: 0, auto: false }),
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
     Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random() });
@@ -353,7 +354,8 @@ export class Battle {
     const { input } = car;
     this.drive(car, input);
     car.guns.forEach((gun, index) => {
-      if (!gun) return;
+      // 還沒做出行為的裝備只佔重量與容量。
+      if (!usableWeapon(gun)) return;
       gun.cd = Math.max(0, gun.cd - 1);
       const spec = this.tuning.weapons[gun.key];
       const bit = 1 << index;
@@ -491,7 +493,7 @@ export class Battle {
   }
 
   attack(car, gun, spec, index) {
-    const backwards = index >= 3;
+    const backwards = gun.mount === 'rear';
     const angle = car.angle + (backwards ? Math.PI : 0);
     const offset = (index % 3 - 1) * 8;
     const x = car.x + Math.cos(angle) * 26 - Math.sin(car.angle) * offset;
@@ -516,7 +518,7 @@ export class Battle {
     const toTarget = angleTo(car, target);
     const aligned = Math.abs(angleDelta(toTarget, car.angle)) <= rules.fireAngle * DEG;
     const fire = car.attack <= 0 && aligned && range <= rules.fireRange && this.clearSegment(car, target);
-    if (fire) input.fire = car.guns.reduce((mask, gun, index) => gun && index < 3 ? mask | 1 << index : mask, 0);
+    if (fire) input.fire = car.guns.reduce((mask, gun, index) => gun && gun.mount !== 'rear' ? mask | 1 << index : mask, 0);
     if (car.role === 'turret') {
       car.angle += clamp(angleDelta(toTarget, car.angle), -3 * DEG, 3 * DEG);
       return;
