@@ -918,10 +918,15 @@ async function withFakeNetwork(run) {
   const saved = ['window', 'document', 'sessionStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   const peers = new Map();
   class Link {
-    constructor() { this.open = false; this.bufferSize = 0; this.handlers = {}; this.other = null; }
+    constructor(serialization = 'binary') { this.serialization = serialization; this.open = false; this.bufferSize = 0; this.handlers = {}; this.other = null; }
     on(name, fn) { this.handlers[name] = fn; }
     emit(name, ...args) { this.handlers[name]?.(...args); }
-    send(data) { const copy = structuredClone(data); setTimeout(() => this.other?.emit('data', copy), 1); }
+    send(data) {
+      // 與 PeerJS 相同：'json' 序列化不分段，單則超過上限就拒收並回報錯誤；'binary' 會自動分段。
+      if (this.serialization === 'json' && new TextEncoder().encode(JSON.stringify(data)).length >= 16300) return this.emit('error', { type: 'message-too-big' });
+      const copy = structuredClone(data);
+      setTimeout(() => this.other?.emit('data', copy), 1);
+    }
     // 與 PeerJS 相同：open 時 close() 會同步觸發自己的 close 事件。
     close() { if (!this.open) return; this.open = false; this.emit('close'); setTimeout(() => { this.other.open = false; this.other.emit('close'); }, 1); }
   }
@@ -929,9 +934,9 @@ async function withFakeNetwork(run) {
     constructor(id) { this.id = id || 'guest-' + peers.size; this.handlers = {}; this.destroyed = false; peers.set(this.id, this); setTimeout(() => this.handlers.open?.(), 1); }
     on(name, fn) { this.handlers[name] = fn; }
     off() {}
-    connect(id) {
-      const mine = new Link();
-      const theirs = new Link();
+    connect(id, options = {}) {
+      const mine = new Link(options.serialization);
+      const theirs = new Link(options.serialization);
       mine.other = theirs; theirs.other = mine;
       setTimeout(() => { mine.open = theirs.open = true; peers.get(id).handlers.connection(theirs); mine.emit('open'); }, 1);
       return mine;
@@ -954,6 +959,57 @@ async function withFakeNetwork(run) {
 }
 
 const quiet = { state() {}, waiting() {}, ended() {} };
+const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+
+test('連線：路線圖畫很多線、畫面資料很大時，隊員照樣收得到、操作也送得回房主', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('BIG001', session));
+  const views = [];
+  const guest = track(await GuestRoom.open('BIG001', profile, { ...quiet, state: view => views.push(view) }));
+  const long = Array.from({ length: 135 }, (_, i) => [i / 1000, .1234]);
+  session.marks = Array.from({ length: 12 }, () => ({ author: 'host', color: '#ff716b', points: long }));
+  host.sendViews();
+  await settle();
+  assert.ok(JSON.stringify(views.at(-1)).length > 16300);
+  assert.equal(views.at(-1).marks.length, 12);
+  guest.send({ type: 'chat', text: '中文與表情符號 🚗' });
+  await settle();
+  assert.equal(session.messages.at(-1).text, '中文與表情符號 🚗');
+  assert.equal(session.players.find(player => player.id === 'p-1').connected, true);
+}));
+
+test('連線：還有很多資料沒送出去時先跳過這次畫面，送完再繼續', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('SLOW01', session));
+  const views = [];
+  track(await GuestRoom.open('SLOW01', profile, { ...quiet, state: view => views.push(view) }));
+  const link = [...host.connections.values()][0].connection;
+  const before = views.length;
+  link.dataChannel = { bufferedAmount: 200 * 1024 };
+  host.sendViews();
+  await settle();
+  assert.equal(views.length, before);
+  link.dataChannel.bufferedAmount = 0;
+  host.sendViews();
+  await settle();
+  assert.equal(views.length, before + 1);
+}));
+
+test('連線：舊版隊員仍看得到版本不同的原因', () => withFakeNetwork(async ({ HostRoom, track }) => {
+  const host = track(await HostRoom.open('OLD001', new Session(profile, 2, seeded(7))));
+  const peer = new window.Peer();
+  await settle();
+  const link = peer.connect('scrap-tower-v1-OLD001', { reliable: true, serialization: 'json' });
+  const received = [];
+  link.on('data', data => received.push(data));
+  link.on('open', () => link.send({ type: 'hello', token: 'a'.repeat(32), profile, version: 'v0.1.0' }));
+  await settle();
+  // 舊版只看得懂物件，不能改成字串。
+  assert.equal(received[0]?.type, 'reject');
+  assert.match(received[0].text, /版本不同/);
+  link.open = false;
+  assert.ok(host);
+}));
 
 test('加入被房主拒絕時，畫面要顯示房主給的原因，不能被「已與房主斷線」蓋掉', () => withFakeNetwork(async ({ GuestRoom, HostRoom, joinRefusal, storage, track }) => {
   const session = new Session(profile, 2);
@@ -3104,14 +3160,14 @@ test('金手指：隊員重連後也會再收到一次數值表', () => withFake
   assert.ok(host);
 }));
 
-test('金手指：房主只送和預設值不同的部分，數值表變大也不會超過連線的單則訊息上限', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+test('金手指：房主只送和預設值不同的部分', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
   const session = new Session(profile, 2, seeded(7));
   const host = track(await HostRoom.open('TUNE04', session));
   track(await GuestRoom.open('TUNE04', profile, quiet));
   const link = [...host.connections.values()][0].connection;
   const sent = [];
   const send = link.send.bind(link);
-  link.send = data => { sent.push(structuredClone(data)); send(data); };
+  link.send = data => { sent.push(typeof data === 'string' ? JSON.parse(data) : data); send(data); };
   session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2200 } } } });
   host.sendViews();
   assert.deepEqual(sent.filter(data => data.type === 'tuning'), [{ type: 'tuning', diff: { weapons: { vulcan: { damage: 2200 } } } }]);

@@ -5,6 +5,8 @@ const PREFIX = 'scrap-tower-v1-';
 const SCRIPT = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
 const PULSE = 700;
 const TIMEOUT = 5200;
+// 還沒送出去的資料超過這麼多就先跳過這次畫面。PeerJS 自己要堆到 8 MB 才回報忙碌，連線慢時隊員畫面會越來越落後。
+const BACKLOG = 128 * 1024;
 let library;
 
 // 房主與隊友的版本必須相同，否則戰局由房主的舊程式運算，會出現已修正過的問題。
@@ -22,8 +24,15 @@ export function joinRefusal(knownSeat) {
 
 const gameVersion = () => document.getElementById('game-version')?.textContent.trim() || '';
 
-// 送給隊員的只有和預設值不同的部分：PeerJS 的 JSON 通道單則訊息超過 16300 位元組會被拒絕，整份數值表之後會超過。
-// 房主與隊員版本相同（加入時檢查），預設值一定一致。
+// 連線用 PeerJS 的 'binary' 序列化：'json' 的單則訊息超過 16300 位元組就拒收（路線圖多畫幾筆線就超過），'binary' 會自動分段。
+// 內容仍自己轉成 JSON 字串，收到的資料和原本一樣。加入時的 hello 與 reject 直接傳物件，新舊版本才看得懂彼此、能顯示版本不同。
+const post = (connection, message) => connection.send(JSON.stringify(message));
+const unpack = data => {
+  if (typeof data !== 'string') return data;
+  try { return JSON.parse(data); } catch { return null; }
+};
+
+// 送給隊員的只有和預設值不同的部分。房主與隊員版本相同（加入時檢查），預設值一定一致。
 const tuningMessage = session => ({ type: 'tuning', diff: diffTuning(defaultTuning(), session.tuning) });
 
 export function roomCode() {
@@ -120,7 +129,8 @@ export class HostRoom {
   receive(connection) {
     let id;
     const helloDeadline = setTimeout(() => { if (!id) connection.close(); }, 6000);
-    connection.on('data', data => {
+    connection.on('data', raw => {
+      const data = unpack(raw);
       if (!data || typeof data !== 'object') return;
       if (!id) {
         if (data.type !== 'hello' || !/^[a-f0-9]{32}$/.test(data.token) || typeof data.profile !== 'object') return;
@@ -146,8 +156,8 @@ export class HostRoom {
         this.seats.set(token, seat);
         clearTimeout(helloDeadline);
         this.connections.set(id, { connection, last: Date.now(), tuningVersion: this.session.tuningVersion });
-        connection.send({ type: 'welcome', id, view: this.session.view(id) });
-        connection.send(tuningMessage(this.session));
+        post(connection, { type: 'welcome', id, view: this.session.view(id) });
+        post(connection, tuningMessage(this.session));
         return;
       }
       const link = this.connections.get(id);
@@ -170,13 +180,13 @@ export class HostRoom {
       if (!this.session.players.some(player => player.id === id)) this.seats.delete(token);
     }
     for (const [id, link] of this.connections) {
-      if (!link.connection.open || link.connection.bufferSize !== 0) continue;
+      if (!link.connection.open || link.connection.bufferSize !== 0 || link.connection.dataChannel?.bufferedAmount > BACKLOG) continue;
       // 數值表不放進每次的畫面資料，只在版本變動時另外送一次。
       if (link.tuningVersion !== this.session.tuningVersion) {
         link.tuningVersion = this.session.tuningVersion;
-        link.connection.send(tuningMessage(this.session));
+        post(link.connection, tuningMessage(this.session));
       }
-      link.connection.send({ type: 'state', view: this.session.view(id) });
+      post(link.connection, { type: 'state', view: this.session.view(id) });
     }
   }
 
@@ -184,7 +194,7 @@ export class HostRoom {
     this.closed = true;
     clearInterval(this.watch);
     for (const { connection } of this.connections.values()) {
-      if (connection.open) connection.send({ type: 'hostLeft' });
+      if (connection.open) post(connection, { type: 'hostLeft' });
     }
     setTimeout(() => this.peer.destroy(), 250);
   }
@@ -219,7 +229,7 @@ export class GuestRoom {
 
   connect(reconnecting) {
     return new Promise((resolve, reject) => {
-      const connection = this.peer.connect(PREFIX + this.code, { reliable: true, serialization: 'json' });
+      const connection = this.peer.connect(PREFIX + this.code, { reliable: true, serialization: 'binary' });
       if (!connection) { reject(new Error('連線服務暫時無法使用。')); return; }
       let ready = false;
       const clear = () => { clearTimeout(timer); this.peer.off('error', onError); };
@@ -238,8 +248,10 @@ export class GuestRoom {
       const timer = setTimeout(() => fail('房主沒有回應，請確認邀請碼及網路。'), reconnecting ? 3500 : 10500);
       this.peer.on('error', onError);
       connection.on('open', () => connection.send({ type: 'hello', token: this.token, profile: this.profile, version: gameVersion() }));
-      connection.on('data', data => {
+      connection.on('data', raw => {
         this.last = Date.now();
+        const data = unpack(raw);
+        if (!data) return;
         if (data.type === 'reject') { fail(data.text); return; }
         if (data.type === 'welcome' && !ready) {
           clear();
@@ -272,7 +284,7 @@ export class GuestRoom {
   }
 
   send(action) {
-    if (this.connection?.open) this.connection.send(action);
+    if (this.connection?.open) post(this.connection, action);
   }
 
   async reconnect() {
