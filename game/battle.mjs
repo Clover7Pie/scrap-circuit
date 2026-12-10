@@ -1,6 +1,8 @@
-﻿import { arenaFor, BOSSES, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
+﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
+import { BOSSES, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
+const ENEMY_SPAWN_DISTANCE = 400;
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
@@ -8,11 +10,11 @@ const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), M
 
 export class Battle {
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
-  constructor(players, floor, type, boss, random = Math.random, tuning = undefined) {
+  constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type)) {
     this.random = random;
     this.tuning = mergeTuning(defaultTuning(), tuning);
     this.playerCount = players.length;
-    this.map = arenaFor(floor, type);
+    this.arena = arenaById(arena);
     this.type = type;
     this.floor = floor;
     this.boss = boss;
@@ -26,9 +28,10 @@ export class Battle {
     this.started = type === 'test' ? 0 : this.tuning.battle.startDelay;
     for (const player of players) this.addPlayer(player);
     if (type === 'test') {
-      this.cars.push(this.enemy('dummy', 670, 161, 'fixed'), this.enemy('turret', 747, 352, 'fixed'));
+      const { x, y } = this.arena.spawn;
+      this.cars.push(this.enemy('dummy', x + 240, y - 60, 'fixed'), this.enemy('turret', x + 320, y + 80, 'fixed'));
     } else if (type === 'boss') {
-      this.cars.push(this.enemy(BOSSES[boss].id, 700, 270, 'boss'));
+      this.cars.push(this.enemy(BOSSES[boss].id, undefined, undefined, 'boss'));
     } else {
       const elite = type === 'elite';
       const rules = this.tuning.battle;
@@ -36,7 +39,7 @@ export class Battle {
         (players.length - 1) * rules.enemyCountPerExtraPlayer;
       for (let index = 0; index < count; index++) {
         const kind = elite && index === 0 ? 'brute' : ['chaser', 'gunner', 'dart'][(floor + index) % 3];
-        this.cars.push(this.enemy(kind, 728 + (index % 2) * 56, 58 + index / (count - 1) * 419, 'floor'));
+        this.cars.push(this.enemy(kind, undefined, undefined, 'floor'));
       }
     }
   }
@@ -91,7 +94,7 @@ export class Battle {
     const count = kind => gear.filter(item => item === kind).length;
     const car = {
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
-      x: 107 + position % 2 * 39, y: [270, 342, 195, 406][position] ?? 270,
+      ...this.playerSpot(position, profile.radius),
       angle: 0, speed: 0, radius: profile.radius, maxHp: 0, hp: 0,
       input: { ...STOP }, guns: player.slots.map(item => item ? { ...item, ammo: this.type === 'test' ? this.tuning.weapons[item.key].ammo ?? null : item.ammo, cd: 0 } : null),
       mods: { bonusHp, drive: 1 + count('drive') * .20, drag: curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
@@ -128,22 +131,46 @@ export class Battle {
   }
 
   // rule 決定血量怎麼從數值表算：floor 依樓層加成、boss 依人數加成、summon 是蛛后召喚的護衛、fixed 就是表上的值。
+  // 沒指定位置時放在隨機空地，離玩家出生點至少 enemyMinDistance。
   enemy(kind, x, y, rule, color) {
     const stats = rule === 'summon' ? this.tuning.bosses.spider.summon : this.enemyStats(kind);
-    [x, y] = this.openSpot(x, y, stats.radius);
+    [x, y] = x === undefined ? this.farSpot(stats.radius) : this.openSpot(x, y, stats.radius);
     const car = {
       id: 'e' + ++this.sequence, name: kind === 'dummy' ? '測試靶' : kind === 'turret' ? '發射靶' : '',
       kind, rule, x, y, hp: 0, maxHp: 0, color: stats.color, radius: stats.radius, team: 1, angle: Math.PI,
-      speed: 0, shield: 0, stun: 0, attack: this.tuning.battle.enemyFirstShot + this.random(), telegraph: 0, dash: 0,
+      home: { x, y }, speed: 0, shield: 0, stun: 0, attack: this.tuning.battle.enemyFirstShot + this.random(), telegraph: 0, dash: 0,
     };
     car.hp = car.maxHp = this.enemyMaxHp(car);
     return car;
   }
 
+  // 玩家在出生點附近並排（車頭朝東，所以排在南北兩側）：第一位在出生點，其他人依序找最近的空位。
+  playerSpot(position, radius) {
+    const { x, y } = this.arena.spawn;
+    const [dx, dy] = [[0, 0], [0, -64], [0, 64], [-64, 0]][position % 4];
+    const [px, py] = this.openSpot(x + dx, y + dy, radius);
+    return { x: px, y: py };
+  }
+
+  // 用戰鬥自己的亂數挑隨機空地：不碰牆、不壓到其他車、離玩家出生點夠遠；多次抽不到才從出生點對面往外找。
+  farSpot(radius) {
+    const { spawn, size } = this.arena;
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const x = this.random() * size;
+      const y = this.random() * size;
+      if (Math.hypot(x - spawn.x, y - spawn.y) >= ENEMY_SPAWN_DISTANCE && this.isFree(x, y, radius)) return [x, y];
+    }
+    return this.openSpot(size - spawn.x, size - spawn.y, radius);
+  }
+
   // 從指定位置往外一圈圈找，回傳最近一個不碰牆、也不和其他車重疊的位置。
+  isFree(x, y, radius) {
+    return !this.blocked(x, y, radius + 4) &&
+      !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - x, car.y - y) < car.radius + radius + 4);
+  }
+
   openSpot(x, y, radius) {
-    const free = (px, py) => !this.blocked(px, py, radius + 4) &&
-      !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - px, car.y - py) < car.radius + radius + 4);
+    const free = (px, py) => this.isFree(px, py, radius);
     if (free(x, y)) return [x, y];
     for (let ring = 8; ring <= 480; ring += 8) {
       const steps = Math.max(8, Math.round(ring * TAU / 16));
@@ -200,7 +227,7 @@ export class Battle {
   resetDummy(car) {
     car.hp = car.maxHp;
     car.speed = 0;
-    const [x, y] = car.kind === 'dummy' ? [670, 161] : car.kind === 'turret' ? [747, 352] : [125, 268];
+    const { x, y } = car.home ?? this.arena.spawn;
     Object.assign(car, { x, y, angle: car.team === 1 ? Math.PI : 0 });
     if (car.team === 0) {
       for (const gun of car.guns.filter(Boolean)) gun.ammo = this.tuning.weapons[gun.key].ammo ?? null;
@@ -291,8 +318,8 @@ export class Battle {
       }
       return;
     }
-    const obstacle = this.map.walls.find(wall => this.pointInWall(car.x + Math.cos(desired) * 58, car.y + Math.sin(desired) * 58, car.radius + 8, wall));
-    const avoid = obstacle ? (car.y < obstacle.y + obstacle.h / 2 ? -1.47 : 1.47) : 0;
+    const obstacle = this.blocked(car.x + Math.cos(desired) * 58, car.y + Math.sin(desired) * 58, car.radius + 8);
+    const avoid = obstacle ? this.detour(car, desired) : 0;
     const pursuit = !obstacle && car.kind === 'dart' ? Math.sin(this.time * 2 + car.y) * .58 : 0;
     car.angle += clamp(angleDelta(desired + avoid + pursuit, car.angle), -rules.enemyTurnRate * dt, rules.enemyTurnRate * dt);
     const comfort = stats.comfort;
@@ -308,7 +335,7 @@ export class Battle {
     } else if (car.kind === 'spider') {
       this.enemyFire(car, stats.shot);
       if (this.cars.filter(entry => entry.team === 1 && entry.hp > 0).length < stats.summon.maxEnemies) {
-        this.cars.push(this.enemy('dart', clamp(car.x - 39, 40, 880), clamp(car.y + (car.y < 270 ? 55 : -55), 44, 496), 'summon'));
+        this.cars.push(this.enemy('dart', car.x - 39, car.y + (car.y < this.arena.size / 2 ? 55 : -55), 'summon'));
       }
     } else if (stats.shot && range < stats.shot.range && Math.abs(angleDelta(desired, car.angle)) < .45 && this.clearSegment(car, target)) {
       this.enemyFire(car, stats.shot);
@@ -440,18 +467,26 @@ export class Battle {
     return true;
   }
 
-  pointInWall(x, y, pad, wall) {
-    return x + pad > wall.x && x - pad < wall.x + wall.w && y + pad > wall.y && y - pad < wall.y + wall.h;
+  // 前方被擋時往兩側各探一段，繞向比較空曠的一邊；兩邊一樣就依車號固定選一邊，避免來回抖動。
+  detour(car, desired) {
+    const reach = side => {
+      for (let distance = 12; distance <= 120; distance += 12) {
+        const angle = desired + side * .9;
+        if (this.blocked(car.x + Math.cos(angle) * distance, car.y + Math.sin(angle) * distance, car.radius + 4)) return distance;
+      }
+      return 121;
+    };
+    const [left, right] = [reach(-1), reach(1)];
+    return (left === right ? (Number(car.id.slice(1)) % 2 ? 1 : -1) : left > right ? -1 : 1) * 1.47;
   }
 
   blocked(x, y, pad) {
-    return x - pad < 18 || x + pad > this.map.width - 18 || y - pad < 18 || y + pad > this.map.height - 18 ||
-      this.map.walls.some(wall => this.pointInWall(x, y, pad, wall));
+    return arenaBlocked(this.arena, x, y, pad);
   }
 
   view() {
     return {
-      map: this.map, type: this.type, floor: this.floor, time: this.time, started: this.started,
+      arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
       cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns }) =>
         ({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns })),
       shots: this.shots.map(({ id, x, y, angle, color, mode }) => ({ id, x, y, angle, color, mode })),

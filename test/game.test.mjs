@@ -1,16 +1,18 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ARENAS, CELL, GRID, arenaBlocked, arenaById, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
+import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
 import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, configFrom, defaultTuning, makeRoute, mergeTuning } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
-import { ammoDialog, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
+import { ammoDialog, battleCursorPoint, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'dart', starter: 'rivet', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
 const ownShots = view => view.battle.shots.filter(shot => shot.mode !== 'enemy');
 const uiFor = () => ({
-  config: { mode: 'keys', volume: .3, bgmVolume: .2, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
+  config: { mode: 'keys', camera: 'follow', volume: .3, bgmVolume: .2, quick: [...DEFAULT_MESSAGES], keys: structuredClone(DEFAULT_KEYS) },
   selected: null, ammoOpen: false, eraser: false,
 });
 const autoToggle = (html, id) => html.match(new RegExp(`data-act="auto-fire" data-id="${id}"[^>]*aria-pressed="(true|false)"`))?.[1];
@@ -883,7 +885,8 @@ test('每個程式檔都帶版本號載入，避免混用快取裡的舊檔', as
   const html = await readFile(new URL('../game/index.html', import.meta.url), 'utf8');
   const listed = JSON.parse(html.match(/const files = (\[[^\]]*\])/)[1].replaceAll("'", '"'));
   const modules = (await readdir(new URL('../game/', import.meta.url))).filter(name => name.endsWith('.mjs') && name !== 'clock.mjs');
-  assert.deepEqual([...listed].sort(), modules.map(name => name.replace('.mjs', '')).sort());
+  const arenas = (await readdir(new URL('../game/arenas/', import.meta.url))).filter(name => name.endsWith('.mjs'));
+  assert.deepEqual([...listed].sort(), [...modules.map(name => name.replace('.mjs', '')), ...arenas.map(name => 'arenas/' + name.replace('.mjs', ''))].sort());
   assert.ok(!html.includes('src="./app.mjs"'), 'app.mjs 不能用沒有版本號的網址載入');
 });
 
@@ -979,7 +982,8 @@ test('頂部列的版本號與 CHANGELOG 最新一筆一致', async () => {
   assert.equal(shown, latest);
 });
 
-function houndFight(enemyAt, houndSlot = 0) {
+// enemyAt 是相對玩家車位置的偏移。
+function houndFight(offset, houndSlot = 0) {
   const session = start();
   const player = session.players[0];
   const hound = session.item('hound');
@@ -988,7 +992,8 @@ function houndFight(enemyAt, houndSlot = 0) {
   const battle = fight(session);
   const [enemy] = battle.cars.filter(car => car.team === 1);
   battle.cars = battle.cars.filter(car => car.team === 0 || car === enemy);
-  Object.assign(enemy, enemyAt);
+  const own = battle.cars.find(car => car.id === 'host');
+  Object.assign(enemy, { x: own.x + offset.x, y: own.y + offset.y });
   session.dispatch('host', neutralInput);
   const press = { ...neutralInput, press: 1 << houndSlot };
   const enemyHp = () => session.view('host').battle.cars.find(car => car.team === 1).hp;
@@ -997,7 +1002,7 @@ function houndFight(enemyAt, houndSlot = 0) {
 }
 
 test('獵犬錐：朝前射出後會轉向偏離車頭的敵人並命中', () => {
-  const { session, enemy, press, enemyHp } = houndFight({ x: 240, y: 340 });
+  const { session, enemy, press, enemyHp } = houndFight({ x: 133, y: 70 });
   const before = enemyHp();
   session.dispatch('host', press);
   frames(session, 40);
@@ -1007,7 +1012,7 @@ test('獵犬錐：朝前射出後會轉向偏離車頭的敵人並命中', () =>
 });
 
 test('獵犬錐：後排往後射，也會轉向前方的敵人', () => {
-  const { session, press, enemyHp } = houndFight({ x: 240, y: 190 }, 4);
+  const { session, press, enemyHp } = houndFight({ x: 133, y: -80 }, 4);
   const before = enemyHp();
   session.dispatch('host', press);
   frames(session, 1);
@@ -1017,7 +1022,7 @@ test('獵犬錐：後排往後射，也會轉向前方的敵人', () => {
 });
 
 test('獵犬錐：追不到敵人時約 0.7 秒後從戰場畫面消失', () => {
-  const { session, press } = houndFight({ x: 880, y: 60 });
+  const { session, press } = houndFight({ x: 1500, y: 0 });
   session.dispatch('host', press);
   frames(session, 1);
   const [shot] = ownShots(session.view('host'));
@@ -1029,7 +1034,7 @@ test('獵犬錐：追不到敵人時約 0.7 秒後從戰場畫面消失', () => 
 });
 
 test('獵犬錐：沒有自動開火開關，按住不會連射，每發扣 1 發彈藥', () => {
-  const { session, hound, press, gunAmmo } = houndFight({ x: 880, y: 60 });
+  const { session, hound, press, gunAmmo } = houndFight({ x: 1500, y: 0 });
   assert.notEqual(hound.auto, true);
   session.dispatch('host', { ...neutralInput, fire: 1 });
   frames(session, 90);
@@ -1100,7 +1105,7 @@ test('獵犬錐：不能當起始武器', async () => {
 });
 
 test('獵犬錐：戰鬥 HUD 顯示彈數並隨發射減少，且沒有自動開火開關', () => {
-  const { session, hound, press } = houndFight({ x: 880, y: 60 });
+  const { session, hound, press } = houndFight({ x: 1500, y: 0 });
   const hud = () => battleHUD(session.view('host'), uiFor().config.keys.keys.slots);
   assert.match(hud(), /獵犬錐<[\s\S]*?<small>12/);
   assert.equal(autoToggle(hud(), hound.id), undefined);
@@ -1144,7 +1149,7 @@ test('踏板雷：敵人碰到會扣血、地雷隨後消失，範圍內的第�
   const { session, unit, car, mines, hp, place } = mineLab(4);
   place(300, 270);
   const [{ x, y }] = mines();
-  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(car('host'), { x: 400, y: 700 });
   Object.assign(unit('turret'), { x, y: y + 40 });
   frames(session, 30);
   assert.equal(mines().length, 1);
@@ -1161,7 +1166,7 @@ test('踏板雷：爆炸範圍外的敵車不受傷', () => {
   const { session, unit, car, mines, hp, place } = mineLab(4);
   place(300, 270);
   const [{ x, y }] = mines();
-  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(car('host'), { x: 400, y: 700 });
   Object.assign(unit('turret'), { x, y: y + 70 });
   Object.assign(unit('dummy'), { x, y });
   frames(session, 1);
@@ -1251,7 +1256,7 @@ test('踏板雷：升級等級與增壓電池已停用，傷害維持基礎值',
   session.dispatch('host', { type: 'unequip', slot: 4 });
   session.dispatch('host', { type: 'equip', id: mine.id, slot: 4 });
   place(300, 270);
-  Object.assign(car('host'), { x: 150, y: 100 });
+  Object.assign(car('host'), { x: 400, y: 700 });
   Object.assign(unit('dummy'), { x: mines()[0].x, y: mines()[0].y });
   frames(session, 1);
   assert.equal(hp('dummy'), 105 - 45);
@@ -1885,9 +1890,9 @@ test('數值表：執行中替換立即套用，目前血量不超過新上限',
   session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
   const car = battle.cars.find(entry => entry.team === 0);
   const target = battle.cars.find(entry => entry.team === 1);
-  for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 60 });
-  Object.assign(target, { x: 250, y: 270, hp: 1000, maxHp: 1000 });
-  Object.assign(car, { x: 107, y: 270, angle: 0, speed: 0 });
+  for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 700 });
+  Object.assign(target, { x: 343, y: 270, hp: 1000, maxHp: 1000 });
+  Object.assign(car, { x: 200, y: 270, angle: 0, speed: 0 });
   const shoot = () => {
     const before = session.view('host').battle.cars.find(entry => entry.id === target.id).hp;
     session.dispatch('host', { ...neutralInput, press: 1 << 1 });
@@ -2162,4 +2167,272 @@ test('新玩家的配樂音量預設為 0，已存的設定與其他預設值不
   assert.deepEqual(fresh.keys, DEFAULT_KEYS);
   assert.match(settings(fresh, null, false), /id="bgm-volume"[^>]*value="0"/);
   assert.match(settings(configFrom({ bgmVolume: .4 }), null, false), /id="bgm-volume"[^>]*value="40"/);
+});
+
+// ---- 原作場地與鏡頭 ----
+
+const canvasBox = { width: 920, height: 540 };
+const players4 = () => {
+  const [first] = new Session(profile).players;
+  return [0, 1, 2, 3].map(i => ({ ...first, id: 'p' + i, name: '車手' + i }));
+};
+// 往東（+x）從 (x, y) 找到第一格擋車格的左邊界。
+function eastWall(arena, x, y) {
+  for (let cx = Math.floor(x / CELL); cx < GRID; cx++) if (terrainAt(arena, cx * CELL + 1, y) < 2) return cx * CELL;
+  return GRID * CELL;
+}
+
+test('場地資料：格表 128×128、保留全部地形種類字元，出生點是荒野的原作 1P 出生點換算', () => {
+  for (const [id, arena] of Object.entries(ARENAS)) {
+    assert.equal(arena.id, id);
+    assert.equal(arena.size, GRID * CELL);
+    assert.match(arena.terrain, /^[0-9a-v]{16384}$/);
+    assert.equal(arenaById(id), arena);
+    assert.ok(!arenaBlocked(arena, arena.spawn.x, arena.spawn.y, 30), id + ' 出生點在牆裡');
+    for (let i = 0; i < GRID; i++) {
+      for (const [col, row] of [[i, 0], [i, GRID - 1], [0, i], [GRID - 1, i]]) assert.ok(terrainAt(arena, col * CELL, row * CELL) < 2, id + ' 外框沒封死');
+    }
+  }
+  assert.deepEqual(ARENAS.wasteland.spawn, { x: 376 + 12, y: 440 + 4 });
+  assert.equal(ARENAS.wasteland.name, '荒野');
+  assert.equal(arenaById('不存在').id, 'wasteland');
+});
+
+test('場地碰撞：圓形碰到擋車格或離開世界就被擋，貼著地板則不擋', () => {
+  const arena = ARENAS.wasteland;
+  const wall = eastWall(arena, 400, 444);
+  assert.ok(wall > 700 && wall < 1024);
+  assert.equal(arenaBlocked(arena, wall - 21, 444, 20), false);
+  assert.equal(arenaBlocked(arena, wall - 19, 444, 20), true);
+  assert.equal(arenaBlocked(arena, wall - 1, 444, 0), false);
+  assert.equal(arenaBlocked(arena, wall + 1, 444, 0), true);
+  assert.equal(arenaBlocked(arena, 5, 5, 0), true);
+  assert.equal(arenaBlocked(arena, 512, 1030, 0), true);
+  assert.equal(arenaBlocked(arena, 512, 512, 3000), true);
+  assert.equal(arenaBlocked(arena, arena.spawn.x, arena.spawn.y, 20), false);
+});
+
+test('出生點：各種戰鬥、各種人數、多組種子都不在牆裡、不重疊，敵人離出生點至少 400', () => {
+  const { spawn } = ARENAS.wasteland;
+  for (let size = 1; size <= 4; size++) {
+    for (let seed = 1; seed <= 12; seed++) {
+      const specs = [['battle', seed % 15 + 1, 0], ['elite', seed % 15 + 1, 0], ['boss', 15, seed % 3], ['test', 1, 0]];
+      for (const [type, floor, boss] of specs) {
+        const label = size + ' 人 ' + type + ' 種子 ' + seed;
+        const battle = new Battle(players4().slice(0, size), floor, type, boss, seeded(seed));
+        assert.equal(battle.view().arena, 'wasteland');
+        const cars = battle.cars;
+        for (const car of cars) assert.ok(!battle.blocked(car.x, car.y, car.radius), label + ' ' + car.kind + ' 在牆裡');
+        cars.forEach((a, i) => cars.slice(i + 1).forEach(b => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, label + ' 重疊')));
+        const [first, ...rest] = cars.filter(car => car.team === 0);
+        assert.deepEqual([first.x, first.y], [spawn.x, spawn.y], label + ' 第一位不在出生點');
+        for (const other of rest) assert.ok(Math.hypot(other.x - spawn.x, other.y - spawn.y) < 120, label + ' 隊友離出生點太遠');
+        if (type !== 'test') {
+          const enemies = cars.filter(car => car.team === 1);
+          assert.ok(enemies.length >= 1);
+          for (const enemy of enemies) assert.ok(Math.hypot(enemy.x - spawn.x, enemy.y - spawn.y) >= 400, label + ' 敵人太近');
+        }
+      }
+    }
+  }
+});
+
+test('出生點：同一組種子位置相同，不同種子位置不同', () => {
+  const where = seed => new Battle(players4().slice(0, 1), 5, 'battle', 0, seeded(seed)).cars.filter(car => car.team === 1).map(car => [car.x, car.y].join());
+  assert.deepEqual(where(7), where(7));
+  assert.notDeepEqual(where(7), where(8));
+});
+
+test('場地碰撞：車開向牆會被擋在牆前', () => {
+  const arena = ARENAS.wasteland;
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  const car = battle.cars.find(entry => entry.team === 0);
+  const wall = eastWall(arena, 600, 444);
+  Object.assign(car, { x: 600, y: 444, angle: 0, speed: 0 });
+  battle.setInput('p0', { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 });
+  for (let frame = 0; frame < 60 * 4; frame++) battle.step(1 / 60);
+  assert.ok(car.x > 700, '車應該有往牆開');
+  assert.ok(car.x + car.radius <= wall, `車 ${car.x} + 半徑 ${car.radius} 超過牆 ${wall}`);
+});
+
+test('場地碰撞：子彈撞牆消失，不會穿牆', () => {
+  const arena = ARENAS.wasteland;
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  const car = battle.cars.find(entry => entry.team === 0);
+  const wall = eastWall(arena, 600, 444);
+  Object.assign(car, { x: wall - 150, y: 444, angle: 0, speed: 0 });
+  for (const other of battle.cars.filter(entry => entry.team === 1)) other.hp = 1e9;
+  battle.cars = battle.cars.filter(entry => entry.team === 0);
+  battle.setInput('p0', { throttle: 0, turn: 0, aim: null, fire: 0, press: 1 << 1 });
+  let flew = 0;
+  let farthest = 0;
+  for (let frame = 0; frame < 120; frame++) {
+    battle.step(1 / 60);
+    for (const shot of battle.shots) { flew++; farthest = Math.max(farthest, shot.x); }
+  }
+  assert.ok(flew > 0, '應該有射出子彈');
+  assert.ok(farthest < wall, '子彈飛進牆裡');
+  assert.equal(battle.shots.length, 0);
+});
+
+test('場地碰撞：地雷放在牆裡時改放在車子位置，不會埋進牆', () => {
+  const arena = ARENAS.wasteland;
+  const lab = mineLab(1);
+  const wall = eastWall(arena, 600, 444);
+  lab.place(wall - 20, 444);
+  assert.equal(lab.mines().length, 1);
+  const [mine] = lab.mines();
+  assert.ok(!arenaBlocked(arena, mine.x, mine.y, 4));
+  assert.equal(mine.x, wall - 20);
+});
+
+test('場地碰撞：牆隔著的目標不會被電弧或爆炸傷到（沿線有牆就不算）', () => {
+  const arena = ARENAS.wasteland;
+  const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(5));
+  // 貼著外框兩側（一個在場內，一個在場外）：中間隔著擋車格。
+  assert.equal(battle.clearSegment({ x: 500, y: 444 }, { x: 500, y: 500 }), true);
+  assert.equal(battle.clearSegment({ x: 500, y: 444 }, { x: 500, y: 20 }), false);
+  assert.equal(battle.clearSegment({ x: eastWall(arena, 600, 444) - 10, y: 444 }, { x: 1010, y: 444 }), false);
+});
+
+test('敵人遇到前方的牆會繞開，不會一直頂著牆', () => {
+  const arena = ARENAS.wasteland;
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(2));
+  battle.started = 0;
+  const [enemy] = battle.cars.filter(car => car.team === 1);
+  const car = battle.cars.find(entry => entry.team === 0);
+  battle.cars = [car, enemy];
+  car.hp = car.maxHp = 1e9;
+  const wall = eastWall(arena, 600, 444);
+  // 玩家在東牆的另一側（牆外），敵人在牆內側朝牆走；不管怎樣敵人都不能進到牆裡。
+  Object.assign(enemy, { x: wall - 120, y: 444, angle: 0, speed: 0 });
+  Object.assign(car, { x: 400, y: 444 });
+  enemy.attack = 99;
+  for (let frame = 0; frame < 60 * 6; frame++) {
+    battle.step(1 / 60);
+    assert.ok(!battle.blocked(enemy.x, enemy.y, enemy.radius), '敵人進到牆裡');
+  }
+});
+
+test('鏡頭：跟車以自己的車為中心並夾在世界範圍內', () => {
+  const size = 1024;
+  const centered = cameraView('follow', size, canvasBox, { x: 500, y: 520 });
+  assert.equal(centered.scale, 1);
+  assert.deepEqual(worldToCanvas(centered, { x: 500, y: 520 }), { x: 460, y: 270 });
+  const corner = cameraView('follow', size, canvasBox, { x: 10, y: 10 });
+  assert.deepEqual(worldToCanvas(corner, { x: 0, y: 0 }), { x: 0, y: 0 });
+  const far = cameraView('follow', size, canvasBox, { x: 1020, y: 1020 });
+  assert.deepEqual(worldToCanvas(far, { x: size, y: size }), { x: canvasBox.width, y: canvasBox.height });
+  for (const focus of [{ x: 0, y: 0 }, { x: 300, y: 900 }, { x: 1024, y: 512 }, null]) {
+    const view = cameraView('follow', size, canvasBox, focus);
+    const topLeft = canvasToWorld(view, { x: 0, y: 0 });
+    const bottomRight = canvasToWorld(view, { x: canvasBox.width, y: canvasBox.height });
+    assert.ok(topLeft.x >= 0 && topLeft.y >= 0 && bottomRight.x <= size && bottomRight.y <= size, '畫面露出世界之外');
+  }
+});
+
+test('鏡頭：整張場地縮放到塞進畫布並置中，完整看得到整個世界', () => {
+  const view = cameraView('whole', 1024, canvasBox, { x: 100, y: 100 });
+  assert.ok(Math.abs(view.scale - 540 / 1024) < 1e-12);
+  const origin = worldToCanvas(view, { x: 0, y: 0 });
+  const end = worldToCanvas(view, { x: 1024, y: 1024 });
+  assert.ok(origin.x >= 0 && origin.y >= -1e-9 && end.x <= canvasBox.width && end.y <= canvasBox.height + 1e-9);
+  assert.ok(Math.abs(origin.x - (canvasBox.width - end.x)) < 1e-9, '左右沒有置中');
+  assert.ok(Math.abs(origin.y) < 1e-9 && Math.abs(end.y - canvasBox.height) < 1e-9);
+  const same = cameraView('whole', 1024, canvasBox, null);
+  assert.deepEqual(same, view, '整張場地不隨車移動');
+});
+
+test('鏡頭：畫布與世界座標在兩種鏡頭下都能來回換算', () => {
+  for (const mode of CAMERA_MODES) {
+    for (const focus of [{ x: 200, y: 300 }, { x: 888, y: 700 }, null]) {
+      const view = cameraView(mode, 1024, canvasBox, focus);
+      for (const point of [{ x: 0, y: 0 }, { x: 460, y: 270 }, { x: 920, y: 540 }, { x: 123.5, y: 456.25 }]) {
+        const back = worldToCanvas(view, canvasToWorld(view, point));
+        assert.ok(Math.abs(back.x - point.x) < 1e-9 && Math.abs(back.y - point.y) < 1e-9, mode);
+      }
+    }
+  }
+  // 畫布縮放顯示在頁面上（letterbox）的來回換算。
+  const fit = canvasFit({ left: 40, top: 20, width: 700, height: 500 }, canvasBox);
+  assert.ok(Math.abs(fit.scale - 700 / 920) < 1e-12);
+  const client = canvasToClient(fit, { x: 460, y: 270 });
+  assert.ok(Math.abs(client.x - 390) < 1e-9 && Math.abs(client.y - 270) < 1e-9);
+  const back = clientToCanvas(fit, client);
+  assert.ok(Math.abs(back.x - 460) < 1e-9 && Math.abs(back.y - 270) < 1e-9);
+});
+
+test('鏡頭：沒有自己的車時改看活著的隊友，再沒有就看出生點；滑鼠瞄準用世界座標', () => {
+  const battle = new Battle(players4().slice(0, 2), 1, 'test', 0, seeded(3));
+  const [own, mate] = battle.cars.filter(car => car.team === 0);
+  assert.equal(cameraFocus(battle.view(), 'p0').id, 'p0');
+  assert.equal(cameraFocus(battle.view(), 'nobody').id, own.id);
+  own.hp = 0;
+  assert.equal(cameraFocus(battle.view(), 'nobody').id, mate.id);
+  mate.hp = 0;
+  assert.deepEqual(cameraFocus(battle.view(), 'nobody'), ARENAS.wasteland.spawn);
+  mate.hp = 10;
+  const view = battleCamera(battle.view(), 'p0', 'follow', canvasBox);
+  const world = canvasToWorld(view, { x: 700, y: 270 });
+  const aim = Math.atan2(world.y - own.y, world.x - own.x);
+  assert.ok(Math.abs(aim) < 1e-9, '指標在畫面右側時，瞄準應朝正東');
+  const whole = battleCamera(battle.view(), 'p0', 'whole', canvasBox);
+  const target = canvasToWorld(whole, worldToCanvas(whole, { x: 300, y: 300 }));
+  assert.ok(Math.abs(target.x - 300) < 1e-9 && Math.abs(target.y - 300) < 1e-9);
+});
+
+test('鏡頭：別人的戰鬥游標以世界座標傳送，經自己的鏡頭放回畫面，畫面外不畫', () => {
+  const view = cameraView('follow', 1024, canvasBox, { x: 500, y: 520 });
+  const box = { left: 100, top: 50, width: 920, height: 540 };
+  const layer = { left: 100, top: 50 };
+  const shown = battleCursorPoint({ x: 500 / 1024, y: 520 / 1024 }, 1024, view, box, canvasBox, layer);
+  assert.ok(Math.abs(shown.x - 460) < 1e-9 && Math.abs(shown.y - 270) < 1e-9);
+  assert.equal(battleCursorPoint({ x: 50 / 1024, y: 50 / 1024 }, 1024, view, box, canvasBox, layer), null);
+  const whole = cameraView('whole', 1024, canvasBox, null);
+  assert.notEqual(battleCursorPoint({ x: 50 / 1024, y: 50 / 1024 }, 1024, whole, box, canvasBox, layer), null);
+});
+
+test('戰場畫面資料只帶場地代號，不含格表；單人、多人、大廳與戰鬥都一樣', () => {
+  const secret = ARENAS.wasteland.terrain.slice(2000, 2060);
+  const solo = start(1);
+  const lobby = new Session(profile, 2, seeded(51));
+  lobby.join('guest-1', { ...profile, name: '車手-1' });
+  const views = [lobby.view('host'), lobby.view('guest-1')];
+  fight(solo);
+  views.push(solo.view('host'));
+  const team = start(2);
+  team.enter(team.route[3][0]);
+  views.push(team.view('host'), team.view('guest-1'));
+  for (const view of views) {
+    assert.equal(view.battle.arena, 'wasteland');
+    assert.ok(!('map' in view.battle) && !('terrain' in view.battle));
+    const text = JSON.stringify(view.battle);
+    assert.ok(!text.includes(secret), '戰場畫面資料不該帶格表');
+    assert.ok(text.length < 12000, '戰場畫面資料太大：' + text.length);
+  }
+});
+
+test('鏡頭設定：預設跟車，存下來的整張場地照舊，壞值回到預設；設定畫面有兩個選項', () => {
+  assert.equal(configFrom().camera, 'follow');
+  assert.equal(configFrom({ camera: 'whole' }).camera, 'whole');
+  assert.equal(configFrom({ camera: 'sideways' }).camera, 'follow');
+  assert.equal(configFrom({ camera: 7 }).camera, 'follow');
+  for (const camera of ['follow', 'whole']) {
+    const html = settings({ ...uiFor().config, camera }, null, false);
+    assert.match(html, new RegExp(`class="active" data-act="camera" data-key="${camera}"`));
+    assert.match(html, new RegExp(`data-act="camera" data-key="${camera === 'follow' ? 'whole' : 'follow'}"`));
+    assert.doesNotMatch(html, new RegExp(`class="active" data-act="camera" data-key="${camera === 'follow' ? 'whole' : 'follow'}"`));
+  }
+});
+
+test('鏡頭設定：只影響自己的畫面，不進入遊戲狀態，兩位玩家各自換算', () => {
+  const session = start(2);
+  session.enter(session.route[3][0]);
+  const host = session.view('host');
+  const guest = session.view('guest-1');
+  const hostView = battleCamera(host.battle, 'host', 'follow', canvasBox);
+  const guestView = battleCamera(guest.battle, 'guest-1', 'whole', canvasBox);
+  assert.equal(hostView.scale, 1);
+  assert.ok(guestView.scale < 1);
+  assert.ok(!JSON.stringify(host).includes('whole'));
 });

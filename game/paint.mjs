@@ -1,4 +1,6 @@
-﻿import { CARS, REGIONS, clamp } from './catalog.mjs';
+﻿import { arenaById } from './arena.mjs';
+import { battleCamera, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
+import { CARS, clamp } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const backgrounds = new Map();
@@ -78,72 +80,63 @@ export function drawVehicle(context, car, scale = 1, showWeapon = true) {
   context.restore();
 }
 
-function arenaBackground(map) {
-  const key = map.variant + ':' + map.type;
-  if (backgrounds.has(key)) return backgrounds.get(key);
-  const canvas = document.createElement('canvas');
-  canvas.width = map.width;
-  canvas.height = map.height;
-  const context = canvas.getContext('2d');
-  const region = REGIONS[map.variant];
-  rectangle(context, 0, 0, map.width, map.height, region.floor);
-  context.lineWidth = 1;
-  context.strokeStyle = region.grid;
-  context.beginPath();
-  for (let x = 20; x < map.width; x += 22) { context.moveTo(x + .5, 0); context.lineTo(x + .5, map.height); }
-  for (let y = 20; y < map.height; y += 22) { context.moveTo(0, y + .5); context.lineTo(map.width, y + .5); }
-  context.stroke();
-  for (let index = 0; index < 960; index++) {
-    const x = index * 43.79 % map.width;
-    const y = index * 71.57 % map.height;
-    rectangle(context, x, y, index % 4 + 1, 1, index % 3 === 0 ? '#a89b7330' : '#120f0b38');
+// 背景圖在瀏覽器裡第一次用到時才載入；載入完成前先畫純色底。
+function arenaImage(arena) {
+  if (!backgrounds.has(arena.id)) {
+    const image = new Image();
+    image.src = arena.image;
+    backgrounds.set(arena.id, image);
   }
-  const inner = context.createRadialGradient(460, 270, 20, 460, 270, 510);
-  inner.addColorStop(0, '#bc9a5020');
-  inner.addColorStop(.65, '#1714110d');
-  inner.addColorStop(1, '#0c100db0');
-  rectangle(context, 0, 0, map.width, map.height, inner);
-  context.strokeStyle = region.stripe;
-  context.globalAlpha = .35;
-  context.lineWidth = 2;
-  context.setLineDash([8, 9]);
-  context.strokeRect(18, 18, map.width - 36, map.height - 36);
-  context.beginPath();
-  context.moveTo(map.width / 2, 36);
-  context.lineTo(map.width / 2, map.height - 36);
-  context.stroke();
-  context.setLineDash([]);
-  context.globalAlpha = 1;
-  for (const wall of map.walls) {
-    const { x, y, w, h } = wall;
-    rectangle(context, x + 6, y + 8, w, h, '#101210b0');
-    rectangle(context, x, y, w, h, region.wall);
-    rectangle(context, x + 4, y + 4, w - 8, h - 8, '#14171250');
-    context.strokeStyle = '#b9b09e32';
-    context.strokeRect(x + 2, y + 2, w - 4, h - 4);
-    for (let offset = 10; offset < w - 8; offset += 12) {
-      path(context, [[x + offset, y + 3], [x + offset + 6, y + 3], [x + offset + 1, y + 9], [x + offset - 5, y + 9]]);
-      context.fillStyle = region.stripe;
-      context.fill();
-    }
-    for (const point of [[x + 7, y + h - 7], [x + w - 7, y + h - 7]]) circle(context, ...point, 2, '#d9cdb776');
-  }
-  context.font = 'bold 24px Consolas, monospace';
-  context.fillStyle = '#d4c59b44';
-  context.fillText(map.type === 'test' ? 'TEST RANGE' : 'SCRAP / 0' + (map.variant + 1), 38, 52);
-  for (const [x, label] of [[41, 'A'], [map.width - 79, 'B']]) {
-    context.font = '900 57px Consolas, monospace';
-    context.fillStyle = '#c3b4921d';
-    context.fillText(label, x, map.height - 33);
-  }
-  backgrounds.set(key, canvas);
-  return canvas;
+  return backgrounds.get(arena.id);
 }
 
-export function paintArena(canvas, battle, self) {
+function drawBackground(context, arena) {
+  const image = arenaImage(arena);
+  if (image.complete && image.naturalWidth) {
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, arena.size, arena.size);
+  } else {
+    rectangle(context, 0, 0, arena.size, arena.size, '#2a2d26');
+  }
+}
+
+// 跟車時，畫面外的隊友在畫面邊緣用箭頭標出方向。
+function drawTeammateArrows(context, battle, self, view, canvas) {
+  for (const car of battle.cars) {
+    if (car.team !== 0 || car.id === self || car.hp <= 0) continue;
+    const point = worldToCanvas(view, car);
+    if (point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height) continue;
+    const dx = point.x - canvas.width / 2;
+    const dy = point.y - canvas.height / 2;
+    const inset = 16;
+    const fit = Math.min((canvas.width / 2 - inset) / Math.abs(dx || 1e-9), (canvas.height / 2 - inset) / Math.abs(dy || 1e-9));
+    context.save();
+    context.translate(canvas.width / 2 + dx * fit, canvas.height / 2 + dy * fit);
+    context.rotate(Math.atan2(dy, dx));
+    context.beginPath();
+    context.moveTo(11, 0);
+    context.lineTo(-8, -8);
+    context.lineTo(-8, 8);
+    context.closePath();
+    context.fillStyle = car.color;
+    context.globalAlpha = .85;
+    context.fill();
+    context.strokeStyle = '#101310';
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.restore();
+  }
+}
+
+export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
-  context.drawImage(arenaBackground(battle.map), 0, 0);
+  const view = battleCamera(battle, self, mode, canvas);
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  rectangle(context, 0, 0, canvas.width, canvas.height, '#111411');
+  context.save();
+  context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+  drawBackground(context, arenaById(battle.arena));
   for (const mine of battle.mines) drawMine(context, mine);
   for (const car of battle.cars) {
     if (car.telegraph > 0) {
@@ -209,6 +202,8 @@ export function paintArena(canvas, battle, self) {
     }
     context.restore();
   }
+  context.restore();
+  if (mode === 'follow') drawTeammateArrows(context, battle, self, view, canvas);
 }
 
 export function drawGarage(canvas, kind) {

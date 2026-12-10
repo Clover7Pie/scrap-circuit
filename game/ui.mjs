@@ -1,7 +1,9 @@
 ﻿import {
   AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, NODES, REGIONS, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, loadTotals, weaponModifiers, weaponStats,
+  MAX_WEAPON_LEVEL, NODES, SLOTS, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, loadTotals, weaponModifiers, weaponStats,
 } from './catalog.mjs';
+import { arenaById } from './arena.mjs';
+import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
 import { AMMO_COLOR, icon } from './icons.mjs';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
@@ -116,7 +118,7 @@ export function lobby(state, room, ui) {
     </section>
     <div class="lobby-grid">${carSection(p, p.ready)}${loadSection(p, keys, p.ready, state.loadLimit)}${roomSection(state, room, ui)}
     ${panel('即時試車場', `<div class="practice-layout${room ? ' has-chat' : ''}">${arena()}${room ? chat(state) : ''}</div>
-      <div class="practice-meta"><span>◆ 左側為玩家出發區　◎ 兩座標靶可重生</span><span>${controlHint(ui.config)}</span></div>`,
+      <div class="practice-meta"><span>◎ 兩座標靶可重生</span><span>${controlHint(ui.config)}</span></div>`,
       'practice-panel', '<span>操作測試</span>')}
     </div>`;
 }
@@ -306,7 +308,7 @@ function selection(state) {
 }
 
 function battleScreen(state, config) {
-  const region = REGIONS[state.battle?.map.variant ?? 0].name;
+  const region = arenaById(state.battle?.arena).name;
   const title = state.current.type === 'boss' ? state.boss?.name || 'BOSS' : region + ' · ' + NODES[state.current.type].name;
   return panel(title, `${arena()}<div id="battle-hud" class="battle-hud"></div>
   <div class="practice-meta"><span>${controlHint(config)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
@@ -440,9 +442,18 @@ export function cursorBoard(phase) {
   return $('#app');
 }
 
-export function renderCursors(state) {
+// 戰鬥中別人的游標以場地世界座標（除以場地邊長，0–1）傳來，在這裡經過自己的鏡頭放回畫面；不在畫面內就不畫。
+export function battleCursorPoint(cursor, worldSize, view, canvasBox, canvas, layerBox) {
+  const onCanvas = worldToCanvas(view, { x: cursor.x * worldSize, y: cursor.y * worldSize });
+  if (onCanvas.x < 0 || onCanvas.y < 0 || onCanvas.x > canvas.width || onCanvas.y > canvas.height) return null;
+  const client = canvasToClient(canvasFit(canvasBox, canvas), onCanvas);
+  return { x: client.x - layerBox.left, y: client.y - layerBox.top, angle: -135, edge: false };
+}
+
+export function renderCursors(state, view = null) {
   const layer = $('.cursor-layer');
   if (!layer) return;
+  const canvas = state.phase === 'battle' && view ? $('#arena') : null;
   const viewport = $('#route-viewport');
   const board = $('#route-board');
   if (viewport) {
@@ -452,6 +463,11 @@ export function renderCursors(state) {
   layer.innerHTML = state.players.filter(player => player.id !== state.self.id && player.connected && state.cursor[player.id]?.surface === state.phase)
     .map(player => {
       const cursor = state.cursor[player.id];
+      if (canvas) {
+        const arena = arenaById(state.battle?.arena);
+        const spot = battleCursorPoint(cursor, arena.size, view, canvas.getBoundingClientRect(), canvas, layer.getBoundingClientRect());
+        return spot ? `<div class="remote-cursor" style="left:${spot.x}px;top:${spot.y}px;--dot:${player.color};--cursor-angle:${spot.angle}deg"><i class="cursor-shape" aria-hidden="true"></i><span>${escape(player.name)}</span></div>` : '';
+      }
       const point = viewport ? projectRouteCursor(cursor.x * board.clientWidth - viewport.scrollLeft,
         cursor.y * board.clientHeight - viewport.scrollTop, viewport.clientWidth, viewport.clientHeight) :
         { x: cursor.x * layer.clientWidth, y: cursor.y * layer.clientHeight, angle: -135, edge: false };
@@ -474,6 +490,8 @@ export function settings(config, binding, activeRun) {
       <input id="bgm-volume" type="range" min="0" max="100" value="${Math.round(config.bgmVolume * 100)}"></label>
     <div class="button-row">${btn('mode', '鍵盤操作', config.mode === 'keys' ? 'active' : '', 'data-key="keys"')}
     ${btn('mode', '滑鼠操作', config.mode === 'mouse' ? 'active' : '', 'data-key="mouse"')}${btn('reset-keys', '還原預設按鍵', 'ghost')}</div>
+    <h3>戰場鏡頭</h3>
+    <div class="button-row" role="group" aria-label="戰場鏡頭">${CAMERA_MODES.map(mode => btn('camera', CAMERA_LABELS[mode], config.camera === mode ? 'active' : '', `data-key="${mode}" aria-pressed="${config.camera === mode}"`)).join('')}</div>
     <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}
     ${SLOTS.map((label, index) => bind([null, label + '武器格'], index)).join('')}</div>
     <h3>快捷訊息</h3>

@@ -237,6 +237,7 @@ const keyStrings = (stored, defaults) => Array.from(defaults, (key, index) => va
 export function configFrom(stored = {}) {
   const config = {
     mode: stored.mode === 'mouse' ? 'mouse' : 'keys',
+    camera: stored.camera === 'whole' ? 'whole' : 'follow',
     volume: Number.isFinite(stored.volume) ? clamp(stored.volume, 0, 1) : .32,
     bgmVolume: Number.isFinite(stored.bgmVolume) ? clamp(stored.bgmVolume, 0, 1) : DEFAULT_BGM_VOLUME,
     quick: DEFAULT_MESSAGES.map((message, i) => typeof stored.quick?.[i] === 'string' ? stored.quick[i].slice(0, 10) : message),
@@ -278,18 +279,3 @@ export function makeRoute(random = Math.random) {
   }
   return layers;
 }
-
-export function arenaFor(floor, type) {
-  const variant = Math.max(0, Math.min(2, Math.floor((floor - 2) / 5)));
-  const patterns = [
-    [[192, 131, 123, 45], [610, 131, 123, 45], [410, 246, 104, 86], [205, 399, 108, 47], [612, 399, 108, 47]],
-    [[147, 219, 105, 78], [677, 219, 105, 78], [355, 125, 214, 30], [355, 398, 214, 30]],
-    [[207, 123, 47, 146], [670, 267, 47, 145], [360, 205, 125, 38], [440, 334, 116, 35], [321, 399, 84, 45]],
-  ];
-  return {
-    width: 920, height: 540, variant, type,
-    walls: (type === 'boss' ? [[182, 175, 52, 160], [686, 175, 52, 160]] : type === 'test' ? [[439, 97, 45, 54], [439, 380, 45, 54]] : patterns[variant])
-      .map(([x, y, w, h]) => ({ x, y, w, h })),
-  };
-}
-

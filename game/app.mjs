@@ -1,4 +1,6 @@
 ﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, equipOverflow, placeOverflow, validKey } from './catalog.mjs';
+import { arenaById } from './arena.mjs';
+import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
@@ -362,7 +364,7 @@ function renderPause() {
 function displayFrame(force = false) {
   updateView();
   render(force);
-  renderCursors(state);
+  renderCursors(state, arenaView());
 }
 
 function updateHUD() {
@@ -472,6 +474,14 @@ function changeMode(mode) {
   if (dialog.open) renderSettings();
 }
 
+// 鏡頭只影響自己的畫面，立即生效並存入個人設定。
+function changeCamera(camera) {
+  if (!CAMERA_MODES.includes(camera)) return;
+  config.camera = camera;
+  remember();
+  renderSettings();
+}
+
 function renderSettings() {
   $('#settings-body').innerHTML = settings(config, binding, !['lobby', 'end'].includes(state.phase));
 }
@@ -540,6 +550,7 @@ function actions(button) {
     case 'settings': return openSettings();
     case 'close-settings': return dialog.close();
     case 'mode': return changeMode(button.dataset.key);
+    case 'camera': return changeCamera(button.dataset.key);
     case 'bind': binding = button.dataset.key; return renderSettings();
     case 'reset-keys':
       config.keys[config.mode] = structuredClone(DEFAULT_KEYS[config.mode]);
@@ -836,12 +847,32 @@ function clearSharedPointer() {
   if (!tipByFocus) hideTip();
 }
 
+// 指標在畫布上的位置（畫布像素）。瞄準與共享游標再依目前鏡頭換成世界座標。
 function arenaPoint(event, canvas) {
-  const rect = canvas.getBoundingClientRect();
-  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-  const x = (event.clientX - rect.left - (rect.width - canvas.width * scale) / 2) / scale;
-  const y = (event.clientY - rect.top - (rect.height - canvas.height * scale) / 2) / scale;
+  const { x, y } = clientToCanvas(canvasFit(canvas.getBoundingClientRect(), canvas), { x: event.clientX, y: event.clientY });
   return { x: clamp(x, 0, canvas.width), y: clamp(y, 0, canvas.height) };
+}
+
+// 目前這位玩家看到的戰場鏡頭；沒有戰場畫布時是 null。
+function arenaView() {
+  const canvas = $('#arena');
+  return canvas && state.battle && state.self ? battleCamera(state.battle, state.self.id, config.camera, canvas) : null;
+}
+
+// 戰鬥中游標以世界座標（除以場地邊長）共享，不受各人鏡頭影響；指標不在戰場畫布上就不共享。
+function shareBattleCursor(node, view) {
+  const canvas = $('#arena');
+  const { x, y } = pointerAt;
+  const point = clientToCanvas(canvasFit(canvas.getBoundingClientRect(), canvas), { x, y });
+  const inside = !dialog.open && point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height;
+  const size = arenaById(state.battle.arena).size;
+  const world = inside ? canvasToWorld(view, point) : null;
+  const round = value => Math.round(clamp(value / size, 0, 1) * 10000) / 10000;
+  const [nx, ny] = world ? [round(world.x), round(world.y)] : [null, null];
+  const signature = ['battle', node, nx, ny].join(':');
+  if (signature === sharedCursor) return;
+  sharedCursor = signature;
+  send({ type: 'cursor', surface: 'battle', node, x: nx, y: ny }, false);
 }
 
 function boardPoint(event, board) {
@@ -854,6 +885,8 @@ function shareCursor() {
   if (!room || state.paused || waitingLink) return;
   const surface = state.phase;
   const node = state.current?.id ?? null;
+  const view = surface === 'battle' ? arenaView() : null;
+  if (view) return shareBattleCursor(node, view);
   const board = cursorBoard(surface);
   const visible = surface === 'map' ? $('#route-viewport') : board;
   if (!visible) return;
@@ -1015,7 +1048,9 @@ function localInput() {
   const mouse = config.mode === 'mouse';
   const frozen = dialog.open || ammoBox.open || !quickMenu.hidden || state.paused || waitingLink;
   const own = state.battle?.cars.find(car => car.id === state.self.id);
-  const aim = mouse && pointer && own ? Math.atan2(pointer.y - own.y, pointer.x - own.x) : null;
+  const view = mouse && pointer && own ? arenaView() : null;
+  const target = view ? canvasToWorld(view, pointer) : null;
+  const aim = target ? Math.atan2(target.y - own.y, target.x - own.x) : null;
   const fire = keys.slots.reduce((mask, key, index) => down.has(key) ? mask | 1 << index : mask, 0);
   const input = {
     type: 'input', aim: frozen ? null : aim,
@@ -1087,12 +1122,12 @@ function frame(now) {
   if (net) {
     netTime = now;
     shareCursor();
-    renderCursors(state);
+    renderCursors(state, arenaView());
   }
   if (hud < now && state.phase === 'battle') { hud = now + 105; updateHUD(); }
   const painted = arenaCanvas();
   if (painted) {
-    paintArena(painted, state.battle, state.self.id);
+    paintArena(painted, state.battle, state.self.id, config.camera);
     overlay();
     if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
       lastShotTime = state.battle.time;
