@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, defaultTuning, equipOverflow, loadOverflow, makeRoute, mergeTuning, pick, placeOverflow, sample,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, defaultTuning, equipOverflow, loadOverflow, makeRoute, mergeTuning, pick, placeOverflow, profileFrom, sample,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -10,9 +10,8 @@ const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
-const heavyWeapons = ['flare', 'rotor', 'shield', 'hound', 'mine'];
-// 寶箱可出現的東西：停用舊成長系統時只有武器（含起始武器，才夠 4 人 ＋2 件）。
-const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...heavyWeapons] : Object.keys(WEAPONS);
+// 寶箱可出現的東西：停用舊成長系統時只有武器（目前只有 30mm 火神砲）。
+const treasureKeys = () => LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', ...Object.keys(WEAPONS)] : Object.keys(WEAPONS);
 const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
 
 export class Session {
@@ -92,9 +91,8 @@ export class Session {
       return true;
     }
     if (this.phase !== 'lobby' || this.players.length >= this.capacity) return false;
-    const car = Object.hasOwn(CARS, profile.car) ? profile.car : 'dart';
-    const starter = STARTERS.includes(profile.starter) ? profile.starter : 'rivet';
-    const slot = isSlot(profile.slot) ? profile.slot : 1;
+    // 舊版個人設定的車與起始武器已移除，一律換成越野車與 30mm 火神砲。
+    const { car, starter, slot } = profileFrom(profile);
     const player = {
       id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
@@ -210,7 +208,7 @@ export class Session {
   start() {
     this.route = makeRoute(this.random);
     this.nodes = new Map(this.route.flat().map(node => [node.id, node]));
-    this.boss = Math.floor(this.random() * BOSSES.length);
+    this.boss = Math.floor(this.random() * BOSSES.length); // BOSS 的車種：從現有的車隨機挑一種
     this.bossRevealed = false;
     this.current = this.route[0][0];
     this.enter(this.current);
@@ -232,7 +230,10 @@ export class Session {
     if (node.type === 'traveler') {
       for (const player of this.active) player.options = sample(GIFT_POOL, 3, this.random);
     } else if (node.type === 'treasure') {
-      this.treasures = sample(treasureKeys(), this.active.length + 2, this.random).map((key, index) => ({ id: index, key, claimant: null }));
+      // 寶箱件數 ＝ 人數 ＋ 2；可選的東西不夠多樣時重複出現。
+      const keys = [];
+      while (keys.length < this.active.length + 2) keys.push(...sample(treasureKeys(), this.active.length + 2 - keys.length, this.random));
+      this.treasures = keys.map((key, index) => ({ id: index, key, claimant: null }));
     } else if (node.type === 'camp') {
       if (node.floor === 14) this.bossRevealed = true;
       for (const player of this.active) player.options = LEGACY_GROWTH ? ['repair', 'ammo', 'upgrade'] : ['repair', 'ammo'];
@@ -278,10 +279,10 @@ export class Session {
       this.phase = 'reward';
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
-        const { postBattleHeal, postBattleMinHpFraction } = this.tuning.economy;
-        const heal = postBattleHeal + (LEGACY_GROWTH && player.gear.includes('coil') ? 8 : 0);
+        // 戰後回血是最大血量的比例；彈藥每場開始時補滿，不用帶回來。
+        const { postBattleHealFraction, postBattleMinHpFraction } = this.tuning.economy;
+        const heal = Math.ceil(car.maxHp * postBattleHealFraction) + (LEGACY_GROWTH && player.gear.includes('coil') ? 8 : 0);
         player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * postBattleMinHpFraction)) + heal);
-        player.slots.forEach((item, index) => { if (item) item.ammo = car.guns[index].ammo; });
         player.done = false;
         player.options = this.rollReward(this.current.type === 'elite');
       }
@@ -290,8 +291,8 @@ export class Session {
   }
 
   rollReward(elite = false) {
-    const weapons = elite ? Object.keys(WEAPONS).filter(key => !STARTERS.includes(key)) : Object.keys(WEAPONS);
-    // 停用舊成長系統時，原本的設備那一格換成另一把武器。
+    // 目前只有一把武器，菁英戰也不排除起始武器；停用舊成長系統時，原本的設備那一格換成另一把不同的武器（沒有就只剩彈藥）。
+    const weapons = Object.keys(WEAPONS);
     if (!LEGACY_GROWTH) return [...sample(weapons, 2, this.random), 'ammo'];
     const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
     return [pick(weapons, this.random), gear, 'ammo'];

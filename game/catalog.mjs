@@ -5,52 +5,54 @@
 
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
+// 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
+// 來源見 vatlva_analysis/分析報告.md 9.3～9.12、9.21 與 vehicle_params／vehicle_physics／weapons／attack_table 各檔（預設改造等級 3）。
 const TUNING = {
   cars: {
-    dart: { front: 2, rear: 2, hp: 82, speed: 260, accel: 720, steer: 4.2, radius: 18, ramDamage: 12 },
-    axle: { front: 3, rear: 2, hp: 116, speed: 232, accel: 420, steer: 2.7, radius: 18, ramDamage: 12 },
-    ram: { front: 3, rear: 3, hp: 157, speed: 202, accel: 240, steer: 1.4, radius: 18, ramDamage: 30 },
-  },
-  weapons: {
-    rivet: { size: 1, damage: 14, delay: .19, speed: 700, color: '#f9ce78', mode: 'auto', life: 1.28 },
-    scatter: { size: 1, damage: 9, delay: .56, speed: 570, color: '#ffd995', mode: 'spread', life: .32, spread: [-.23, -.11, 0, .11, .23] },
-    arc: { size: 1, damage: 30, delay: .44, speed: 0, color: '#b7f5ff', mode: 'arc', range: 108, cone: 1 },
-    flare: { size: 2, damage: 56, delay: .85, speed: 375, color: '#ff8b6c', mode: 'blast', ammo: 10, life: 1.28, radius: 66 },
-    rotor: { size: 2, damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13, life: 1.28 },
-    shield: { size: 1, damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8, duration: 1.85 },
-    hound: { size: 2, damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
-    mine: { size: 1, damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10, radius: 44, trigger: 8, maxActive: 3 },
-  },
-  enemies: {
-    dummy: { hp: 105, radius: 19, color: '#ca9c58' },
-    turret: { hp: 100, radius: 19, color: '#d69176', shot: { damage: 12, speed: 370, wait: .72, spread: [0] } },
-    chaser: { hp: 67, hpPerFloor: 2.6, radius: 17, color: '#e57f68', speed: 136, comfort: 32 },
-    gunner: { hp: 67, hpPerFloor: 2.6, radius: 17, color: '#e57f68', speed: 95, comfort: 176, shot: { damage: 10, speed: 295, wait: 1.42, range: 520, spread: [0] } },
-    dart: { hp: 49, hpPerFloor: 2.6, radius: 17, color: '#e7ad72', speed: 168, comfort: 176, shot: { damage: 10, speed: 295, wait: 1.8, range: 520, spread: [0] } },
-    brute: { hp: 147, hpPerFloor: 2.6, radius: 24, color: '#e57f68', speed: 95, comfort: 176, shot: { damage: 11, speed: 295, wait: 1.42, range: 520, spread: [-.17, 0, .17] } },
-  },
-  bosses: {
-    press: { hp: 460, radius: 30, color: '#f4ad74', speed: 114, comfort: 32, wait: 3.45, telegraph: .94, dash: .7, dashSpeed: 520, dashAccel: 2400 },
-    eye: { hp: 410, radius: 30, color: '#fc8e7e', speed: 114, comfort: 176, shot: { damage: 18, speed: 179, wait: 2.25, ring: 16 } },
-    spider: {
-      hp: 435, radius: 30, color: '#c7aaf2', speed: 114, comfort: 176,
-      shot: { damage: 14, speed: 240, wait: 2.8, spread: [-.22, 0, .22] },
-      summon: { hp: 55, radius: 19, color: '#ceadf3', maxEnemies: 4 },
+    buggy: {
+      hp: 32768, front: 2, rear: 2, weight: 220,
+      armor: { front: 144, rear: 101 },
+      // 兩個圓形碰撞區：半徑與位置的原始值乘上 size × scale ÷ 256 再除以 65536 得到像素；位置的原始值為負表示在車頭方向（9.10）。
+      hit: { size: 230, scale: 208, frontRadius: 5376, rearRadius: 5376, frontOffset: -1536, rearOffset: 1024 },
+      // 行駛：極速、加速度、倒車、煞車力、滑行減速都是原作欄位；加速、煞車、滑行、轉向會再除以重量，極速不會。
+      // topTaperRange／topTaperFactor 取自實測的加速軌跡（離極速不到 128 時加速度減半，54 步到 99% 極速），不在程式資料裡。
+      maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 128, topTaperFactor: .5,
+      // 轉向：每步轉的度數 ＝ 轉向量 × 轉向速度 × 油門倍率 ÷ 重量。amount 是行進中實測反推的有效轉向量（原作最大 36）；
+      // minSpeed 以下不轉（實測原地不會轉）。low／high 是抓地損失速度以下／以上的轉向速度。
+      steer: { amount: 16, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
+      // 甩尾：行進方向每步朝車頭追 base 度（踩油門與倒車各乘一個倍率，上面 steer）；速度超過 lossSpeed 後，每多 lossStep 速度少 1 度。
+      // wall 是撞牆那一步行進方向追車頭的度數（實測約 11）。
+      grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
+      refSpeed: 1184, ramPower: 768,
     },
   },
+  weapons: {
+    // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
+    // hitStop／invuln／knockSteps／knockForce 是攻擊資料表的停頓、無敵、擊退次數（都以步為單位）與擊退力（1/256 點）。
+    vulcan: {
+      size: 1, weight: 5, damage: 896, cooldown: 14, ammo: 100, speed: 750, flight: 180, range: 240, shotRadius: 2, color: '#ffd9a0', mode: 'auto',
+      hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
+    },
+  },
+  // 電腦對手（A 型打法的簡化版）：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
+  // fireRange 是本作補的開火距離上限（比子彈射程多一點）。
+  enemy: {
+    color: '#e5604a', fireAngle: 40, chargeDistance: 60, keepDistance: 180, fireRange: 300, firstShot: .8,
+    turnSlowAngle: 75, turnSlowThrottle: .25,
+  },
   battle: {
-    startDelay: 1.35, stun: .11, shieldDamageFactor: .25,
+    startDelay: 1.35, shieldDamageFactor: .25,
     reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
-    contactDamage: 22, dashContactDamage: 81, ramMinSpeed: 94,
-    reverseSpeedFactor: .52, coastDecel: 550, wallSlowdown: .83,
-    bossHpPerExtraPlayer: .62,
-    enemyCountBase: 2, enemyCountFloorStep: 5, enemyCountElite: 1, enemyCountPerExtraPlayer: 1,
-    enemyFirstShot: .8, enemyTurnRate: 3.6, enemyAccel: 310, enemyShotLife: 2.6,
+    wallSlowdown: .83, ramStopDivisor: 32,
+    // 單人一場的敵車數：從 1 台起，樓層每到 enemyCountFloors 的一個門檻多 1 台；菁英戰再加 enemyCountElite；每多一位玩家加 enemyCountPerExtraPlayer。
+    enemyCountFloors: [5, 10], enemyCountElite: 1, enemyCountPerExtraPlayer: 1,
+    // BOSS 血量 ＝ 車種血量 ×（bossHpMultiplier ＋ 每多一位玩家 bossHpPerExtraPlayer）。
+    bossHpMultiplier: 3, bossHpPerExtraPlayer: 1,
     practiceRefillSeconds: 2,
   },
   economy: {
     ammoPackRounds: 6, ammoRewardPacks: 2,
-    postBattleHeal: 3, postBattleMinHpFraction: .18, campRepairFraction: .4,
+    postBattleHealFraction: .03, postBattleMinHpFraction: .18, campRepairFraction: .4,
   },
 };
 
@@ -82,34 +84,24 @@ export function mergeTuning(base, patch) {
 }
 
 const CAR_INFO = {
-  dart: { name: '飛針', role: '輕型', spec: '快速起步，善於閃過追擊。', color: '#a9db79' },
-  axle: { name: '鐵軸', role: '中型', spec: '兼顧護甲及機動。', color: '#e4a469' },
-  ram: { name: '鉚牛', role: '重型', spec: '厚實耐撞，適合守住隊友。', color: '#93bcd3' },
+  buggy: { name: '越野車', role: '輪胎車', spec: '數值平均的輪胎車，會甩尾；裝甲薄，前 144、後 101。', color: '#e0524a' },
 };
 
 const WEAPON_INFO = {
-  rivet: { name: '鉚釘槍', grade: '基礎', desc: '可長按連射，射速快。' },
-  scatter: { name: '散片砲', grade: '基礎', desc: '扇形發射五枚碎片，適合近距離。' },
-  arc: { name: '電弧頭', grade: '基礎', desc: '近距離放電，可掃過數輛敵車。' },
-  flare: { name: '熔炬彈', grade: '重型', desc: '撞上敵車時爆開，傷及附近敵人。' },
-  rotor: { name: '飛輪刃', grade: '重型', desc: '發射穿透敵車的飛輪。' },
-  shield: { name: '偏轉護罩', grade: '重型', desc: '短暫吸收大部分傷害。' },
-  hound: { name: '獵犬錐', grade: '重型', desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。' },
-  mine: { name: '踏板雷', grade: '重型', desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。' },
+  vulcan: { name: '30mm 火神砲', grade: '機槍', desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
 };
 
-const BOSS_INFO = [
-  { id: 'press', name: '斷層壓路機', desc: '蓄力後高速直撞。看到預警線時，往側面閃開。' },
-  { id: 'eye', name: '熔爐之眼', desc: '定期發出環狀彈幕。拉開距離，從彈幕的空隙穿過。' },
-  { id: 'spider', name: '鉚釘蛛后', desc: '一邊拖住玩家，一邊派出輕型護衛。' },
-];
+// BOSS 是一台強化過的原作車，車種每次從現有的車隨機挑一種。
+const BOSS_INFO = Object.keys(CAR_INFO).map(id => ({
+  id, name: CAR_INFO[id].name + '（BOSS）', desc: '血量 3 倍的原作車，每多一位玩家再加 1 倍。繞到側面它就不會開火。',
+}));
 
 // 顯示用的目錄：名稱與說明加上預設數值。介面（提示、HUD）目前讀這份預設值，戰鬥邏輯不讀。
 const withTuning = (info, table) => Object.fromEntries(Object.entries(info).map(([key, entry]) => [key, { ...entry, ...table[key] }]));
 export const CARS = withTuning(CAR_INFO, TUNING.cars);
 export const WEAPONS = withTuning(WEAPON_INFO, TUNING.weapons);
 
-export const STARTERS = ['rivet', 'scatter', 'arc'];
+export const STARTERS = ['vulcan'];
 export const AMMO_PACK_ROUNDS = TUNING.economy.ammoPackRounds;
 export const AMMO_REWARD_PACKS = TUNING.economy.ammoRewardPacks;
 export const MAX_WEAPON_LEVEL = 5;
@@ -146,8 +138,9 @@ export function placeOverflow(car, slots, key, slot, tuning = TUNING) {
   return loadOverflow(car, next, tuning);
 }
 
+// 所有武器都有自動發射開關；開啟時彈藥無限。
 export function canAutoFire(item, tuning = TUNING) {
-  return item != null && tuning.weapons[item.key]?.ammo === undefined;
+  return item != null && tuning.weapons[item.key] !== undefined;
 }
 
 export function canRefillWeapon(item, tuning = TUNING) {
@@ -163,13 +156,13 @@ export function weaponModifiers(player, bossFight) {
   };
 }
 
+// damage 是攻擊力（還沒扣裝甲），cooldown 是兩發之間的更新次數（60 次 ＝ 1 秒）。
 export function weaponStats(item, modifiers, tuning = TUNING) {
   const spec = tuning.weapons[item.key];
   const upgrades = LEGACY_GROWTH ? item.level - 1 : 0;
   return {
     damage: spec.damage * (1 + upgrades * .28) * modifiers.power,
-    cooldown: spec.delay * modifiers.cooldown,
-    shieldDuration: spec.mode === 'shield' ? spec.duration + upgrades * .4 : null,
+    cooldown: spec.cooldown * modifiers.cooldown,
   };
 }
 
@@ -194,7 +187,7 @@ export const BLESSINGS = {
   armor: { name: '防禦場', desc: 'BOSS 戰開始時獲得 8 秒護罩。' },
 };
 
-export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.bosses[info.id] }));
+export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.cars[info.id] }));
 
 export const REGIONS = [
   { name: '拆車坪', floor: '#252220', grid: '#392f26', wall: '#655043', stripe: '#c78b58' },
@@ -249,6 +242,21 @@ export function configFrom(stored = {}) {
     if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
   }
   return config;
+}
+
+// 舊版個人設定的車（dart／axle／ram）與起始武器（rivet／scatter／arc）都已移除：
+// 讀進來時車一律換成越野車、起始武器換成 30mm 火神砲；名字、起始格、顏色、自動發射偏好照舊。
+export function profileFrom(stored, fallbackName = '無名車手') {
+  const source = stored !== null && typeof stored === 'object' ? stored : {};
+  const profile = {
+    name: typeof source.name === 'string' && source.name.trim() ? Array.from(source.name.trim()).slice(0, 16).join('') : fallbackName,
+    car: Object.hasOwn(CARS, source.car) ? source.car : Object.keys(CARS)[0],
+    starter: STARTERS.includes(source.starter) ? source.starter : STARTERS[0],
+    slot: Number.isInteger(source.slot) && source.slot >= 0 && source.slot < 6 ? source.slot : 1,
+  };
+  if (typeof source.auto === 'boolean') profile.auto = source.auto;
+  if (typeof source.color === 'string') profile.color = source.color;
+  return profile;
 }
 
 export const pick = (items, random = Math.random) => items[Math.floor(random() * items.length)];

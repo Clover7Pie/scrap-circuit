@@ -1,4 +1,4 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, equipOverflow, placeOverflow, validKey } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, equipOverflow, placeOverflow, profileFrom, validKey } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
@@ -58,7 +58,8 @@ function readSettings() {
   let stored = {};
   try { stored = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { /* Start with defaults. */ }
   const config = configFrom(stored);
-  return { config, profile: stored.profile || { name: randomName(), car: 'dart', starter: 'rivet', slot: 1 } };
+  // 舊版個人設定的車與起始武器已移除，profileFrom 會換成越野車與 30mm 火神砲。
+  return { config, profile: profileFrom(stored.profile, randomName()) };
 }
 
 const { config, profile } = readSettings();
@@ -282,7 +283,7 @@ function render(force = false) {
   displayedPhase = state.phase;
   displayedRevision = state.revision;
   selectedRoom = room;
-  if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car);
+  if ($('#vehicle-drawing')) drawGarage($('#vehicle-drawing'), state.self.car, state.self.color);
   setScenePosition(oldPhase, scroll);
   if (state.phase === 'map') renderRoute(state, routeDraft && { color: state.self.color, points: routeDraft });
   if ($('#chat-input')) $('#chat-input').value = ui.chatDraft;
@@ -1129,7 +1130,7 @@ function frame(now) {
   if (painted) {
     paintArena(painted, state.battle, state.self.id, config.camera);
     overlay();
-    if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash' || effect.kind === 'arc')) {
+    if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash')) {
       lastShotTime = state.battle.time;
       sound(112 + Math.random() * 42, .075, .07, 'triangle');
     }

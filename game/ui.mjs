@@ -43,7 +43,7 @@ function carSection(p, locks) {
     <div class="vehicle-art"><div class="vehicle-name"><strong>${car.name}</strong><small>${car.spec}</small></div>
     <canvas id="vehicle-drawing" width="216" height="150" aria-hidden="true"></canvas></div>
     <div class="car-list">${Object.entries(CARS).map(([key, car]) => btn('car', `${car.name}<small>${car.role}</small>`, key === p.car ? 'active' : '', `data-key="${key}"${disabled(locks)}`)).join('')}</div>
-    <div class="stats">${stat('生命', car.hp, 157)}${stat('極速', car.speed, 260)}${stat('起步', car.accel, 720)}${stat('轉向', car.steer, 4.2)}</div>
+    <div class="stats">${stat('生命', car.hp, 32768)}${stat('極速', car.maxSpeed, 1536)}${stat('前裝甲', car.armor.front, 600)}${stat('後裝甲', car.armor.rear, 600)}${stat('重量', car.weight, 620)}</div>
     </div>`, 'vehicle-panel', '<span>車身性能</span>');
 }
 
@@ -68,7 +68,7 @@ function slotButtons(p, keys, phase, selected, locks = false, limit = false) {
 
 function loadSection(p, keys, locked, limit) {
   return panel('起始武器', `<div class="panel-body">
-    <div class="weapon-list">${STARTERS.map(key => btn('starter', `<strong>${WEAPONS[key].name}</strong><small>${key === 'rivet' ? '連射' : key === 'scatter' ? '散射' : '近距離'}</small>`, key === p.starter ? 'active' : '', `data-key="${key}"${disabled(locked)}`)).join('')}</div>
+    <div class="weapon-list">${STARTERS.map(key => btn('starter', `<strong>${WEAPONS[key].name}</strong><small>${WEAPONS[key].grade}</small>`, key === p.starter ? 'active' : '', `data-key="${key}"${disabled(locked)}`)).join('')}</div>
     <div class="weapon-spec">${WEAPONS[p.starter].desc}</div>
     <div class="slot-heading"><h3>武器裝備格</h3><span>起始裝備 1 件</span></div>
     ${slotButtons(p, keys, 'lobby', null, locked, limit)}
@@ -320,7 +320,7 @@ export function battleHUD(state, keys) {
   return own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? '' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
     <small><kbd>${keyLabel(keys[index])}</kbd> ${SLOTS[index]}</small>
     <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
-    ${gun ? `<small>${gun.ammo === null ? '∞' : gun.ammo}${gun.cd > 0 ? '　等候 ' + gun.cd.toFixed(1) + 's' : '　就緒'}</small>` : ''}
+    ${gun ? `<small>${gun.ammo === null || gun.auto === true ? '∞' : gun.ammo}${gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒'}</small>` : ''}
     </div>${autoToggle(gun, state.paused)}</div>`).join('');
 }
 
@@ -341,13 +341,11 @@ const statNumber = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 
 function weaponRows(item, modifiers) {
   const spec = WEAPONS[item.key];
-  const { damage, cooldown, shieldDuration } = weaponStats(item, modifiers);
-  const rows = [...LEGACY_GROWTH ? [['等級', String(item.level)]] : [], ['空間', `佔 ${spec.size} 格`]];
-  if (shieldDuration === null) {
-    rows.push([spec.mode === 'spread' ? '每枚碎片傷害' : '傷害', statNumber.format(damage)]);
-  } else rows.push(['護罩持續時間', statNumber.format(shieldDuration) + ' 秒']);
-  rows.push(['冷卻時間', statNumber.format(cooldown) + ' 秒']);
-  rows.push(['彈藥', item.ammo === null ? '無限' : item.ammo + ' / ' + spec.ammo + ' 發']);
+  const { damage, cooldown } = weaponStats(item, modifiers);
+  const rows = [...LEGACY_GROWTH ? [['等級', String(item.level)]] : [], ['空間', `佔 ${spec.size} 格`], ['重量', String(spec.weight)]];
+  rows.push(['攻擊力', statNumber.format(damage)]);
+  rows.push(['冷卻時間', statNumber.format(cooldown / 60) + ' 秒']);
+  rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
   return rows;
 }
 

@@ -1,15 +1,23 @@
 ﻿import { arenaById } from './arena.mjs';
 import { battleCamera, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
-import { CARS, clamp } from './catalog.mjs';
+import { CARS, COLORS, clamp } from './catalog.mjs';
+import { SPRITES } from './sprites/index.mjs';
 
 const TAU = Math.PI * 2;
 const backgrounds = new Map();
+const sheets = new Map();
 
-function path(context, points) {
-  context.beginPath();
-  points.forEach(([x, y], index) => index ? context.lineTo(x, y) : context.moveTo(x, y));
-  context.closePath();
-}
+// 玩家的 6 種顏色（COLORS 的順序）對應原作車身的 6 組調色盤（紅黃、綠、藍、紅、黑橘、黃藍）；
+// 原作的 6 組裡沒有紫與棕，所以紫用深紅、棕用黑橘。敵車用黑橘，另外在車底畫一圈紅色記號。
+const PLAYER_PALETTES = [0, 2, 1, 5, 3, 4];
+const ENEMY_PALETTE = 4;
+export const paletteOf = color => {
+  const index = COLORS.findIndex(([, value]) => value === color);
+  return index >= 0 ? PLAYER_PALETTES[index] : ENEMY_PALETTE;
+};
+// 車頭方向（弧度，0 朝東，順時針）換成原作 32 個方向中最接近的一個（0 朝上，順時針每格 11.25 度）。
+export const directionOf = angle => (Math.round((angle + Math.PI / 2) / TAU * 32) % 32 + 32) % 32;
+
 function rectangle(context, x, y, w, h, color) {
   context.fillStyle = color;
   context.fillRect(x, y, w, h);
@@ -26,56 +34,47 @@ function circle(context, x, y, radius, color, outline = false) {
   }
 }
 
-export function drawVehicle(context, car, scale = 1, showWeapon = true) {
-  const wide = car.kind === 'ram' || car.radius > 23;
-  const slim = car.kind === 'dart';
-  const half = wide ? 18 : slim ? 12 : 15;
-  const length = wide ? 26 : slim ? 23 : 24;
-  const turret = car.kind === 'turret' || car.kind === 'eye';
-  const wreck = car.hp <= 0;
+// 圖像在瀏覽器裡第一次用到時才載入；載入完成前（以及沒有圖像的環境）畫簡單的方塊車。
+function sprite(name) {
+  if (typeof Image === 'undefined') return null;
+  if (!sheets.has(name)) {
+    const image = new Image();
+    image.src = SPRITES[name].image;
+    sheets.set(name, image);
+  }
+  const image = sheets.get(name);
+  return image.complete && image.naturalWidth ? image : null;
+}
+
+function drawPlainCar(context, car) {
+  const radius = car.radius || 15;
   context.save();
   context.translate(car.x, car.y);
   context.rotate(car.angle);
-  context.scale(scale, scale);
-  context.globalAlpha = wreck ? .47 : 1;
-  context.shadowColor = '#0008';
-  context.shadowBlur = 8;
-  context.shadowOffsetY = 4;
-  rectangle(context, -length - 4, -half - 4, length * 2 + 7, half * 2 + 8, '#161813');
-  context.shadowColor = 'transparent';
-  for (const y of [-half - 3, half - 4]) {
-    rectangle(context, -length + 1, y, length * 2 - 4, 7, '#282c26');
-    for (let x = -length + 3; x < length - 4; x += 5) rectangle(context, x, y + 1, 2, 5, '#51584b');
-  }
-  path(context, [[-length + 2, -half + 2], [length - 9, -half + 2], [length + 1, -half + 8], [length + 1, half - 8], [length - 9, half - 2], [-length + 2, half - 2], [-length - 1, half - 5], [-length - 1, -half + 5]]);
-  context.fillStyle = car.stun > 0 ? '#f0ddd2' : car.color;
-  context.fill();
+  context.fillStyle = car.color;
   context.strokeStyle = '#171b15';
   context.lineWidth = 1.6;
+  context.beginPath();
+  context.rect(-radius - 4, -radius, radius * 2 + 8, radius * 2);
+  context.fill();
   context.stroke();
-  rectangle(context, -length + 4, -half + 5, 12, 2, '#15191390');
-  for (let x = -length + 5; x <= -length + 13; x += 4) rectangle(context, x, -half + 5, 1, half * 2 - 10, '#3c4639');
-  rectangle(context, -7, -half + 6, 19, half * 2 - 12, '#242b24');
-  rectangle(context, -4, -half + 7, 13, half * 2 - 14, turret ? '#a84d46' : '#708379');
-  rectangle(context, 7, -half + 8, 4, half * 2 - 16, '#b9d2bc');
-  rectangle(context, length - 8, -half + 4, 5, 3, '#f7e2a1');
-  rectangle(context, length - 8, half - 7, 5, 3, '#f7e2a1');
-  rectangle(context, -length + 2, -half + 4, 3, 4, '#fa8b70');
-  rectangle(context, -length + 2, half - 8, 3, 4, '#fa8b70');
-  if (showWeapon && !wreck && car.kind !== 'dummy') {
-    const guns = car.guns || [null, true, null, null, null, null];
-    guns.forEach((gun, index) => {
-      if (!gun) return;
-      const back = index > 2;
-      const y = (index % 3 - 1) * 9;
-      rectangle(context, back ? -length - 6 : 5, y - 2, length + 2, 4, '#222721');
-      rectangle(context, back ? -length - 6 : length - 2, y - 1, 6, 2, '#a3a99a');
-    });
-  }
-  if (car.kind === 'dummy') {
-    context.lineWidth = 2;
-    circle(context, 0, 0, 8, '#f4d399', true);
-    circle(context, 0, 0, 3, '#f4d399');
+  context.fillStyle = '#f7e2a1';
+  context.fillRect(radius, -3, radius, 6);
+  context.restore();
+}
+
+export function drawVehicle(context, car, scale = 1) {
+  const wreck = car.hp <= 0;
+  context.save();
+  context.globalAlpha = wreck ? .47 : 1;
+  const sheet = sprite('buggy');
+  if (!sheet) drawPlainCar(context, car);
+  else {
+    const { cell, offsets } = SPRITES.buggy;
+    const direction = directionOf(car.angle);
+    const row = paletteOf(car.color);
+    context.drawImage(sheet, direction * cell.width, row * cell.height, cell.width, cell.height,
+      car.x + offsets[direction][0] * scale, car.y + offsets[direction][1] * scale, cell.width * scale, cell.height * scale);
   }
   context.restore();
 }
@@ -137,15 +136,10 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
   context.save();
   context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
   drawBackground(context, arenaById(battle.arena));
-  for (const mine of battle.mines) drawMine(context, mine);
   for (const car of battle.cars) {
-    if (car.telegraph > 0) {
-      context.save();
-      context.translate(car.x, car.y);
-      context.rotate(car.angle);
-      context.globalAlpha = .26 + (Math.sin(battle.time * 28) + 1) * .10;
-      rectangle(context, 0, -18, 710, 36, '#ff775c');
-      context.restore();
+    if (car.team === 1 && car.hp > 0) {
+      context.lineWidth = 2;
+      circle(context, car.x, car.y, car.radius + 7, '#ff5a46aa', true);
     }
     if (car.shield > 0) {
       context.lineWidth = 2;
@@ -163,50 +157,36 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA) {
     context.textAlign = 'center';
     context.font = '600 12px system-ui,sans-serif';
     context.fillStyle = car.color;
-    if (car.name) context.fillText(car.name, car.x, car.y - 30);
+    if (car.name) context.fillText(car.name, car.x, car.y - 40);
     if (car.team === 0 || car.hp < car.maxHp) {
-      const y = car.y + car.radius + 9;
+      const y = car.y + car.radius + 18;
       rectangle(context, car.x - 18, y, 36, 4, '#101713');
       rectangle(context, car.x - 18, y, 36 * (car.hp > 0 ? car.hp / car.maxHp : car.revive), 4, car.hp > 0 ? car.color : '#dcf6a3');
     }
-    if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 27);
+    if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 36);
   }
+  const bullet = sprite('vulcan');
   for (const shot of battle.shots) {
-    if (shot.mode === 'homing') { drawMissile(context, shot, battle.time); continue; }
-    const length = shot.mode === 'pierce' ? 18 : shot.mode === 'blast' ? 12 : 8;
-    context.beginPath();
-    context.moveTo(shot.x - Math.cos(shot.angle) * length, shot.y - Math.sin(shot.angle) * length);
-    context.lineTo(shot.x, shot.y);
-    context.strokeStyle = shot.color;
-    context.lineWidth = shot.mode === 'blast' ? 5 : 3;
-    context.stroke();
-    circle(context, shot.x, shot.y, 1.6, '#fff2d5');
+    if (bullet) {
+      const { width, height } = SPRITES.vulcan;
+      context.save();
+      context.globalAlpha = shot.drop ? .55 : 1;
+      context.drawImage(bullet, shot.x - width / 2, shot.y - height / 2, width, height);
+      context.restore();
+    } else circle(context, shot.x, shot.y, 3, shot.color);
   }
   for (const effect of battle.effects) {
     context.save();
     context.globalAlpha = clamp(effect.life * 4, 0, 1);
     context.lineWidth = 2;
-    if (effect.kind === 'arc') {
-      for (const skew of [-.32, 0, .32]) {
-        context.beginPath();
-        context.moveTo(effect.x, effect.y);
-        for (let index = 1; index <= 6; index++) {
-          const a = effect.angle + skew + Math.sin(index * 9 + battle.time * 100) * .15;
-          context.lineTo(effect.x + Math.cos(a) * index * 12, effect.y + Math.sin(a) * index * 12);
-        }
-        context.strokeStyle = effect.color;
-        context.stroke();
-      }
-    } else {
-      circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
-    }
+    circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
     context.restore();
   }
   context.restore();
   if (mode === 'follow') drawTeammateArrows(context, battle, self, view, canvas);
 }
 
-export function drawGarage(canvas, kind) {
+export function drawGarage(canvas, kind, color) {
   if (!canvas) return;
   const context = canvas.getContext('2d');
   context.clearRect(0, 0, canvas.width, canvas.height);
@@ -224,39 +204,5 @@ export function drawGarage(canvas, kind) {
   context.lineTo(0, 68);
   context.stroke();
   context.restore();
-  drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: CARS[kind].color, hp: 1 }, 2.3);
-}
-
-function drawMine(context, mine) {
-  context.save();
-  circle(context, mine.x, mine.y, 9, '#15110e');
-  circle(context, mine.x, mine.y, 7, '#4a4034');
-  context.lineWidth = 2;
-  circle(context, mine.x, mine.y, 7, mine.color, true);
-  circle(context, mine.x, mine.y, 2.5, mine.color);
-  context.restore();
-}
-
-function drawMissile(context, shot, time) {
-  context.save();
-  context.translate(shot.x, shot.y);
-  context.rotate(shot.angle);
-  const flame = 9 + Math.sin(time * 90 + shot.id) * 3;
-  context.beginPath();
-  context.moveTo(-8, -2.5);
-  context.lineTo(-8 - flame, 0);
-  context.lineTo(-8, 2.5);
-  context.fillStyle = '#ff6a3dcc';
-  context.fill();
-  context.beginPath();
-  context.moveTo(11, 0);
-  context.lineTo(-8, -4.5);
-  context.lineTo(-8, 4.5);
-  context.closePath();
-  context.fillStyle = shot.color;
-  context.fill();
-  context.strokeStyle = '#2b1b10';
-  context.lineWidth = 1;
-  context.stroke();
-  context.restore();
+  drawVehicle(context, { x: 108, y: 75, angle: -.29, kind, color: color ?? CARS[kind].color, hp: 1, radius: 15 }, 1.2);
 }

@@ -2,11 +2,21 @@
 import { BOSSES, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+const STEP = 1 / 60; // 原作的一次更新 ＝ 本作的一步（1/60 秒）；速度值 ÷ 256 ＝ 每步移動的像素
 const ENEMY_SPAWN_DISTANCE = 400;
+const SHOT_PITCH = 2; // 子彈每次最多前進這麼遠就檢查一次碰撞，避免高速子彈穿過碰撞區
 const STOP = { throttle: 0, turn: 0, aim: null, fire: 0, press: 0 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
+
+// 一台車的兩個圓形碰撞區（像素）：原始值 × (size × scale ÷ 256) ÷ 65536；位置的原始值為負表示在車頭方向。
+function carGeometry(hit) {
+  const factor = hit.size * hit.scale / 256 / 65536;
+  const part = (radius, offset) => ({ radius: radius * factor, offset: -offset * factor });
+  return { front: part(hit.frontRadius, hit.frontOffset), rear: part(hit.rearRadius, hit.rearOffset) };
+}
 
 export class Battle {
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
@@ -21,26 +31,22 @@ export class Battle {
     this.time = 0;
     this.sequence = 0;
     this.shots = [];
-    this.mines = [];
     this.effects = [];
     this.cars = [];
+    this.contacts = new Set();
     this.result = null;
     this.started = type === 'test' ? 0 : this.tuning.battle.startDelay;
     for (const player of players) this.addPlayer(player);
     if (type === 'test') {
       const { x, y } = this.arena.spawn;
-      this.cars.push(this.enemy('dummy', x + 240, y - 60, 'fixed'), this.enemy('turret', x + 320, y + 80, 'fixed'));
+      this.cars.push(this.enemy('buggy', x + 240, y - 60, 'fixed', 'dummy'), this.enemy('buggy', x + 320, y + 80, 'fixed', 'turret'));
     } else if (type === 'boss') {
       this.cars.push(this.enemy(BOSSES[boss].id, undefined, undefined, 'boss'));
     } else {
-      const elite = type === 'elite';
       const rules = this.tuning.battle;
-      const count = rules.enemyCountBase + Math.floor(floor / rules.enemyCountFloorStep) + (elite ? rules.enemyCountElite : 0) +
+      const count = 1 + rules.enemyCountFloors.filter(from => floor >= from).length + (type === 'elite' ? rules.enemyCountElite : 0) +
         (players.length - 1) * rules.enemyCountPerExtraPlayer;
-      for (let index = 0; index < count; index++) {
-        const kind = elite && index === 0 ? 'brute' : ['chaser', 'gunner', 'dart'][(floor + index) % 3];
-        this.cars.push(this.enemy(kind, undefined, undefined, 'floor'));
-      }
+      for (let index = 0; index < count; index++) this.cars.push(this.enemy('buggy', undefined, undefined, 'floor'));
     }
   }
 
@@ -48,41 +54,44 @@ export class Battle {
   setTuning(tuning) {
     this.tuning = mergeTuning(defaultTuning(), tuning);
     for (const car of this.cars) {
-      if (car.team === 0) {
-        this.applyCarStats(car);
-        for (const gun of car.guns) {
-          const ammo = gun ? this.tuning.weapons[gun.key].ammo : undefined;
-          if (ammo !== undefined && gun.ammo !== null) gun.ammo = Math.min(gun.ammo, ammo);
-        }
-      } else {
-        car.maxHp = this.enemyMaxHp(car);
-        car.radius = (car.rule === 'summon' ? this.tuning.bosses.spider.summon : this.enemyStats(car.kind)).radius;
+      if (car.rule === 'boss') car.hpScale = this.bossScale();
+      this.applyCarStats(car);
+      for (const gun of car.guns) {
+        const ammo = gun ? this.tuning.weapons[gun.key].ammo : undefined;
+        if (ammo !== undefined && gun.ammo !== null) gun.ammo = Math.min(gun.ammo, ammo);
       }
       car.hp = Math.min(car.hp, car.maxHp);
     }
   }
 
-  enemyStats(kind) {
-    return this.tuning.enemies[kind] ?? this.tuning.bosses[kind];
+  bossScale() {
+    const { bossHpMultiplier, bossHpPerExtraPlayer } = this.tuning.battle;
+    return bossHpMultiplier + bossHpPerExtraPlayer * (this.playerCount - 1);
   }
 
-  enemyMaxHp(car) {
-    const { bosses, battle } = this.tuning;
-    if (car.rule === 'boss') return bosses[car.kind].hp * (1 + battle.bossHpPerExtraPlayer * (this.playerCount - 1));
-    if (car.rule === 'summon') return bosses.spider.summon.hp;
-    const stats = this.tuning.enemies[car.kind];
-    return stats.hp + (car.rule === 'floor' ? this.floor * (stats.hpPerFloor ?? 0) : 0);
-  }
-
-  // 玩家車的數值 = 數值表中的車種基本值 × 這位玩家的設備與詛咒倍率。
+  // 車的數值 ＝ 數值表中的車種值 ＋ 武器重量（裝甲與電池等級都在預設，不加重量）× 這位玩家的設備與詛咒倍率。
   applyCarStats(car) {
     const profile = this.tuning.cars[car.kind];
     const { mods } = car;
-    car.maxHp = profile.hp + mods.bonusHp;
-    car.radius = profile.radius;
-    car.maxSpeed = profile.speed * mods.drive * mods.drag;
-    car.accel = profile.accel * mods.springs;
-    car.steer = profile.steer * mods.drive;
+    car.weight = profile.weight + car.guns.reduce((total, gun) => total + (gun ? this.tuning.weapons[gun.key].weight : 0), 0);
+    car.maxHp = profile.hp * car.hpScale + mods.bonusHp;
+    car.geometry = carGeometry(profile.hit);
+    car.radius = Math.max(car.geometry.front.radius, car.geometry.rear.radius);
+    car.armor = { ...profile.armor };
+    car.maxSpeed = profile.maxSpeed * mods.drive * mods.drag;
+    car.refSpeed = profile.refSpeed;
+  }
+
+  buildCar({ id, name, team, kind, color, x, y, angle, guns, rule, hpScale = 1, mods = {} }) {
+    const car = {
+      id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
+      input: { ...STOP }, guns, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
+      hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
+      mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
+    };
+    this.applyCarStats(car);
+    car.hp = car.maxHp;
+    return car;
   }
 
   addPlayer(player) {
@@ -92,17 +101,18 @@ export class Battle {
     // 舊成長系統停用時，設備、詛咒、祝福與額外生命都不生效。
     const { gear, curses, blessing, bonusHp } = LEGACY_GROWTH ? player : { gear: [], curses: [], blessing: null, bonusHp: 0 };
     const count = kind => gear.filter(item => item === kind).length;
-    const car = {
+    // 彈藥每場補滿。
+    const guns = player.slots.map(item => item ? { ...item, ammo: this.tuning.weapons[item.key].ammo ?? null, cd: 0 } : null);
+    const geometry = carGeometry(profile.hit);
+    const car = this.buildCar({
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
-      ...this.playerSpot(position, profile.radius),
-      angle: 0, speed: 0, radius: profile.radius, maxHp: 0, hp: 0,
-      input: { ...STOP }, guns: player.slots.map(item => item ? { ...item, ammo: this.type === 'test' ? this.tuning.weapons[item.key].ammo ?? null : item.ammo, cd: 0 } : null),
+      ...this.playerSpot(position, Math.max(geometry.front.radius, geometry.rear.radius)),
+      angle: 0, guns, rule: 'player',
       mods: { bonusHp, drive: 1 + count('drive') * .20, drag: curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
-      ...weaponModifiers(player, this.type === 'boss'),
-      incoming: curses.includes('leak') ? 1.15 : 1,
-      revive: 0, shield: 0, stun: 0, removed: false, build: gear.join(),
-    };
-    this.applyCarStats(car);
+    });
+    Object.assign(car, weaponModifiers(player, this.type === 'boss'), {
+      incoming: curses.includes('leak') ? 1.15 : 1, build: gear.join(),
+    });
     car.hp = this.type === 'test' ? car.maxHp : Math.min(Math.max(player.hp, 1), car.maxHp);
     if (this.type === 'boss') {
       if (blessing === 'repair') car.hp = Math.min(car.hp + 35, car.maxHp);
@@ -114,7 +124,6 @@ export class Battle {
   syncTest(players) {
     const ids = new Set(players.map(player => player.id));
     this.cars = this.cars.filter(car => car.team === 1 || ids.has(car.id));
-    this.mines = this.mines.filter(mine => ids.has(mine.owner));
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
       const changed = car && (car.kind !== player.car || car.build !== (LEGACY_GROWTH ? player.gear : []).join() ||
@@ -122,25 +131,27 @@ export class Battle {
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);
-      if (changed) Object.assign(current, { x: car.x, y: car.y, angle: car.angle, speed: car.speed });
+      if (changed) Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: car.moveAngle, speed: car.speed });
       current.color = player.color;
-      for (const mine of this.mines) if (mine.owner === player.id) mine.color = player.color;
       current.name = player.name;
       current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });
     }
   }
 
-  // rule 決定血量怎麼從數值表算：floor 依樓層加成、boss 依人數加成、summon 是蛛后召喚的護衛、fixed 就是表上的值。
-  // 沒指定位置時放在隨機空地，離玩家出生點至少 enemyMinDistance。
-  enemy(kind, x, y, rule, color) {
-    const stats = rule === 'summon' ? this.tuning.bosses.spider.summon : this.enemyStats(kind);
-    [x, y] = x === undefined ? this.farSpot(stats.radius) : this.openSpot(x, y, stats.radius);
-    const car = {
-      id: 'e' + ++this.sequence, name: kind === 'dummy' ? '測試靶' : kind === 'turret' ? '發射靶' : '',
-      kind, rule, x, y, hp: 0, maxHp: 0, color: stats.color, radius: stats.radius, team: 1, angle: Math.PI,
-      home: { x, y }, speed: 0, shield: 0, stun: 0, attack: this.tuning.battle.enemyFirstShot + this.random(), telegraph: 0, dash: 0,
-    };
-    car.hp = car.maxHp = this.enemyMaxHp(car);
+  // 電腦車：跟玩家一樣是一台車，帶一把 30mm 火神砲；沒指定位置時放在隨機空地，離玩家出生點至少 ENEMY_SPAWN_DISTANCE。
+  // rule：floor 一般敵車、boss 血量加倍的 BOSS、fixed 練習用的固定靶（role 是 dummy 不動不打、turret 原地轉向開火）。
+  enemy(kind, x, y, rule, role = null) {
+    const geometry = carGeometry(this.tuning.cars[kind].hit);
+    const radius = Math.max(geometry.front.radius, geometry.rear.radius);
+    [x, y] = x === undefined ? this.farSpot(radius) : this.openSpot(x, y, radius);
+    const spec = this.tuning.weapons.vulcan;
+    const car = this.buildCar({
+      id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
+      team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
+      guns: [null, { id: ++this.sequence, key: 'vulcan', level: 1, ammo: spec.ammo, cd: 0, auto: false }, null, null, null, null],
+      hpScale: rule === 'boss' ? this.bossScale() : 1,
+    });
+    Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random() });
     return car;
   }
 
@@ -163,12 +174,13 @@ export class Battle {
     return this.openSpot(size - spawn.x, size - spawn.y, radius);
   }
 
-  // 從指定位置往外一圈圈找，回傳最近一個不碰牆、也不和其他車重疊的位置。
+  // 不碰牆、也不和其他車重疊。
   isFree(x, y, radius) {
     return !this.blocked(x, y, radius + 4) &&
       !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - x, car.y - y) < car.radius + radius + 4);
   }
 
+  // 從指定位置往外一圈圈找，回傳最近一個空位。
   openSpot(x, y, radius) {
     const free = (px, py) => this.isFree(px, py, radius);
     if (free(x, y)) return [x, y];
@@ -193,30 +205,29 @@ export class Battle {
     if (car) { car.removed = true; car.hp = 0; car.input = { ...STOP }; }
   }
 
-  step(dt) {
+  // 一次呼叫 ＝ 一次更新（1/60 秒）；參數只為相容舊呼叫，不影響步長。
+  step() {
     if (this.result) return;
-    this.time += dt;
+    this.time += STEP;
     if (this.started > 0) {
-      this.started -= dt;
+      this.started -= STEP;
       return;
     }
     const alive = this.cars.filter(car => car.hp > 0 && !car.removed);
     const players = alive.filter(car => car.team === 0);
     for (const car of this.cars) {
-      car.shield = Math.max(0, car.shield - dt);
-      car.stun = Math.max(0, car.stun - dt);
+      car.shield = Math.max(0, car.shield - STEP);
       if (car.hp <= 0) {
         if (this.type === 'test' && !car.removed) this.resetDummy(car);
-        if (this.type !== 'test' && car.team === 0 && !car.removed) this.tryRevive(car, players, dt);
+        if (this.type !== 'test' && car.team === 0 && !car.removed) this.tryRevive(car, players);
         continue;
       }
-      if (car.team === 0) this.control(car, dt);
-      else this.think(car, players, dt);
+      this.tick(car, players);
     }
-    this.separate(alive, dt);
-    this.updateShots(dt);
-    this.updateMines();
-    for (const effect of this.effects) effect.life -= dt;
+    this.collideCars(alive);
+    this.updateShots();
+    for (const car of this.cars) if (car.invuln > 0) car.invuln--;
+    for (const effect of this.effects) effect.life -= STEP;
     this.effects = this.effects.filter(effect => effect.life > 0);
     if (this.type !== 'test') {
       if (!this.cars.some(car => car.team === 0 && car.hp > 0 && !car.removed)) this.result = 'loss';
@@ -224,238 +235,301 @@ export class Battle {
     }
   }
 
+  // 一台活著的車這一步要做的事：被打中後依序停頓（整台凍住，速度與方向不變）、無敵與擊退，然後才能操作。
+  tick(car, players) {
+    car.frozen = car.hitStop > 0;
+    if (car.frozen) {
+      car.hitStop--;
+      car.input.press = 0;
+      if (car.hitStop === 0) car.recover = true;
+      return;
+    }
+    if (car.recover) {
+      car.recover = false;
+      if (car.pending) {
+        car.invuln = car.pending.invuln;
+        car.knock = car.pending.knockSteps > 0 ? { ...car.pending, left: car.pending.knockSteps } : null;
+        car.pending = null;
+      }
+    }
+    if (car.knock) this.knockback(car);
+    if (car.team === 1) this.think(car, players);
+    this.control(car);
+  }
+
+  // 擊退是另外加上去的推力，不改變車自己的速度：每步推 力 ÷ 256 × 重量倍率 × 速度倍率 點，方向是攻擊點 → 自己。
+  knockback(car) {
+    const { knock } = car;
+    const weightFactor = clamp((512 - car.weight) / 256, .5, 1.5);
+    const speedFactor = clamp((car.refSpeed - Math.abs(car.speed) + 256) / 256, .125, 1);
+    const push = knock.force / 256 * weightFactor * speedFactor;
+    const x = car.x + knock.dx * push;
+    const y = car.y + knock.dy * push;
+    if (!this.blocked(x, car.y, car.radius)) car.x = x;
+    if (!this.blocked(car.x, y, car.radius)) car.y = y;
+    if (--knock.left <= 0) car.knock = null;
+  }
+
   resetDummy(car) {
     car.hp = car.maxHp;
     car.speed = 0;
+    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
     const { x, y } = car.home ?? this.arena.spawn;
     Object.assign(car, { x, y, angle: car.team === 1 ? Math.PI : 0 });
+    car.moveAngle = car.angle;
     if (car.team === 0) {
       for (const gun of car.guns.filter(Boolean)) gun.ammo = this.tuning.weapons[gun.key].ammo ?? null;
     }
   }
 
-  tryRevive(car, teammates, dt) {
+  tryRevive(car, teammates) {
     const rules = this.tuning.battle;
     if (!teammates.some(other => distance(car, other) < rules.reviveRadius)) {
-      car.revive = Math.max(0, car.revive - dt);
+      car.revive = Math.max(0, car.revive - STEP);
       return;
     }
-    car.revive += dt / rules.reviveSeconds;
+    car.revive += STEP / rules.reviveSeconds;
     if (car.revive >= 1) {
       car.hp = Math.ceil(car.maxHp * rules.reviveHpFraction);
       car.shield = rules.reviveShield;
       car.revive = 0;
+      Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
       this.effects.push({ kind: 'ring', x: car.x, y: car.y, size: 68, life: .65, color: '#baf18c' });
     }
   }
 
-  control(car, dt) {
+  control(car) {
     const { input } = car;
-    const turning = input.aim === null ? input.turn : clamp(angleDelta(input.aim, car.angle) / (dt * car.steer), -1, 1);
-    car.angle += turning * car.steer * dt;
-    this.move(car, input.throttle, dt, car.maxSpeed, car.accel);
+    this.drive(car, input);
     car.guns.forEach((gun, index) => {
       if (!gun) return;
-      gun.cd = Math.max(0, gun.cd - dt);
+      gun.cd = Math.max(0, gun.cd - 1);
       const spec = this.tuning.weapons[gun.key];
       const bit = 1 << index;
-      const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit)) || (gun.auto === true && canAutoFire(gun, this.tuning));
-      if (triggered && gun.cd === 0 && gun.ammo !== 0) this.attack(car, gun, spec, index);
+      const auto = gun.auto === true && canAutoFire(gun, this.tuning);
+      const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit)) || auto;
+      if (triggered && gun.cd === 0 && (auto || gun.ammo !== 0)) this.attack(car, gun, spec, index);
     });
     car.input.press = 0;
+  }
+
+  // 行駛：加速、煞車、滑行、轉向都除以重量，極速不受重量影響；行進方向每步朝車頭追抓地力那麼多度（甩尾）。
+  drive(car, input) {
+    const profile = this.tuning.cars[car.kind];
+    const { steer, grip } = profile;
+    const throttle = clamp(input.throttle, -1, 1);
+    const amount = Math.abs(throttle);
+    const force = value => value * 256 / car.weight;
+    const gain = throttle > 0 ? steer.throttle : throttle < 0 ? steer.reverse : 1;
+
+    const maxTurn = steer.amount * (Math.abs(car.speed) > grip.lossSpeed ? steer.high : steer.low) * gain / car.weight * car.mods.drive * DEG;
+    const turn = input.aim === null ? input.turn : clamp(angleDelta(input.aim, car.angle) / maxTurn, -1, 1);
+    if (Math.abs(car.speed) >= steer.minSpeed) car.angle += turn * maxTurn;
+
+    let speed = car.speed;
+    if (throttle > 0) {
+      if (speed < 0) speed += force(profile.brake) * amount;
+      else {
+        const cap = car.maxSpeed * amount;
+        const taper = cap - speed <= profile.topTaperRange ? profile.topTaperFactor : 1;
+        speed = speed < cap ? Math.min(cap, speed + force(profile.accel) * car.mods.springs * amount * taper) : Math.max(cap, speed - force(profile.coast));
+      }
+    } else if (throttle < 0) {
+      if (speed > 0) speed -= force(profile.brake) * amount;
+      else {
+        const cap = profile.reverseSpeed * amount;
+        speed = -speed < cap ? Math.max(-cap, speed - force(profile.reverseAccel) * amount) : Math.min(-cap, speed + force(profile.coast));
+      }
+    } else {
+      const slow = force(profile.coast);
+      speed = speed > 0 ? Math.max(0, speed - slow) : Math.min(0, speed + slow);
+    }
+    car.speed = speed;
+
+    const speedAbs = Math.abs(speed);
+    if (speedAbs < 1) car.moveAngle = car.angle;
+    const pull = Math.max(0, grip.base - Math.max(0, speedAbs - grip.lossSpeed) / grip.lossStep) * gain * DEG;
+    car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -pull, pull);
+
+    const step = speed / 256;
+    const x = car.x + Math.cos(car.moveAngle) * step;
+    const y = car.y + Math.sin(car.moveAngle) * step;
+    const safeX = !this.blocked(x, car.y, car.radius);
+    if (safeX) car.x = x;
+    const safeY = !this.blocked(car.x, y, car.radius);
+    if (safeY) car.y = y;
+    if (!safeX || !safeY) {
+      car.speed *= this.tuning.battle.wallSlowdown;
+      car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -grip.wall * DEG, grip.wall * DEG);
+    }
   }
 
   attack(car, gun, spec, index) {
     const backwards = index >= 3;
     const angle = car.angle + (backwards ? Math.PI : 0);
-    const offset = (index % 3 - 1) * 11;
-    const x = car.x + Math.cos(angle) * 23 - Math.sin(car.angle) * offset;
-    const y = car.y + Math.sin(angle) * 23 + Math.cos(car.angle) * offset;
-    const { damage, cooldown, shieldDuration } = weaponStats(gun, car, this.tuning);
-    gun.cd = cooldown;
-    if (gun.ammo !== null) gun.ammo--;
-    if (spec.mode === 'shield') {
-      car.shield = Math.max(car.shield, shieldDuration);
-      return;
-    }
-    if (spec.mode === 'arc') {
-      for (const enemy of this.cars) {
-        if (enemy.team === 1 && enemy.hp > 0 && distance(car, enemy) <= spec.range && Math.abs(angleDelta(angleTo(car, enemy), angle)) < spec.cone) {
-          if (this.clearSegment(car, enemy)) this.hurt(enemy, damage);
-        }
-      }
-      this.effects.push({ kind: 'arc', x, y, angle, size: 85, life: .17, color: spec.color });
-      return;
-    }
-    if (spec.mode === 'mine') {
-      this.plant(car, x, y, damage, spec);
-      return;
-    }
-    const spread = spec.mode === 'spread' ? spec.spread : [0];
-    for (const delta of spread) this.launch(car, { x, y, angle: angle + delta, color: spec.color, speed: spec.speed, damage, mode: spec.mode, turn: spec.turn, radius: spec.radius, life: spec.life });
+    const offset = (index % 3 - 1) * 8;
+    const x = car.x + Math.cos(angle) * 26 - Math.sin(car.angle) * offset;
+    const y = car.y + Math.sin(angle) * 26 + Math.cos(car.angle) * offset;
+    const { damage, cooldown } = weaponStats(gun, car, this.tuning);
+    gun.cd = Math.round(cooldown);
+    if (gun.ammo !== null && gun.auto !== true) gun.ammo--;
+    this.shots.push({ ...spec, id: ++this.sequence, owner: car.id, team: car.team, key: gun.key, x, y, angle, damage, pitch: spec.speed / 60, flown: 0 });
     this.effects.push({ kind: 'flash', x, y, angle, size: 17, life: .10, color: spec.color });
   }
 
-  think(car, players, dt) {
-    if (car.kind === 'dummy' || !players.length) return;
+  // 電腦車（A 型打法的簡化版）：只打最近的玩家車；目標在正前方 fireAngle 度內才開火；
+  // 正前方且距離夠遠時衝過去，其他情況距離大於 keepDistance 就靠近，否則往反方向開拉開距離；要轉很大的角度時只踩一小半油門。
+  think(car, players) {
+    const rules = this.tuning.enemy;
+    car.attack -= STEP;
+    const input = { ...STOP };
+    car.input = input;
+    if (car.role === 'dummy' || !players.length) return;
     const target = players.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest);
-    const desired = angleTo(car, target);
     const range = distance(car, target);
-    const stats = this.enemyStats(car.kind);
-    const rules = this.tuning.battle;
-    car.attack -= dt;
-    if (car.kind === 'turret') {
-      if (car.attack <= 0) this.enemyFire(car, stats.shot);
+    const toTarget = angleTo(car, target);
+    const aligned = Math.abs(angleDelta(toTarget, car.angle)) <= rules.fireAngle * DEG;
+    const fire = car.attack <= 0 && aligned && range <= rules.fireRange && this.clearSegment(car, target);
+    if (fire) input.fire = car.guns.reduce((mask, gun, index) => gun && index < 3 ? mask | 1 << index : mask, 0);
+    if (car.role === 'turret') {
+      car.angle += clamp(angleDelta(toTarget, car.angle), -3 * DEG, 3 * DEG);
       return;
     }
-    if (car.kind === 'press' && (car.telegraph > 0 || car.dash > 0)) {
-      if (car.telegraph > 0) {
-        car.telegraph = Math.max(0, car.telegraph - dt);
-        if (!car.telegraph) car.dash = stats.dash;
-      } else {
-        car.dash = Math.max(0, car.dash - dt);
-        this.move(car, 1, dt, stats.dashSpeed, stats.dashAccel);
-      }
-      return;
-    }
+    const approach = aligned && range >= rules.chargeDistance || range > rules.keepDistance;
+    const desired = approach ? toTarget : toTarget + Math.PI;
     const obstacle = this.blocked(car.x + Math.cos(desired) * 58, car.y + Math.sin(desired) * 58, car.radius + 8);
-    const avoid = obstacle ? this.detour(car, desired) : 0;
-    const pursuit = !obstacle && car.kind === 'dart' ? Math.sin(this.time * 2 + car.y) * .58 : 0;
-    car.angle += clamp(angleDelta(desired + avoid + pursuit, car.angle), -rules.enemyTurnRate * dt, rules.enemyTurnRate * dt);
-    const comfort = stats.comfort;
-    this.move(car, range > comfort || obstacle ? 1 : range < 95 && comfort > 100 ? -.35 : 0, dt, stats.speed, rules.enemyAccel);
-    if (car.attack > 0) return;
-    if (car.kind === 'press') {
-      car.speed = 0;
-      car.angle = desired;
-      car.telegraph = stats.telegraph;
-      car.attack = stats.wait;
-    } else if (car.kind === 'eye') {
-      this.enemyFire(car, stats.shot);
-    } else if (car.kind === 'spider') {
-      this.enemyFire(car, stats.shot);
-      if (this.cars.filter(entry => entry.team === 1 && entry.hp > 0).length < stats.summon.maxEnemies) {
-        this.cars.push(this.enemy('dart', car.x - 39, car.y + (car.y < this.arena.size / 2 ? 55 : -55), 'summon'));
-      }
-    } else if (stats.shot && range < stats.shot.range && Math.abs(angleDelta(desired, car.angle)) < .45 && this.clearSegment(car, target)) {
-      this.enemyFire(car, stats.shot);
-    }
+    input.aim = desired + (obstacle ? this.detour(car, desired) : 0);
+    input.throttle = Math.abs(angleDelta(input.aim, car.angle)) >= rules.turnSlowAngle * DEG ? rules.turnSlowThrottle : 1;
   }
 
-  enemyFire(car, shot) {
-    car.attack = shot.wait;
-    const angles = shot.ring ? Array.from({ length: shot.ring }, (_, index) => index * TAU / shot.ring) : shot.spread;
-    for (const delta of angles) {
-      const angle = car.angle + delta;
-      this.launch(car, { x: car.x + Math.cos(angle) * (car.radius + 5),
-        y: car.y + Math.sin(angle) * (car.radius + 5), angle, speed: shot.speed, damage: shot.damage, color: '#ff8069', mode: 'enemy', life: this.tuning.battle.enemyShotLife });
-    }
-  }
-
-  launch(car, shot) {
-    this.shots.push({ ...shot, id: ++this.sequence, team: car.team, hits: [] });
-  }
-
-  updateShots(dt) {
+  // 這一步子彈要走的路切成小段逐段檢查：撞牆就消失；碰到車的碰撞區就依碰到的面扣裝甲。
+  // 子彈打得到所有車，只有發射它的那台不會被自己打到；車在停頓或無敵時打不到，子彈直接穿過。
+  updateShots() {
     for (const shot of this.shots) {
-      shot.life -= dt;
-      if (shot.life <= 0) continue;
-      if (shot.mode === 'homing') this.steer(shot, dt);
-      shot.x += Math.cos(shot.angle) * shot.speed * dt;
-      shot.y += Math.sin(shot.angle) * shot.speed * dt;
-      if (this.blocked(shot.x, shot.y, 2)) { if (shot.mode === 'blast') this.blast(shot); shot.life = 0; continue; }
-      for (const car of this.cars) {
-        if (car.team === shot.team || car.hp <= 0 || shot.hits.includes(car.id) || distance(car, shot) > car.radius + 4) continue;
-        if (shot.mode === 'blast') this.blast(shot);
-        else this.hurt(car, shot.damage);
-        shot.hits.push(car.id);
-        if (shot.mode !== 'pierce') { shot.life = 0; break; }
+      let travel = Math.min(shot.pitch, shot.range - shot.flown);
+      shot.flown += travel;
+      while (travel > 0) {
+        const part = Math.min(SHOT_PITCH, travel);
+        travel -= part;
+        shot.x += Math.cos(shot.angle) * part;
+        shot.y += Math.sin(shot.angle) * part;
+        if (this.blocked(shot.x, shot.y, 0)) { shot.range = 0; break; }
+        const struck = this.cars.some(car => {
+          if (car.id === shot.owner || car.hp <= 0 || car.removed) return false;
+          const side = this.touchSide(car, shot.x, shot.y, shot.shotRadius);
+          return side !== null && this.strike(car, shot, side, shot);
+        });
+        if (struck) { shot.range = 0; break; }
       }
     }
-    for (const shot of this.shots) {
-      if (shot.mode === 'homing' && shot.life <= 0) this.effects.push({ kind: 'ring', x: shot.x, y: shot.y, size: 26, life: .3, color: shot.color });
+    this.shots = this.shots.filter(shot => shot.flown < shot.range);
+  }
+
+  circlesOf(car) {
+    const { front, rear } = car.geometry;
+    const ux = Math.cos(car.angle);
+    const uy = Math.sin(car.angle);
+    const circles = [];
+    if (front.radius > 0) circles.push({ side: 'front', x: car.x + ux * front.offset, y: car.y + uy * front.offset, r: front.radius });
+    if (rear.radius > 0) circles.push({ side: 'rear', x: car.x + ux * rear.offset, y: car.y + uy * rear.offset, r: rear.radius });
+    return circles;
+  }
+
+  // 一個半徑 radius 的圓碰到這台車的哪一面：只碰前面是 'front'，碰到後面（含兩個都碰到）是 'rear'，沒碰到是 null。
+  touchSide(car, x, y, radius = 0) {
+    let side = null;
+    for (const circle of this.circlesOf(car)) {
+      if (Math.hypot(x - circle.x, y - circle.y) > circle.r + radius) continue;
+      if (circle.side === 'rear') return 'rear';
+      side = 'front';
     }
-    this.shots = this.shots.filter(shot => shot.life > 0);
+    return side;
   }
 
-  // 追蹤彈每一步轉向最近且還活著的敵方單位，沒有目標就直飛。
-  steer(shot, dt) {
-    const targets = this.cars.filter(car => car.team !== shot.team && car.hp > 0);
-    if (!targets.length) return;
-    const target = targets.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest);
-    shot.angle += clamp(angleDelta(angleTo(shot, target), shot.angle), -shot.turn * dt, shot.turn * dt);
-  }
-
-  // 位置在牆內或場地外就放在車子本身的位置；每人最多 3 顆，超過時移除最舊的。
-  plant(car, x, y, damage, spec) {
-    if (this.blocked(x, y, 4)) ({ x, y } = car);
-    const own = this.mines.filter(mine => mine.owner === car.id);
-    if (own.length >= spec.maxActive) this.mines.splice(this.mines.indexOf(own[0]), 1);
-    this.mines.push({ id: ++this.sequence, x, y, owner: car.id, team: car.team, color: car.color, damage, radius: spec.radius, trigger: spec.trigger });
-  }
-
-  updateMines() {
-    for (const mine of [...this.mines]) {
-      const stepped = this.cars.some(car => car.team !== mine.team && car.hp > 0 && !car.removed && distance(car, mine) < car.radius + mine.trigger);
-      if (!stepped) continue;
-      this.mines.splice(this.mines.indexOf(mine), 1);
-      for (const car of this.cars) {
-        if (car.team !== mine.team && car.hp > 0 && distance(car, mine) < mine.radius && this.clearSegment(mine, car)) this.hurt(car, mine.damage);
-      }
-      this.effects.push({ kind: 'ring', x: mine.x, y: mine.y, size: 88, life: .46, color: mine.color });
+  // 另一台車的碰撞區碰到 car 的哪一面（同 touchSide 的規則）。
+  contactSide(car, other) {
+    let side = null;
+    const others = this.circlesOf(other);
+    for (const circle of this.circlesOf(car)) {
+      if (!others.some(target => Math.hypot(circle.x - target.x, circle.y - target.y) < circle.r + target.r)) continue;
+      if (circle.side === 'rear') return 'rear';
+      side = 'front';
     }
+    return side;
   }
 
-  blast(shot) {
-    for (const car of this.cars) {
-      if (car.team !== shot.team && car.hp > 0 && distance(car, shot) < shot.radius && this.clearSegment(shot, car)) this.hurt(car, shot.damage);
-    }
-    this.effects.push({ kind: 'ring', x: shot.x, y: shot.y, size: 74, life: .46, color: shot.color });
+  immune(car) {
+    return car.hitStop > 0 || car.frozen || car.invuln > 0;
   }
 
-  hurt(car, damage) {
-    if (car.hp <= 0) return;
-    car.hp = Math.max(0, car.hp - damage * (car.incoming || 1) * (car.shield > 0 ? this.tuning.battle.shieldDamageFactor : 1));
-    car.stun = this.tuning.battle.stun;
+  // 扣血（含舊成長系統的受傷加成與護罩減傷）；歸零時留下爆炸特效，練習場的靶則直接重置。
+  damage(car, amount) {
+    car.hp = Math.max(0, car.hp - amount * (car.incoming || 1) * (car.shield > 0 ? this.tuning.battle.shieldDamageFactor : 1));
     this.effects.push({ kind: car.hp ? 'hit' : 'ring', x: car.x, y: car.y, size: car.hp ? 12 : 46, life: car.hp ? .18 : .49, color: car.color });
     if (car.hp === 0 && this.type === 'test') this.resetDummy(car);
   }
 
-  move(car, throttle, dt, max, accel) {
-    const rules = this.tuning.battle;
-    const target = throttle >= 0 ? throttle * max : throttle * max * rules.reverseSpeedFactor;
-    const change = dt * (throttle ? accel : rules.coastDecel);
-    car.speed += clamp(target - car.speed, -change, change);
-    const step = car.speed * dt;
-    const x = car.x + Math.cos(car.angle) * step;
-    const y = car.y + Math.sin(car.angle) * step;
-    const safeX = !this.blocked(x, car.y, car.radius);
-    if (safeX) car.x = x;
-    const safeY = !this.blocked(car.x, y, car.radius);
-    if (safeY) car.y = y;
-    if (!safeX || !safeY) car.speed *= rules.wallSlowdown;
+  // 一次攻擊命中：傷害 ＝ 攻擊力 － 被打那一面的裝甲，≤ 0 就不受傷、也沒有後續；有傷害則依序停頓、無敵、擊退。
+  // 回傳 false 表示車在停頓或無敵、打不到（子彈會穿過）；true 表示這發攻擊已經用掉。
+  strike(car, attack, side, from) {
+    if (this.immune(car)) return false;
+    const amount = attack.damage - car.armor[side];
+    if (amount <= 0) return true;
+    this.damage(car, amount);
+    if (car.hp <= 0) return true;
+    const dx = car.x - from.x;
+    const dy = car.y - from.y;
+    const length = Math.hypot(dx, dy);
+    const [ux, uy] = length > 1e-6 ? [dx / length, dy / length] : [Math.cos(car.angle), Math.sin(car.angle)];
+    car.hitStop = attack.hitStop;
+    car.recover = car.hitStop <= 0; // 沒有停頓時，下一步直接開始無敵與擊退
+    car.pending = { invuln: attack.invuln, knockSteps: attack.knockSteps, force: attack.knockForce, dx: ux, dy: uy };
+    return true;
   }
 
-  separate(alive, dt) {
+  // 車撞車：每一對車在剛接觸的那一步算一次（黏在一起推擠不重複算）。
+  // 傷害 ＝ 衝撞力 × 速度係數 ÷ 256 × 重量係數 ÷ 256 ÷ 2 － 對方被撞那一面的裝甲，兩台車都會停頓。
+  collideCars(alive) {
+    const touching = new Set();
     for (let left = 0; left < alive.length; left++) {
       for (let right = left + 1; right < alive.length; right++) {
         const a = alive[left];
         const b = alive[right];
+        if (a.hp <= 0 || b.hp <= 0) continue;
+        const aSide = this.contactSide(a, b);
+        if (aSide) {
+          const key = a.id + '|' + b.id;
+          touching.add(key);
+          if (!this.contacts.has(key)) this.ram(a, b, aSide, this.contactSide(b, a));
+        }
         const gap = a.radius + b.radius - distance(a, b);
-        if (gap <= 0 || a.hp <= 0 || b.hp <= 0) continue;
+        if (gap <= 0) continue;
         const angle = angleTo(a, b);
         const dx = Math.cos(angle) * (gap / 2 + .05);
         const dy = Math.sin(angle) * (gap / 2 + .05);
         if (!this.blocked(a.x - dx, a.y - dy, a.radius)) { a.x -= dx; a.y -= dy; }
         if (!this.blocked(b.x + dx, b.y + dy, b.radius)) { b.x += dx; b.y += dy; }
-        if (a.team !== b.team && this.type !== 'test') {
-          const enemy = a.team === 1 ? a : b;
-          const player = a.team === 0 ? a : b;
-          const rules = this.tuning.battle;
-          this.hurt(player, (enemy.dash ? rules.dashContactDamage : rules.contactDamage) * dt);
-          if (Math.abs(player.speed) > rules.ramMinSpeed && !enemy.dash) this.hurt(enemy, this.tuning.cars[player.kind].ramDamage * dt);
-        }
       }
+    }
+    this.contacts = touching;
+  }
+
+  ram(a, b, aSide, bSide) {
+    const { ramStopDivisor } = this.tuning.battle;
+    const blow = (rammer, victim, side) => {
+      const speedFactor = clamp((Math.abs(rammer.speed) - rammer.refSpeed) / 2 + 256, 64, 512);
+      const weightFactor = clamp((rammer.weight - victim.weight) / 2 + 256, 64, 640);
+      const power = this.tuning.cars[rammer.kind].ramPower * speedFactor / 256 * weightFactor / 256;
+      return { damage: power / 2 - victim.armor[side], stop: Math.floor(speedFactor / ramStopDivisor) + 1 };
+    };
+    const hits = [[a, b, bSide ?? 'front'], [b, a, aSide]].map(([rammer, victim, side]) => [victim, blow(rammer, victim, side)]);
+    // 先判斷兩邊能不能受傷再一起扣，才不會因為誰先算而互相影響。
+    const hurt = hits.map(([victim, { damage }]) => !this.immune(victim) && damage > 0);
+    hits.forEach(([victim, { damage }], index) => { if (hurt[index]) this.damage(victim, damage); });
+    for (const [victim, { stop }] of hits) {
+      if (victim.hp <= 0) continue;
+      victim.hitStop = Math.max(victim.hitStop, stop);
+      victim.pending ??= { invuln: 0, knockSteps: 0, force: 0, dx: 0, dy: 0 };
     }
   }
 
@@ -487,12 +561,10 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun, telegraph, guns })),
-      shots: this.shots.map(({ id, x, y, angle, color, mode }) => ({ id, x, y, angle, color, mode })),
-      mines: this.mines.map(({ id, x, y, color }) => ({ id, x, y, color })),
+      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, guns }) =>
+        ({ id, name, kind, team, color, x, y, angle, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, guns })),
+      shots: this.shots.map(({ id, x, y, angle, color, team, key, flown, flight }) => ({ id, x, y, angle, color, team, key, drop: flown > flight })),
       effects: this.effects,
     };
   }
 }
-

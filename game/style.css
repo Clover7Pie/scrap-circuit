@@ -82,6 +82,7 @@ h3 { font-size: .94rem; }
 .bag-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .36rem; }
 .bag-cell { position: relative; display: grid; place-items: center; min-height: 3.18rem; padding: .25rem; }
 .bag-icon { display: block; }
+.bag-sprite { image-rendering: pixelated; }
 .bag-badge { position: absolute; right: .28rem; bottom: .16rem; font: 700 .68rem var(--mono); color: var(--paper); }
 .bag-empty { border: 1px dashed var(--line); border-radius: 3px; background: transparent; }
 .bag-cell[aria-disabled=true] { opacity: .52; cursor: default; }
