@@ -1428,26 +1428,20 @@ test('越野車最高速 1184（每步 4.625 點）：全油門直線加速到�
   assert.ok(speeds.every(speed => speed <= 1184));
 });
 
-test('越野車起步加速與實測相符：實測車重約 245 時前段每步 +24、離極速 128 內減半為 +12、約第 54 步到 99% 極速', () => {
-  // 實測（模擬器逐幀）：速度 24、48、72…，到 1056 後每步 +12，第 54 步達 99%（1172）。
-  const { speeds } = launch(245, 80);
+test('越野車起步加速照攻略：含原作預設裝備重 272 時每步約 +21、全程不減弱、不到 1 秒到極速', () => {
+  // 攻略「載具篇」：每步加速 ＝ 加速度 23 × 256 ÷ 重量 272（原作取整數得 21），0 到極速約 0.95 秒。
+  const { speeds } = launch(272, 80);
   const steps = speeds.map((speed, index) => speed - (speeds[index - 1] ?? 0));
-  assert.ok(Math.abs(steps[0] - 24) < .05, `起步 ${steps[0]}`);
-  assert.ok(steps.slice(0, 40).every(step => Math.abs(step - 24.03) < .01));
-  const last = steps.slice(40, 52);
-  assert.ok(last.some(step => Math.abs(step - 12.01) < .01), '最後一段每步增加量減半');
-  const reach = speeds.findIndex(speed => speed >= 1184 * .99) + 1;
-  assert.equal(reach, 54);
+  assert.ok(steps.slice(0, 54).every(step => Math.abs(step - 23 * 256 / 272) < .01), '加速度中途變了');
+  assert.equal(speeds.indexOf(1184) + 1, 55);
 });
 
-test('越野車起步加速：遊戲裡只掛一把 30mm 火神砲時重 225，比實測的 245 輕，所以起步較快（已知的差距）', () => {
-  // 原作資料表的越野車基本重量 220 ＋ 30mm 火神砲 5。實測那台車另外掛了其他裝備，重量約 245；
-  // 目前遊戲裡沒有那些裝備，起步每步 +26.17（實測 +24）、約第 49 步到 99%（實測第 54 步）。
+test('越野車起步加速：遊戲裡只掛一把 30mm 火神砲時重 225，比原作預設裝備的 272 輕，所以起步較快（已知的差距）', () => {
+  // 原作資料表的越野車基本重量 220 ＋ 30mm 火神砲 5；預設裝備要等票券 09。
   const { speeds, own } = launch(225, 80);
   assert.equal(own.weight, 225);
   assert.ok(Math.abs(speeds[0] - 23 * 256 / 225) < 1e-9);
-  assert.ok(Math.abs(speeds[0] - 24) < 2.5, '起步與實測差不到 2.5');
-  assert.equal(speeds.findIndex(speed => speed >= 1184 * .99) + 1, 49);
+  assert.equal(speeds.indexOf(1184) + 1, 46);
 });
 
 test('重量：越重的車加速、煞車、滑行與轉向都按比例變慢，但極速不變', () => {
@@ -1734,7 +1728,7 @@ function pilot(session) {
 
 test('單人與 2 人各能打到 BOSS 並結束一局：中間用快速通關，BOSS 用真的子彈打', () => {
   // BOSS 的車種固定：自動駕駛只會直直追著開，打不打得完跟車種有關，這裡只要確認一局走得到底。
-  for (const [size, runs] of [[1, [[1, 'buggy'], [2, 'buggy'], [3, 'bus'], [4, 'trike']]], [2, [[1, 'buggy'], [2, 'buggy'], [3, 'bus']]]]) {
+  for (const [size, runs] of [[1, [[1, 'buggy'], [2, 'buggy'], [3, 'bus'], [4, 'trike']]], [2, [[1, 'buggy'], [2, 'buggy'], [4, 'bus']]]]) {
     for (const [seed, kind] of runs) {
       const seen = playRun(seed, size, seed, true, kind);
       assert.equal(seen.boss.kind, kind);
@@ -1870,41 +1864,41 @@ test('車庫的車：圖還沒載完先畫方塊車，載完自動重畫成原�
 });
 
 // 5 台輪胎車的原作數值（vehicle_params／vehicle_physics 的預設改造等級、分析報告 9.10 的碰撞區與 9.13 的容量）。
-// 轉向的 amount 是原作最大轉向量（註在每行後面）照越野車的比例 16/36 換算，資料裡沒有實測值。
+// 轉向的 amount 是原作的最大轉向量（懸吊等級 3）。
 const ORIGINAL_CARS = {
   buggy: {
     hp: 32768, front: 2, rear: 2, weight: 220, armor: { front: 144, rear: 101 },
     hit: { size: 230, scale: 208, frontRadius: 5376, rearRadius: 5376, frontOffset: -1536, rearOffset: 1024 },
     maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6,
-    steer: { amount: 16, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 }, // 36
+    steer: { amount: 36, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 },
     grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 }, refSpeed: 1184, ramPower: 768,
   },
   rally: {
     hp: 32768, front: 3, rear: 3, weight: 230, armor: { front: 259, rear: 156 },
     hit: { size: 332, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -1024, rearOffset: 3840 },
     maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11,
-    steer: { amount: 9.8, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 }, // 22
+    steer: { amount: 22, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 },
     grip: { base: 8, lossSpeed: 912, lossStep: 128, wall: 11 }, refSpeed: 1456, ramPower: 800,
   },
   roller: {
     hp: 32768, front: 3, rear: 4, weight: 380, armor: { front: 404, rear: 256 },
     hit: { size: 440, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -2560, rearOffset: 2816 },
     maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3,
-    steer: { amount: 4.9, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 }, // 11
+    steer: { amount: 11, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 },
     grip: { base: 7, lossSpeed: 592, lossStep: 128, wall: 11 }, refSpeed: 1344, ramPower: 1088,
   },
   trike: {
     hp: 32768, front: 1, rear: 3, weight: 256, armor: { front: 240, rear: 432 },
     hit: { size: 256, scale: 208, frontRadius: 4096, rearRadius: 4608, frontOffset: -3584, rearOffset: 3328 },
     maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6,
-    steer: { amount: 16, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 }, // 36
+    steer: { amount: 36, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 },
     grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 }, refSpeed: 1184, ramPower: 768,
   },
   bus: {
     hp: 32768, front: 4, rear: 3, weight: 488, armor: { front: 464, rear: 416 },
     hit: { size: 420, scale: 208, frontRadius: 4608, rearRadius: 4608, frontOffset: -2304, rearOffset: 6656 },
     maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18,
-    steer: { amount: 12.9, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 }, // 29
+    steer: { amount: 29, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 },
     grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 }, refSpeed: 1056, ramPower: 768,
   },
   // 履帶、氣墊、全方向車：vehicle_params 的預設改造等級、vehicle_physics 的重量與碰撞區、分析報告 9.13 的容量。
@@ -1939,8 +1933,8 @@ test('車輛數值：9 台車的生命、容量、重量、裝甲、碰撞區、
   for (const [id, expected] of Object.entries(ORIGINAL_CARS)) {
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, cars[id][key]])), expected, id);
   }
-  // 原作的行駛程式沒有「接近極速時加速變弱」，新加的 4 台照程式資料，不另外加這一段。
-  for (const id of ['rally', 'roller', 'trike', 'bus']) assert.deepEqual([cars[id].topTaperRange, cars[id].topTaperFactor], [0, 1], id);
+  // 原作的行駛程式沒有「接近極速時加速變弱」，輪胎車照程式資料，不另外加這一段。
+  for (const id of ['buggy', 'rally', 'roller', 'trike', 'bus']) assert.deepEqual([cars[id].topTaperRange, cars[id].topTaperFactor], [0, 1], id);
   assert.deepEqual(Object.values(CARS).map(car => car.name),
     ['越野車', '拉力車', '壓路機', '三輪機車', '武裝巴士', '主力戰車', '氣墊車', 'M CANNON', 'T KREIS']);
   // 每種車的行駛方式固定寫在車的說明資料，不放進可調的數值表。
@@ -1973,6 +1967,36 @@ test('壓路機車身：速度 864 以上用 4224、1536 以上用 4864 打人�
   assert.equal(rollOver(900, { body: { lowDamage: 2000 } }).lost, 2000 - 101);
   assert.equal(rollOver(900, { body: { lowSpeed: 1000 } }).lost, 77.5);
   assert.equal(rollOver(900, { body: { highSpeed: 900 } }).lost, 4864 - 101);
+});
+
+// 壓路機以 speed 從西邊朝靶車開 40 步。滑行減速設 0，速度才不會掉到門檻下。
+function driveAt(speed) {
+  const { battle, own, dummy, spawn } = lab({ cars: { roller: { coast: 0 } } }, 9, 'roller');
+  place(dummy, spawn.x + 60, spawn.y, 0);
+  place(own, spawn.x - 20, spawn.y, 0, speed);
+  const spot = [dummy.x, dummy.y];
+  let pushed = 0;
+  for (let step = 0; step < 40; step++) {
+    battle.step();
+    pushed = Math.max(pushed, Math.hypot(dummy.x - spot[0], dummy.y - spot[1]));
+  }
+  return { own, dummy, pushed };
+}
+
+test('壓路機高速時不會被車擋下：直接穿過去，被穿的車不會被推走', () => {
+  // 原作程式：速度 864 以上時移動不受其他物件阻擋（0x06043D6E、0x06043E60），照樣用車身攻擊打人。
+  for (const speed of [900, 1536]) {
+    const { own, dummy, pushed } = driveAt(speed);
+    assert.equal(pushed, 0, `速度 ${speed} 把靶車推走了`);
+    assert.ok(own.x > dummy.x + own.radius + dummy.radius, `速度 ${speed} 沒有穿過去（${own.x} 對 ${dummy.x}）`);
+    assert.ok(dummy.hp < dummy.maxHp);
+  }
+});
+
+test('壓路機慢速時和一般車一樣會撞開對方，不能穿過去', () => {
+  const { own, dummy, pushed } = driveAt(800);
+  assert.ok(pushed > 0, '靶車沒有被推動');
+  assert.ok(own.x < dummy.x, '穿過去了');
 });
 
 test('壓路機車身：一直貼著的話，每次停頓 12 步、無敵 2 步過後再打一次；隊友照樣打得到', () => {

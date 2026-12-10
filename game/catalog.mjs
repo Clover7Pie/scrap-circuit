@@ -15,27 +15,23 @@ const TUNING = {
       // 兩個圓形碰撞區：半徑與位置的原始值乘上 size × scale ÷ 256 再除以 65536 得到像素；位置的原始值為負表示在車頭方向（9.10）。
       hit: { size: 230, scale: 208, frontRadius: 5376, rearRadius: 5376, frontOffset: -1536, rearOffset: 1024 },
       // 行駛：極速、加速度、倒車、煞車力、滑行減速都是原作欄位；加速、煞車、滑行、轉向會再除以重量，極速不會。
-      // topTaperRange／topTaperFactor 取自實測的加速軌跡（離極速不到 128 時加速度減半，54 步到 99% 極速），不在程式資料裡。
-      maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 128, topTaperFactor: .5,
-      // 轉向：每步轉的度數 ＝ 轉向量 × 轉向速度 × 油門倍率 ÷ 重量。amount 是行進中實測反推的有效轉向量（原作最大 36）；
-      // minSpeed 以下不轉（實測原地不會轉）。low／high 是抓地損失速度以下／以上的轉向速度。
-      steer: { amount: 16, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
+      // topTaperRange／topTaperFactor：原作行駛程式沒有「接近極速時加速變弱」，所以是 0 與 1；欄位留給金手指試手感。
+      maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 0, topTaperFactor: 1,
+      // 轉向：每步轉的度數 ＝ 轉向量 × 轉向速度 × 油門倍率 ÷ 重量。amount 是原作的最大轉向量（懸吊等級 3）；
+      // minSpeed 以下不轉（攻略沒寫，沿用實測：原地不會轉）。low／high 是抓地損失速度以下／以上的轉向速度。
+      steer: { amount: 36, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
       // 甩尾：行進方向每步朝車頭追 base 度（踩油門與倒車各乘一個倍率，上面 steer）；速度超過 lossSpeed 後，每多 lossStep 速度少 1 度。
-      // wall 是撞牆那一步行進方向追車頭的度數（實測約 11）。
+      // wall 是撞牆那一步行進方向追車頭的度數（攻略沒寫，沿用實測約 11）。
       grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
       refSpeed: 1184, ramPower: 768,
     },
-    // 另外 4 台輪胎車，換算方式同越野車。下面幾項原作資料裡沒有，是推測值：
-    //   steer.amount：越野車用的是實測反推值 16（原作最大 36）；其他車沒有可用的實測，一律用原作最大轉向量 × 16 ÷ 36
-    //     （拉力車 22→9.8、壓路機 11→4.9、三輪機車 36→16、武裝巴士 29→12.9），讓 5 台車的轉向快慢比例照原作。
-    //   steer.minSpeed 16、grip.wall 11：只實測過越野車，4 台車沿用。
-    //   topTaperRange 0、topTaperFactor 1（不減弱）：原作行駛程式沒有「接近極速時加速變弱」，照程式資料；越野車的那一段是實測軌跡來的。
+    // 另外 4 台輪胎車，換算方式同越野車。steer.minSpeed 16、grip.wall 11 攻略與程式資料沒寫，沿用越野車的實測值。
     rally: {
       hp: 32768, front: 3, rear: 3, weight: 230,
       armor: { front: 259, rear: 156 },
       hit: { size: 332, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -1024, rearOffset: 3840 },
       maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11, topTaperRange: 0, topTaperFactor: 1,
-      steer: { amount: 9.8, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 },
+      steer: { amount: 22, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 },
       grip: { base: 8, lossSpeed: 912, lossStep: 128, wall: 11 },
       refSpeed: 1456, ramPower: 800,
     },
@@ -44,7 +40,7 @@ const TUNING = {
       armor: { front: 404, rear: 256 },
       hit: { size: 440, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -2560, rearOffset: 2816 },
       maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3, topTaperRange: 0, topTaperFactor: 1,
-      steer: { amount: 4.9, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 },
+      steer: { amount: 11, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 },
       grip: { base: 7, lossSpeed: 592, lossStep: 128, wall: 11 },
       refSpeed: 1344, ramPower: 1088,
       // 高速時車身本身就是武器（分析報告 9.24、攻擊資料 0x0606E050／0x0606E05C）：速度 lowSpeed 以上用 lowDamage、
@@ -56,7 +52,7 @@ const TUNING = {
       armor: { front: 240, rear: 432 },
       hit: { size: 256, scale: 208, frontRadius: 4096, rearRadius: 4608, frontOffset: -3584, rearOffset: 3328 },
       maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 0, topTaperFactor: 1,
-      steer: { amount: 16, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
+      steer: { amount: 36, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
       grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
       refSpeed: 1184, ramPower: 768,
     },
@@ -65,7 +61,7 @@ const TUNING = {
       armor: { front: 464, rear: 416 },
       hit: { size: 420, scale: 208, frontRadius: 4608, rearRadius: 4608, frontOffset: -2304, rearOffset: 6656 },
       maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18, topTaperRange: 0, topTaperFactor: 1,
-      steer: { amount: 12.9, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 },
+      steer: { amount: 29, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 },
       grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 },
       refSpeed: 1056, ramPower: 768,
     },

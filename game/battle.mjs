@@ -644,7 +644,8 @@ export class Battle {
           if (bBody) this.strike(a, bBody, aSide, b);
         }
         const gap = a.radius + b.radius - distance(a, b);
-        if (gap <= 0) continue;
+        // 車身當武器的車（高速的壓路機）不會被車擋下，直接穿過去（原作 0x06043D6E、0x06043E60：obj+8 有 0x08 時移動不受其他物件阻擋）。
+        if (gap <= 0 || this.bodyAttack(a) || this.bodyAttack(b)) continue;
         const angle = angleTo(a, b);
         const dx = Math.cos(angle) * (gap / 2 + .05);
         const dy = Math.sin(angle) * (gap / 2 + .05);
