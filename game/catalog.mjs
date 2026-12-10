@@ -3,61 +3,150 @@
   ['黃', '#f5cc68'], ['紫', '#c9a2ff'], ['棕', '#ca9674'],
 ];
 
-export const CARS = {
-  dart: { name: '飛針', role: '輕型', spec: '快速起步，善於閃過追擊。', front: 2, rear: 2, hp: 82, speed: 260, accel: 720, steer: 4.2, color: '#a9db79' },
-  axle: { name: '鐵軸', role: '中型', spec: '兼顧護甲及機動。', front: 3, rear: 2, hp: 116, speed: 232, accel: 420, steer: 2.7, color: '#e4a469' },
-  ram: { name: '鉚牛', role: '重型', spec: '厚實耐撞，適合守住隊友。', front: 3, rear: 3, hp: 157, speed: 202, accel: 240, steer: 1.4, color: '#93bcd3' },
+// 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
+// 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
+const TUNING = {
+  cars: {
+    dart: { front: 2, rear: 2, hp: 82, speed: 260, accel: 720, steer: 4.2, radius: 18, ramDamage: 12 },
+    axle: { front: 3, rear: 2, hp: 116, speed: 232, accel: 420, steer: 2.7, radius: 18, ramDamage: 12 },
+    ram: { front: 3, rear: 3, hp: 157, speed: 202, accel: 240, steer: 1.4, radius: 18, ramDamage: 30 },
+  },
+  weapons: {
+    rivet: { size: 1, damage: 14, delay: .19, speed: 700, color: '#f9ce78', mode: 'auto', life: 1.28 },
+    scatter: { size: 1, damage: 9, delay: .56, speed: 570, color: '#ffd995', mode: 'spread', life: .32, spread: [-.23, -.11, 0, .11, .23] },
+    arc: { size: 1, damage: 30, delay: .44, speed: 0, color: '#b7f5ff', mode: 'arc', range: 108, cone: 1 },
+    flare: { size: 2, damage: 56, delay: .85, speed: 375, color: '#ff8b6c', mode: 'blast', ammo: 10, life: 1.28, radius: 66 },
+    rotor: { size: 2, damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13, life: 1.28 },
+    shield: { size: 1, damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8, duration: 1.85 },
+    hound: { size: 2, damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
+    mine: { size: 1, damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10, radius: 44, trigger: 8, maxActive: 3 },
+  },
+  enemies: {
+    dummy: { hp: 105, radius: 19, color: '#ca9c58' },
+    turret: { hp: 100, radius: 19, color: '#d69176', shot: { damage: 12, speed: 370, wait: .72, spread: [0] } },
+    chaser: { hp: 67, hpPerFloor: 2.6, radius: 17, color: '#e57f68', speed: 136, comfort: 32 },
+    gunner: { hp: 67, hpPerFloor: 2.6, radius: 17, color: '#e57f68', speed: 95, comfort: 176, shot: { damage: 10, speed: 295, wait: 1.42, range: 520, spread: [0] } },
+    dart: { hp: 49, hpPerFloor: 2.6, radius: 17, color: '#e7ad72', speed: 168, comfort: 176, shot: { damage: 10, speed: 295, wait: 1.8, range: 520, spread: [0] } },
+    brute: { hp: 147, hpPerFloor: 2.6, radius: 24, color: '#e57f68', speed: 95, comfort: 176, shot: { damage: 11, speed: 295, wait: 1.42, range: 520, spread: [-.17, 0, .17] } },
+  },
+  bosses: {
+    press: { hp: 460, radius: 30, color: '#f4ad74', speed: 114, comfort: 32, wait: 3.45, telegraph: .94, dash: .7, dashSpeed: 520, dashAccel: 2400 },
+    eye: { hp: 410, radius: 30, color: '#fc8e7e', speed: 114, comfort: 176, shot: { damage: 18, speed: 179, wait: 2.25, ring: 16 } },
+    spider: {
+      hp: 435, radius: 30, color: '#c7aaf2', speed: 114, comfort: 176,
+      shot: { damage: 14, speed: 240, wait: 2.8, spread: [-.22, 0, .22] },
+      summon: { hp: 55, radius: 19, color: '#ceadf3', maxEnemies: 4 },
+    },
+  },
+  battle: {
+    startDelay: 1.35, stun: .11, shieldDamageFactor: .25,
+    reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
+    contactDamage: 22, dashContactDamage: 81, ramMinSpeed: 94,
+    reverseSpeedFactor: .52, coastDecel: 550, wallSlowdown: .83,
+    bossHpPerExtraPlayer: .62,
+    enemyCountBase: 2, enemyCountFloorStep: 5, enemyCountElite: 1, enemyCountPerExtraPlayer: 1,
+    enemyFirstShot: .8, enemyTurnRate: 3.6, enemyAccel: 310, enemyShotLife: 2.6,
+    practiceRefillSeconds: 2,
+  },
+  economy: {
+    ammoPackRounds: 6, ammoRewardPacks: 2,
+    postBattleHeal: 3, postBattleMinHpFraction: .18, campRepairFraction: .4,
+  },
 };
 
-export const WEAPONS = {
-  rivet: { name: '鉚釘槍', grade: '基礎', size: 1, desc: '可長按連射，射速快。', damage: 14, delay: .19, speed: 700, color: '#f9ce78', mode: 'auto' },
-  scatter: { name: '散片砲', grade: '基礎', size: 1, desc: '扇形發射五枚碎片，適合近距離。', damage: 9, delay: .56, speed: 570, color: '#ffd995', mode: 'spread' },
-  arc: { name: '電弧頭', grade: '基礎', size: 1, desc: '近距離放電，可掃過數輛敵車。', damage: 30, delay: .44, speed: 0, color: '#b7f5ff', mode: 'arc' },
-  flare: { name: '熔炬彈', grade: '重型', size: 2, desc: '撞上敵車時爆開，傷及附近敵人。', damage: 56, delay: .85, speed: 375, color: '#ff8b6c', mode: 'blast', ammo: 10 },
-  rotor: { name: '飛輪刃', grade: '重型', size: 2, desc: '發射穿透敵車的飛輪。', damage: 38, delay: .57, speed: 485, color: '#d4adff', mode: 'pierce', ammo: 13 },
-  shield: { name: '偏轉護罩', grade: '重型', size: 1, desc: '短暫吸收大部分傷害。', damage: 0, delay: 2.5, speed: 0, color: '#8fffe1', mode: 'shield', ammo: 8 },
-  hound: { name: '獵犬錐', grade: '重型', size: 2, desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。', damage: 34, delay: .6, speed: 650, color: '#ffb35c', mode: 'homing', ammo: 12, life: .7, turn: 14 },
-  mine: { name: '踏板雷', grade: '重型', size: 1, desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。', damage: 45, delay: .5, speed: 0, color: '#d8e46c', mode: 'mine', ammo: 10 },
+export const defaultTuning = () => structuredClone(TUNING);
+
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isPlain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function applyTuning(target, patch) {
+  for (const [key, value] of Object.entries(patch)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    const current = target[key];
+    if (isPlain(value)) {
+      if (current !== undefined && !isPlain(current)) continue;
+      applyTuning(target[key] ??= {}, value);
+    } else if (Array.isArray(value)) {
+      if ((current === undefined || Array.isArray(current)) && value.every(Number.isFinite)) target[key] = [...value];
+    } else if (typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' || typeof value === 'boolean') {
+      if (current === undefined || typeof current === typeof value) target[key] = value;
+    }
+  }
+}
+
+// 回傳 base 套上 patch 之後的新數值表（深度合併；只換 patch 有給的欄位，型別不符或不是有限數字的值會被忽略）。
+export function mergeTuning(base, patch) {
+  const merged = structuredClone(base);
+  if (isPlain(patch)) applyTuning(merged, patch);
+  return merged;
+}
+
+const CAR_INFO = {
+  dart: { name: '飛針', role: '輕型', spec: '快速起步，善於閃過追擊。', color: '#a9db79' },
+  axle: { name: '鐵軸', role: '中型', spec: '兼顧護甲及機動。', color: '#e4a469' },
+  ram: { name: '鉚牛', role: '重型', spec: '厚實耐撞，適合守住隊友。', color: '#93bcd3' },
 };
+
+const WEAPON_INFO = {
+  rivet: { name: '鉚釘槍', grade: '基礎', desc: '可長按連射，射速快。' },
+  scatter: { name: '散片砲', grade: '基礎', desc: '扇形發射五枚碎片，適合近距離。' },
+  arc: { name: '電弧頭', grade: '基礎', desc: '近距離放電，可掃過數輛敵車。' },
+  flare: { name: '熔炬彈', grade: '重型', desc: '撞上敵車時爆開，傷及附近敵人。' },
+  rotor: { name: '飛輪刃', grade: '重型', desc: '發射穿透敵車的飛輪。' },
+  shield: { name: '偏轉護罩', grade: '重型', desc: '短暫吸收大部分傷害。' },
+  hound: { name: '獵犬錐', grade: '重型', desc: '高速追蹤飛彈，自動轉向最近的敵車；射程短，撞牆或飛行約 0.7 秒後消失。' },
+  mine: { name: '踏板雷', grade: '重型', desc: '埋進車頭前或車尾的廢鐵地雷，敵車一壓就炸，波及附近敵車；每人場上最多 3 顆，不傷自己和隊友。' },
+};
+
+const BOSS_INFO = [
+  { id: 'press', name: '斷層壓路機', desc: '蓄力後高速直撞。看到預警線時，往側面閃開。' },
+  { id: 'eye', name: '熔爐之眼', desc: '定期發出環狀彈幕。拉開距離，從彈幕的空隙穿過。' },
+  { id: 'spider', name: '鉚釘蛛后', desc: '一邊拖住玩家，一邊派出輕型護衛。' },
+];
+
+// 顯示用的目錄：名稱與說明加上預設數值。介面（提示、HUD）目前讀這份預設值，戰鬥邏輯不讀。
+const withTuning = (info, table) => Object.fromEntries(Object.entries(info).map(([key, entry]) => [key, { ...entry, ...table[key] }]));
+export const CARS = withTuning(CAR_INFO, TUNING.cars);
+export const WEAPONS = withTuning(WEAPON_INFO, TUNING.weapons);
 
 export const STARTERS = ['rivet', 'scatter', 'arc'];
-export const AMMO_PACK_ROUNDS = 6;
-export const AMMO_REWARD_PACKS = 2;
+export const AMMO_PACK_ROUNDS = TUNING.economy.ammoPackRounds;
+export const AMMO_REWARD_PACKS = TUNING.economy.ammoRewardPacks;
 export const MAX_WEAPON_LEVEL = 5;
 
-export function loadTotals(slots) {
-  const sum = cells => cells.reduce((total, item) => total + (item ? WEAPONS[item.key].size : 0), 0);
+export function loadTotals(slots, tuning = TUNING) {
+  const sum = cells => cells.reduce((total, item) => total + (item ? tuning.weapons[item.key].size : 0), 0);
   return { front: sum(slots.slice(0, 3)), rear: sum(slots.slice(3, 6)) };
 }
 
 // 回傳超過容量的那一排（'front' 或 'rear'），裝得下則回傳 null。
-export function loadOverflow(car, slots) {
-  const totals = loadTotals(slots);
-  return totals.front > CARS[car].front ? 'front' : totals.rear > CARS[car].rear ? 'rear' : null;
+export function loadOverflow(car, slots, tuning = TUNING) {
+  const totals = loadTotals(slots, tuning);
+  return totals.front > tuning.cars[car].front ? 'front' : totals.rear > tuning.cars[car].rear ? 'rear' : null;
 }
 
 // 模擬把 id 這件武器（在背包或格子裡）放進 slot，回傳放入後超過容量的那一排。
-export function equipOverflow(car, slots, bag, id, slot) {
+export function equipOverflow(car, slots, bag, id, slot, tuning = TUNING) {
   const item = bag.find(entry => entry.id === id) ?? slots.find(entry => entry?.id === id);
   if (!item) return null;
   const next = slots.map(entry => entry?.id === id ? slots[slot] : entry);
   next[slot] = item;
-  return loadOverflow(car, next);
+  return loadOverflow(car, next, tuning);
 }
 
 // 模擬把一件新的 key 武器放進 slot（原本在那格的會被換掉），回傳放入後超過容量的那一排。
-export function placeOverflow(car, slots, key, slot) {
+export function placeOverflow(car, slots, key, slot, tuning = TUNING) {
   const next = [...slots];
   next[slot] = { key };
-  return loadOverflow(car, next);
+  return loadOverflow(car, next, tuning);
 }
 
-export function canAutoFire(item) {
-  return item != null && WEAPONS[item.key]?.ammo === undefined;
+export function canAutoFire(item, tuning = TUNING) {
+  return item != null && tuning.weapons[item.key]?.ammo === undefined;
 }
 
-export function canRefillWeapon(item) {
-  return item != null && WEAPONS[item.key].ammo > item.ammo;
+export function canRefillWeapon(item, tuning = TUNING) {
+  return item != null && tuning.weapons[item.key].ammo > item.ammo;
 }
 
 export function weaponModifiers(player, bossFight) {
@@ -68,13 +157,13 @@ export function weaponModifiers(player, bossFight) {
   };
 }
 
-export function weaponStats(item, modifiers) {
-  const spec = WEAPONS[item.key];
+export function weaponStats(item, modifiers, tuning = TUNING) {
+  const spec = tuning.weapons[item.key];
   const upgrades = item.level - 1;
   return {
     damage: spec.damage * (1 + upgrades * .28) * modifiers.power,
     cooldown: spec.delay * modifiers.cooldown,
-    shieldDuration: spec.mode === 'shield' ? 1.85 + upgrades * .4 : null,
+    shieldDuration: spec.mode === 'shield' ? spec.duration + upgrades * .4 : null,
   };
 }
 
@@ -99,11 +188,7 @@ export const BLESSINGS = {
   armor: { name: '防禦場', desc: 'BOSS 戰開始時獲得 8 秒護罩。' },
 };
 
-export const BOSSES = [
-  { id: 'press', name: '斷層壓路機', desc: '蓄力後高速直撞。看到預警線時，往側面閃開。', hp: 460, color: '#f4ad74' },
-  { id: 'eye', name: '熔爐之眼', desc: '定期發出環狀彈幕。拉開距離，從彈幕的空隙穿過。', hp: 410, color: '#fc8e7e' },
-  { id: 'spider', name: '鉚釘蛛后', desc: '一邊拖住玩家，一邊派出輕型護衛。', hp: 435, color: '#c7aaf2' },
-];
+export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.bosses[info.id] }));
 
 export const REGIONS = [
   { name: '拆車坪', floor: '#252220', grid: '#392f26', wall: '#655043', stripe: '#c78b58' },

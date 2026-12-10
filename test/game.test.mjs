@@ -1,7 +1,7 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Battle } from '../game/battle.mjs';
-import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, MAX_WEAPON_LEVEL, WEAPONS, makeRoute } from '../game/catalog.mjs';
+import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, MAX_WEAPON_LEVEL, WEAPONS, defaultTuning, makeRoute, mergeTuning } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { ammoDialog, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -21,8 +21,8 @@ function seeded(seed) {
   };
 }
 
-function start(size = 1) {
-  const session = new Session(profile, size, seeded(51));
+function start(size = 1, tuning) {
+  const session = new Session(profile, size, seeded(51), tuning);
   const ids = ['host'];
   for (let i = 1; i < size; i++) {
     ids.push('guest-' + i);
@@ -1864,4 +1864,113 @@ test('作弊背包：開啟配裝容量限制時，大廳超載的配置會重�
   const id = fitting.players[0].slots[1].id;
   fitting.dispatch('host', { type: 'loadLimit', on: true });
   assert.equal(fitting.players[0].slots[1].id, id);
+});
+
+test('數值表：預設值是可序列化的純資料，每次回傳獨立的拷貝', () => {
+  const first = defaultTuning();
+  assert.deepEqual(JSON.parse(JSON.stringify(first)), first);
+  first.cars.dart.hp = 1;
+  first.weapons.rivet.damage = 1;
+  const second = defaultTuning();
+  assert.equal(second.cars.dart.hp, 82);
+  assert.equal(second.weapons.rivet.damage, 14);
+  const merged = mergeTuning(second, { cars: { dart: { hp: 9 } } });
+  assert.equal(merged.cars.dart.hp, 9);
+  assert.equal(merged.cars.dart.speed, 260);
+  assert.equal(second.cars.dart.hp, 82);
+});
+
+test('數值表：開局傳入自訂數值，武器傷害與車輛血量跟著變', () => {
+  const practice = tuning => {
+    const session = new Session({ ...profile, auto: false }, 1, seeded(51), tuning);
+    const { cars } = session.lobbyBattle;
+    Object.assign(cars.find(car => car.id === 'host'), { x: 300, y: 270, angle: 0, speed: 0 });
+    Object.assign(cars.find(car => car.kind === 'dummy'), { x: 520, y: 270 });
+    session.dispatch('host', { ...neutralInput, press: 1 << 1 });
+    frames(session, 40);
+    const view = session.view('host');
+    return {
+      dummy: view.battle.cars.find(car => car.kind === 'dummy').hp,
+      host: view.battle.cars.find(car => car.id === 'host'),
+      carried: view.self.hp,
+    };
+  };
+  const base = practice();
+  assert.equal(base.dummy, 105 - 14);
+  assert.equal(base.host.maxHp, 82);
+  const custom = practice({ weapons: { rivet: { damage: 40 } }, cars: { dart: { hp: 200 } } });
+  assert.equal(custom.dummy, 105 - 40);
+  assert.equal(custom.host.maxHp, 200);
+  assert.equal(custom.host.hp, 200);
+  assert.equal(custom.carried, 200);
+
+  const session = start(1, { cars: { dart: { hp: 200 } } });
+  const battle = fight(session);
+  const car = battle.cars.find(entry => entry.team === 0);
+  const bonus = session.players[0].bonusHp;
+  assert.equal(car.maxHp, 200 + bonus);
+  assert.equal(car.hp, 200 + bonus);
+});
+
+test('數值表：自訂的敵人與 BOSS 血量套用到新戰鬥', () => {
+  const players = [{ ...new Session(profile).players[0] }];
+  const normal = new Battle(players, 1, 'battle', 0, seeded(1), { enemies: { chaser: { hp: 500 }, gunner: { hp: 500 }, dart: { hp: 500 } } });
+  assert.ok(normal.cars.filter(car => car.team === 1).every(car => car.maxHp === 500 + 2.6 && car.hp === car.maxHp));
+  const boss = new Battle(players, 15, 'boss', 0, seeded(1), { bosses: { press: { hp: 1000 } } });
+  assert.equal(boss.cars.find(car => car.team === 1).maxHp, 1000);
+  const plain = new Battle(players, 15, 'boss', 0, seeded(1));
+  assert.equal(plain.cars.find(car => car.team === 1).maxHp, 460);
+});
+
+test('數值表：執行中替換立即套用，目前血量不超過新上限', () => {
+  const session = start();
+  const battle = fight(session);
+  session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
+  const car = battle.cars.find(entry => entry.team === 0);
+  const target = battle.cars.find(entry => entry.team === 1);
+  for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 60 });
+  Object.assign(target, { x: 250, y: 270, hp: 1000, maxHp: 1000 });
+  Object.assign(car, { x: 107, y: 270, angle: 0, speed: 0 });
+  const shoot = () => {
+    const before = session.view('host').battle.cars.find(entry => entry.id === target.id).hp;
+    session.dispatch('host', { ...neutralInput, press: 1 << 1 });
+    frames(session, 20);
+    return before - session.view('host').battle.cars.find(entry => entry.id === target.id).hp;
+  };
+  assert.equal(shoot(), 14);
+  session.setTuning({ weapons: { rivet: { damage: 40 } } });
+  assert.equal(shoot(), 40);
+
+  const bonus = session.players[0].bonusHp;
+  car.hp = 82 + bonus;
+  session.players[0].hp = 82 + bonus;
+  session.setTuning({ cars: { dart: { hp: 50 } } });
+  const own = session.view('host').battle.cars.find(entry => entry.id === 'host');
+  assert.equal(own.maxHp, 50 + bonus);
+  assert.equal(own.hp, 50 + bonus);
+  assert.equal(session.players[0].hp, 50 + bonus);
+  session.setTuning({ cars: { dart: { hp: 300 } } });
+  const raised = session.view('host').battle.cars.find(entry => entry.id === 'host');
+  assert.equal(raised.maxHp, 300 + bonus);
+  assert.equal(raised.hp, 50 + bonus);
+});
+
+test('數值表：執行中替換也套用到大廳與路線圖試車場，並夾住帶進下一場的血量', () => {
+  const lobby = new Session(profile, 1, seeded(51));
+  lobby.setTuning({ cars: { dart: { hp: 40, speed: 100 } } });
+  const lobbyCar = lobby.view('host').battle.cars.find(entry => entry.id === 'host');
+  assert.equal(lobbyCar.maxHp, 40);
+  assert.equal(lobbyCar.hp, 40);
+
+  const session = start();
+  const bonus = session.players[0].bonusHp;
+  session.players[0].hp = 82 + bonus;
+  assert.equal(session.view('host').battle.cars.find(entry => entry.id === 'host').maxHp, 82 + bonus);
+  session.setTuning({ cars: { dart: { hp: 60 } } });
+  assert.equal(session.players[0].hp, 60 + bonus);
+  const practiceCar = session.view('host').battle.cars.find(entry => entry.id === 'host');
+  assert.equal(practiceCar.maxHp, 60 + bonus);
+  assert.equal(practiceCar.hp, 60 + bonus);
+  const next = fight(session);
+  assert.equal(next.cars.find(entry => entry.team === 0).maxHp, 60 + bonus);
 });

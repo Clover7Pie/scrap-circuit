@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
-  AMMO_PACK_ROUNDS, AMMO_REWARD_PACKS, BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
-  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, equipOverflow, loadOverflow, makeRoute, pick, placeOverflow, sample,
+  BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFTS,
+  MAX_WEAPON_LEVEL, STARTERS, WEAPONS, canAutoFire, canRefillWeapon, clamp, defaultTuning, equipOverflow, loadOverflow, makeRoute, mergeTuning, pick, placeOverflow, sample,
 } from './catalog.mjs';
 
 const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
@@ -14,8 +14,10 @@ const treasurePool = ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive', 'fl
 const rewardLabel = key => (GEAR[key] || WEAPONS[key])?.name || '補給彈藥';
 
 export class Session {
-  constructor(profile, capacity = 1, random = Math.random) {
+  // tuning 是數值表（可只給要改的部分）；整局與每場戰鬥的數值都從這裡讀，執行中可用 setTuning 替換。
+  constructor(profile, capacity = 1, random = Math.random, tuning = undefined) {
     this.random = random;
+    this.tuning = mergeTuning(defaultTuning(), tuning);
     this.capacity = capacity;
     this.phase = 'lobby';
     this.players = [];
@@ -30,9 +32,27 @@ export class Session {
     this.countdown = 0;
     this.refillCarry = 0;
     this.loadLimit = false;
-    this.lobbyBattle = new Battle([], 1, 'test', 0, random);
+    this.lobbyBattle = new Battle([], 1, 'test', 0, random, this.tuning);
     this.mapBattle = null;
     this.join('host', profile);
+  }
+
+  // 部分或整份替換數值表：場上的車立即套用，目前血量與彈藥不超過新上限，帶進下一場的血量也一併夾住。
+  setTuning(patch) {
+    this.tuning = mergeTuning(this.tuning, patch);
+    for (const battle of [this.lobbyBattle, this.mapBattle, this.battle]) battle?.setTuning(this.tuning);
+    for (const player of this.players) {
+      player.hp = Math.min(player.hp, this.maxHp(player));
+      for (const item of [...player.slots, ...player.bag]) {
+        const cap = item ? this.tuning.weapons[item.key].ammo : undefined;
+        if (cap !== undefined && item.ammo !== null) item.ammo = Math.min(item.ammo, cap);
+      }
+    }
+    this.touch();
+  }
+
+  maxHp(player) {
+    return this.tuning.cars[player.car].hp + player.bonusHp;
   }
 
   get active() { return this.players.filter(player => player.connected); }
@@ -47,7 +67,7 @@ export class Session {
     const members = this.active.filter(player => this.phaseFor(player) === 'map');
     if (!members.length) this.mapBattle = null;
     else if (this.mapBattle) this.mapBattle.syncTest(members);
-    else this.mapBattle = new Battle(members, 1, 'test', 0, this.random);
+    else this.mapBattle = new Battle(members, 1, 'test', 0, this.random, this.tuning);
   }
 
   phaseFor(player) {
@@ -76,7 +96,7 @@ export class Session {
     const player = {
       id, car, starter, slot, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
-      connected: true, ready: false, hp: CARS[car].hp, bonusHp: 0, gear: [], curses: [],
+      connected: true, ready: false, hp: this.tuning.cars[car].hp, bonusHp: 0, gear: [], curses: [],
       slots: Array(6).fill(null), bag: [], ammo: 0, options: [], done: false,
       intel: false, blessing: null, autoStarter: profile.auto !== false,
     };
@@ -132,8 +152,8 @@ export class Session {
   }
 
   item(key) {
-    const item = { id: ++this.serial, key, level: 1, ammo: WEAPONS[key].ammo ?? null };
-    if (canAutoFire(item)) item.auto = true;
+    const item = { id: ++this.serial, key, level: 1, ammo: this.tuning.weapons[key].ammo ?? null };
+    if (canAutoFire(item, this.tuning)) item.auto = true;
     return item;
   }
 
@@ -154,7 +174,7 @@ export class Session {
   setAutoFire(player, id, on) {
     if (typeof on !== 'boolean') return;
     const owned = [...player.slots, ...player.bag].find(item => item?.id === id);
-    if (!canAutoFire(owned)) return;
+    if (!canAutoFire(owned, this.tuning)) return;
     owned.auto = on;
     if (this.phaseFor(player) === 'battle') {
       const gun = this.battle.cars.find(car => car.id === player.id)?.guns.find(entry => entry?.id === id);
@@ -173,7 +193,7 @@ export class Session {
     this.marks = [];
     for (const player of this.players) {
       Object.assign(player, {
-        ready: false, hp: CARS[player.car].hp, bonusHp: 0, gear: [], curses: [],
+        ready: false, hp: this.tuning.cars[player.car].hp, bonusHp: 0, gear: [], curses: [],
         bag: [], ammo: 0, options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
@@ -181,7 +201,7 @@ export class Session {
       player.slots = Array(6).fill(null);
       player.slots[player.slot] = player.starterItem;
     }
-    this.lobbyBattle = new Battle(this.players, 1, 'test', 0, this.random);
+    this.lobbyBattle = new Battle(this.players, 1, 'test', 0, this.random, this.tuning);
     this.touch();
   }
 
@@ -216,7 +236,7 @@ export class Session {
       for (const player of this.active) player.options = ['repair', 'ammo', 'upgrade'];
     } else {
       this.phase = 'battle';
-      this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random);
+      this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random, this.tuning);
     }
     this.touch();
   }
@@ -241,10 +261,10 @@ export class Session {
 
   refillPractice(battle, dt) {
     this.refillCarry += dt;
-    if (this.refillCarry <= 2) return;
+    if (this.refillCarry <= this.tuning.battle.practiceRefillSeconds) return;
     this.refillCarry = 0;
     for (const car of battle.cars.filter(entry => entry.team === 0)) {
-      for (const gun of car.guns.filter(item => item?.ammo === 0)) gun.ammo = WEAPONS[gun.key].ammo;
+      for (const gun of car.guns.filter(item => item?.ammo === 0)) gun.ammo = this.tuning.weapons[gun.key].ammo;
     }
   }
 
@@ -256,8 +276,9 @@ export class Session {
       this.phase = 'reward';
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
-        const heal = 3 + (player.gear.includes('coil') ? 8 : 0);
-        player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * .18)) + heal);
+        const { postBattleHeal, postBattleMinHpFraction } = this.tuning.economy;
+        const heal = postBattleHeal + (player.gear.includes('coil') ? 8 : 0);
+        player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * postBattleMinHpFraction)) + heal);
         player.slots.forEach((item, index) => { if (item) item.ammo = car.guns[index].ammo; });
         player.done = false;
         player.options = this.rollReward(this.current.type === 'elite');
@@ -284,16 +305,17 @@ export class Session {
   }
 
   supply(player) {
-    for (let index = 0; index < AMMO_REWARD_PACKS; index++) {
-      player.ammo += AMMO_PACK_ROUNDS;
+    const { ammoPackRounds, ammoRewardPacks } = this.tuning.economy;
+    for (let index = 0; index < ammoRewardPacks; index++) {
+      player.ammo += ammoPackRounds;
     }
   }
 
   // 通用彈藥合成單一總量：補給量取總量與武器缺口的較小值，用完歸零。
   useAmmo(player, weaponId) {
     const weapon = [...player.slots, ...player.bag].find(item => item?.id === weaponId);
-    if (!player.ammo || !canRefillWeapon(weapon)) return;
-    const rounds = Math.min(player.ammo, WEAPONS[weapon.key].ammo - weapon.ammo);
+    if (!player.ammo || !canRefillWeapon(weapon, this.tuning)) return;
+    const rounds = Math.min(player.ammo, this.tuning.weapons[weapon.key].ammo - weapon.ammo);
     weapon.ammo += rounds;
     player.ammo -= rounds;
     this.touch();
@@ -356,12 +378,12 @@ export class Session {
   campAction(player, action, slot) {
     if (player.done || !player.options.includes(action)) return;
     if (action === 'repair') {
-      const max = CARS[player.car].hp + player.bonusHp;
-      player.hp = Math.min(max, player.hp + Math.ceil(max * .4));
+      const max = this.maxHp(player);
+      player.hp = Math.min(max, player.hp + Math.ceil(max * this.tuning.economy.campRepairFraction));
     }
     if (action === 'ammo') {
       for (const item of [...player.slots.filter(Boolean), ...player.bag]) {
-        if (WEAPONS[item.key].ammo) item.ammo = WEAPONS[item.key].ammo;
+        if (this.tuning.weapons[item.key].ammo) item.ammo = this.tuning.weapons[item.key].ammo;
       }
       this.supply(player);
     }
@@ -378,7 +400,7 @@ export class Session {
     const equippedIndex = player.slots.findIndex(item => item?.id === id);
     const item = bagIndex >= 0 ? player.bag[bagIndex] : player.slots[equippedIndex];
     if (!item) return;
-    if (this.loadLimit && equipOverflow(player.car, player.slots, player.bag, id, slot)) return;
+    if (this.loadLimit && equipOverflow(player.car, player.slots, player.bag, id, slot, this.tuning)) return;
     if (bagIndex >= 0) {
       player.bag.splice(bagIndex, 1);
       if (player.slots[slot]) player.bag.push(player.slots[slot]);
@@ -395,7 +417,7 @@ export class Session {
     if (message.type === 'cheatEquip') {
       const { key, slot } = message;
       if (!Object.hasOwn(WEAPONS, key) || !isSlot(slot)) return;
-      if (this.loadLimit && placeOverflow(player.car, player.slots, key, slot)) return;
+      if (this.loadLimit && placeOverflow(player.car, player.slots, key, slot, this.tuning)) return;
       const item = this.item(key);
       item.level = Number.isInteger(message.level) ? clamp(message.level, 1, MAX_WEAPON_LEVEL) : 1;
       if (player.slots[slot] && phase === 'map') player.bag.push(player.slots[slot]);
@@ -418,7 +440,7 @@ export class Session {
         if (index < 0) return;
         player.gear.splice(index, 1);
         player.bonusHp -= health;
-        player.hp = Math.max(1, Math.min(player.hp - health, CARS[player.car].hp + player.bonusHp));
+        player.hp = Math.max(1, Math.min(player.hp - health, this.maxHp(player)));
       }
     } else return;
     if (phase === 'lobby') this.lobbyBattle.syncTest(this.players);
@@ -519,7 +541,7 @@ export class Session {
           player.slots.fill(null);
           player.slots[player.slot] = player.starterItem;
         }
-        player.hp = CARS[player.car].hp + player.bonusHp;
+        player.hp = this.maxHp(player);
         this.lobbyBattle.syncTest(this.players);
         this.touch();
       }
@@ -528,7 +550,7 @@ export class Session {
         // 作弊背包可能放出超載的配置；開啟限制時，超載的玩家重設為只剩起始武器。
         if (message.on) {
           for (const entry of this.players) {
-            if (!loadOverflow(entry.car, entry.slots)) continue;
+            if (!loadOverflow(entry.car, entry.slots, this.tuning)) continue;
             entry.slots.fill(null);
             entry.slots[entry.slot] = entry.starterItem;
           }
