@@ -195,6 +195,8 @@ h3 { font-size: .94rem; }
 .battle-hud { display: flex; flex-wrap: wrap; gap: .38rem; align-items: stretch; padding: .52rem; border-top: 1px solid var(--line); }
 .battle-panel .arena { max-height: min(56vh, 540px); object-fit: contain; }
 .battle-hud .slot-cell { flex: 1; min-width: 63px; }
+.battery { flex-basis: 100%; display: flex; align-items: center; gap: .5rem; color: var(--mute); font-size: .72rem; }
+.battery meter { flex: 1; height: .7rem; }
 .battle-hud .slot { background: #202621; border: 1px solid var(--line); }
 .countdown { pointer-events: none; display: grid; place-items: center; position: absolute; inset: 0; background: #12191366; }
 .countdown strong { font: 800 clamp(3rem, 11vw, 7.5rem) var(--mono); color: #e4efac; text-shadow: 0 4px 20px #161a0b; }

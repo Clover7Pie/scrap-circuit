@@ -1,5 +1,5 @@
 """Generate the original-art sprites the game uses: the nine cars (32 directions x 6 colours), the main cannons and
-tank turrets that sit on them, the bullet, the shell and the explosions.
+tank turrets that sit on them, the bullet, the shell, the beams, the melee weapons and the explosions.
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
@@ -20,6 +20,8 @@ Outputs, all in <out> (the one folder to replace when swapping art):
   <weapon>.png  one sheet per main cannon, 32 columns; tank turrets (T) have 6 rows because they take the car's palette
   vulcan.png    the bullet of the 30mm cannon, the 20mm chain gun and the shotgun (the guide's pictures are identical)
   shell.png     the shell of the 88 - 155mm cannons (identical too), pointing up
+  <weapon>Shot.png  what each beam or melee weapon puts on the field, as the guide pictures it (the pile points down,
+                everything else up; the three wave guns share one ball)
   blast<level><air|ground>.png  the largest frame of each explosion; levels 2 and 3 share their animation
   index.mjs     sheet sizes and each direction's drawing offset; the game reads only this
 
@@ -44,7 +46,12 @@ BULLET_BACKGROUND = (86, 110, 80)
 VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10, 'mbt': 3, 'hover': 6, 'mcannon': 5, 'tkreis': 8}
 # 主砲代號 -> 原作的主砲零件編號。45 起是戰車砲塔（T），顏色跟著車身。
 CANNONS = {'ap88': 30, 'he88': 31, 'ap105': 35, 'he105': 36, 'ap125': 40, 'he125': 41,
-           'apt120': 45, 'het120': 46, 'apt140': 47, 'het155': 48}
+           'apt120': 45, 'het120': 46, 'apt140': 47, 'het155': 48,
+           'neutron': 34, 'waveMid': 39, 'waveLarge': 44, 'waveT': 51}
+# 光束與近戰武器放到場上的圖：遊戲的武器代號 -> 攻略圖的零件編號。
+SHOTS = {'pilebunker': 1, 'laserSpear': 12, 'buzzsaw': 13, 'laserVulcan': 14, 'triLaser': 15, 'particleGun': 16,
+         'waveSmall': 24, 'plasma': 25, 'tractor': 26, 'changeLaser': 27, 'laserBlade': 28, 'neutron': 34,
+         'waveMid': 39, 'waveLarge': 44, 'waveT': 51}
 
 
 def centred(image):
@@ -155,7 +162,7 @@ def main():
         entries += sheet_entry(name, cell_w, cell_h, len(palettes), offsets[0])
         print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
 
-    pictures = {'vulcan': 'wpn_2', 'shell': 'wpn_30'}
+    pictures = {'vulcan': 'wpn_2', 'shell': 'wpn_30', **{f'{key}Shot': f'wpn_{part}' for key, part in SHOTS.items()}}
     for level in range(3):
         for kind in ('air', 'ground'):
             pictures[f'blast{level}{kind}'] = f'expl_{level}_{kind}'
@@ -166,7 +173,7 @@ def main():
         print(name, image.size)
 
     lines = [
-        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、爆炸。',
+        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、爆炸。',
         '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：',
         '// 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。',
         'export const SPRITES = {',

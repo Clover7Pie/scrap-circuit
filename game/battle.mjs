@@ -1,6 +1,6 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -43,10 +43,18 @@ export class Battle {
         const side = this.touchSide(car, attack.x, attack.y, radius);
         return side !== null && this.strike(car, attack, side, attack);
       },
+      touch: (car, x, y, radius) => this.touchSide(car, x, y, radius),
+      strike: (car, attack, side, from) => this.strike(car, attack, side, from),
+      pull: (car, anchor, radius, force) => this.pull(car, anchor, radius, force),
+      // 打倒的車（含重置過的靶車）身上沒有待處理的受擊，不套減速。
+      slow: (car, shot) => { if (car.hp > 0 && car.pending) car.slow = shot.slowSteps + Math.floor(this.random() * (shot.slowRandom + 1)); },
+      swap: (ownerId, victim, steps) => this.startSwap(ownerId, victim, steps),
       nextId: () => ++this.sequence,
       addEffect: effect => this.effects.push(effect),
     });
     this.contacts = new Set();
+    // 換位雷射打中、還在停頓中的對調。
+    this.swaps = [];
     this.result = null;
     this.started = type === 'test' ? 0 : this.tuning.battle.startDelay;
     for (const player of players) this.addPlayer(player);
@@ -82,6 +90,7 @@ export class Battle {
         if (ammo !== undefined && gun.ammo !== null) gun.ammo = Math.min(gun.ammo, ammo);
       }
       car.hp = Math.min(car.hp, car.maxHp);
+      car.battery = Math.min(car.battery, this.tuning.battle.batteryMax);
     }
     for (const car of this.cars) this.unstick(car);
   }
@@ -116,6 +125,7 @@ export class Battle {
       id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
       input: { ...STOP }, guns, turret: 0, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
+      battery: this.tuning.battle.batteryStart, slow: 0,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
     this.applyCarStats(car);
@@ -263,6 +273,8 @@ export class Battle {
       this.started -= STEP;
       return;
     }
+    this.#equipment.begin();
+    this.finishSwaps();
     const alive = this.cars.filter(car => car.hp > 0 && !car.removed);
     const players = alive.filter(car => car.team === 0);
     for (const car of this.cars) {
@@ -302,12 +314,57 @@ export class Battle {
         car.pending = null;
       }
     }
+    this.recharge(car);
     if (car.knock) this.knockback(car);
     else if (car.rule === 'fixed') this.easeHome(car);
     if (car.team === 1) this.think(car, players);
     this.drive(car, car.input);
     this.#equipment.aimAndFire(car, this.cars, this.tuning);
     car.input.press = 0;
+  }
+
+  // 電池每步充 charge ×（基準速度 − 目前速度）÷ 基準速度，整數運算；到基準速度時不充。
+  recharge(car) {
+    const share = Math.floor(clamp((car.refSpeed - Math.abs(car.speed)) * 256 / car.refSpeed, 0, 256));
+    car.battery = Math.min(this.tuning.battle.batteryMax, car.battery + Math.floor(this.tuning.cars[car.kind].charge * share / 256));
+  }
+
+  // 牽引光束：碰撞圓在吸引點 radius 內的車，往吸引點拉一步（越重拉得越少，不會拉過頭；停頓中拉不動）。
+  pull(car, anchor, radius, force) {
+    if (car.hitStop > 0 || car.frozen || !this.circlesOf(car).some(circle => distance(circle, anchor) <= radius)) return;
+    const length = distance(car, anchor);
+    if (length < 1e-6) return;
+    const move = Math.min(length, force * Math.max(64, 512 - car.weight) / 256, 14) / length;
+    const x = car.x + (anchor.x - car.x) * move;
+    const y = car.y + (anchor.y - car.y) * move;
+    if (!this.blocked(x, car.y, car.radius)) car.x = x;
+    if (!this.blocked(car.x, y, car.radius)) car.y = y;
+  }
+
+  // 換位雷射打中：兩車停頓 steps 步後互換位置。停頓或無敵中的車打不到。
+  startSwap(ownerId, victim, steps) {
+    if (this.immune(victim)) return false;
+    const owner = this.cars.find(car => car.id === ownerId && car.hp > 0 && !car.removed);
+    if (!owner) return true;
+    for (const car of [owner, victim]) {
+      car.hitStop = Math.max(car.hitStop, steps);
+      car.pending ??= { invuln: 0, knockSteps: 0, force: 0, dx: 0, dy: 0 };
+    }
+    this.swaps.push({ ids: [owner.id, victim.id], left: steps });
+    return true;
+  }
+
+  finishSwaps() {
+    for (const swap of this.swaps) {
+      if (--swap.left > 0) continue;
+      const [a, b] = swap.ids.map(id => this.cars.find(car => car.id === id && car.hp > 0 && !car.removed));
+      if (!a || !b) continue;
+      [a.x, b.x, a.y, b.y] = [b.x, a.x, b.y, a.y];
+      // 換到的位置對比較大的車來說可能卡牆。
+      this.unstick(a);
+      this.unstick(b);
+    }
+    this.swaps = this.swaps.filter(swap => swap.left > 0);
   }
 
   // 擊退是另外加上去的推力，不改變車自己的速度：每步推 力 ÷ 256 × 重量倍率 × 速度倍率 點，方向是攻擊點 → 自己。
@@ -339,7 +396,7 @@ export class Battle {
   resetDummy(car) {
     car.hp = car.maxHp;
     car.speed = 0;
-    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
+    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, battery: this.tuning.battle.batteryStart });
     const { x, y } = car.home ?? this.arena.spawn;
     Object.assign(car, { x, y, angle: car.team === 1 ? Math.PI : 0 });
     car.moveAngle = car.angle;
@@ -360,18 +417,33 @@ export class Battle {
       car.shield = rules.reviveShield;
       car.revive = 0;
       // 救起來是靜止的：留著倒下前的速度的話，壓路機一復活就會撞傷旁邊救它的人。
-      Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null });
+      Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0 });
       this.effects.push({ kind: 'ring', x: car.x, y: car.y, size: 68, life: .65, color: '#baf18c' });
     }
   }
 
   // 行駛方式依車種（CARS 的 move）：先各自算出這一步的車頭、速度與行進方向，再一起往前走。
   drive(car, input) {
-    const profile = this.tuning.cars[car.kind];
+    let profile = this.tuning.cars[car.kind];
     const { move } = CARS[car.kind];
+    const { maxSpeed } = car;
+    const slowed = car.slow > 0;
+    // 被電漿火球打中：極速打折，超過的部分很快掉下來。
+    if (slowed) {
+      car.slow--;
+      const { slowFactor } = this.tuning.weapons.plasma;
+      car.maxSpeed = maxSpeed * slowFactor;
+      profile = { ...profile, reverseSpeed: profile.reverseSpeed * slowFactor };
+    }
     if (move === 'omni') this.driveOmni(car, input, profile);
     else if (move) this.driveSkid(car, input, profile, move);
     else this.driveWheels(car, input, profile);
+    if (slowed) {
+      const cap = car.speed < 0 ? profile.reverseSpeed ?? car.maxSpeed : car.maxSpeed;
+      const excess = Math.abs(car.speed) - cap;
+      if (excess > 0) car.speed = Math.sign(car.speed) * (cap + Math.max(0, excess - Math.max(excess / 8, profile.coast * 256 / car.weight)));
+      car.maxSpeed = maxSpeed;
+    }
     this.roll(car, profile.grip?.wall);
   }
 
@@ -506,9 +578,17 @@ export class Battle {
     const ready = car.attack <= 0 && range <= rules.fireRange && this.clearSegment(car, target);
     // 戰車砲塔自己瞄準，只看砲塔有沒有對準；它只給「新按下」不給「按住」，按住會讓砲塔停住。
     const turretAimed = Math.abs(angleDelta(toTarget, car.angle + car.turret)) <= rules.turretFireAngle * DEG;
-    const slots = pick => car.guns.reduce((mask, gun, index) => gun && pick(gun) ? mask | 1 << index : mask, 0);
+    // 近戰與牽引光束只在搆得到時才用，不在遠處白白耗電、耗彈。
+    const reaches = ({ key }) => {
+      const spec = this.tuning.weapons[key];
+      if (spec.form === 'melee' || spec.form === 'stab') return range <= spec.reach + spec.shotRadius + target.radius;
+      return spec.form !== 'tractor' || range <= spec.anchor + spec.pullRadius;
+    };
+    const slots = pick => car.guns.reduce((mask, gun, index) => gun && usableWeapon(gun) && pick(gun) && reaches(gun) ? mask | 1 << index : mask, 0);
     if (ready && aligned) input.fire = slots(gun => gun.mount !== 'rear' && !WEAPONS[gun.key].turret);
-    input.press = input.fire | (ready && turretAimed ? slots(gun => WEAPONS[gun.key].turret) : 0);
+    // 有 tapAhead 的武器（雷射機槍）按新按下算會變成連點，比按住快；電腦只按住。
+    input.press = input.fire & ~slots(gun => this.tuning.weapons[gun.key].tapAhead) |
+      (ready && turretAimed ? slots(gun => WEAPONS[gun.key].turret) : 0);
     if (car.role === 'turret') {
       car.angle += clamp(angleDelta(toTarget, car.angle), -3 * DEG, 3 * DEG);
       return;
@@ -676,9 +756,10 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, guns })),
+      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, battery, slow, guns }) =>
+        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, guns })),
       shots: this.#equipment.viewShots(),
+      beams: this.#equipment.viewBeams(),
       effects: this.effects,
     };
   }

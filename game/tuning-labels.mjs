@@ -17,7 +17,7 @@ const CAR_FIELDS = {
   'steer.throttle': '前進時的轉向與抓地倍率', 'steer.reverse': '倒車時的轉向與抓地倍率', 'steer.minSpeed': '最低可轉向速度',
   'grip.base': '抓地力（每步追車頭幾度）', 'grip.lossSpeed': '開始打滑的速度', 'grip.lossStep': '每超過多少速度抓地少 1 度',
   'grip.wall': '撞牆時行進方向轉回幾度',
-  refSpeed: '撞擊與擊退的基準速度', ramPower: '衝撞力',
+  refSpeed: '撞擊與擊退的基準速度', ramPower: '衝撞力', charge: '電池每步充電量（靜止時）',
   // 車身本身是武器的車（壓路機）才有。
   'body.lowSpeed': '車身傷人的最低速度', 'body.lowDamage': '車身攻擊力（第一段）',
   'body.highSpeed': '車身第二段的速度', 'body.highDamage': '車身攻擊力（第二段）',
@@ -32,6 +32,10 @@ const WEAPON_FIELDS = {
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
   burst: '連發數', burstInterval: '連發之間隔幾步', pellets: '一次射幾顆', spread: '左右散開幾度', muzzle: '砲口在車前的距離（原作單位）',
   blast: '爆炸等級（small／medium／large／huge）', blastSteps: '爆風有效步數（蓋掉爆炸等級的值）',
+  form: '武器形式', cost: '每次發射耗電', drain: '伸出時每步耗電', tapAhead: '連點可提早幾步', pierce: '貫穿（true＝穿過車輛）', single: '場上只能有一發',
+  reach: '伸出長度', gap: '左右兩片離車身中心的距離', extendSteps: '伸到底要幾步', anchor: '吸引點在車前的距離', pullRadius: '吸引範圍半徑', pullForce: '吸引力',
+  emptyCooldown: '沒電收起後要等幾步', decay: '每步速度倍率', minSpeed: '最低彈速', life: '存在步數',
+  slowSteps: '減速持續步數', slowRandom: '減速步數的亂數上限', slowFactor: '減速時的極速倍率', turn: '追蹤時每步最多轉幾度', stopSteps: '換位前停住幾步',
 };
 
 // blasts.<等級>.<這裡的鍵>
@@ -47,6 +51,7 @@ const OTHER_FIELDS = {
   'battle.turretTurn': '戰車砲塔每步轉幾度', 'battle.turretReturn': '沒有敵人時砲塔每步轉回幾度',
   'enemy.keepDistance': '超過這距離就靠近', 'enemy.fireRange': '最遠開火距離', 'enemy.firstShot': '開場首次開火延遲（秒）',
   'enemy.turnSlowAngle': '要轉超過幾度時放慢', 'enemy.turnSlowThrottle': '大角度轉向時的油門',
+  'battle.batteryStart': '開場電量', 'battle.batteryMax': '電池上限',
   'battle.startDelay': '開戰前等待（秒）', 'battle.shieldDamageFactor': '護罩中受傷倍率', 'battle.reviveRadius': '救援距離',
   'battle.reviveSeconds': '救援所需時間（秒）', 'battle.reviveHpFraction': '救起後血量比例', 'battle.reviveShield': '救起後護罩時間（秒）',
   'battle.wallSlowdown': '撞牆後保留的速度比例', 'battle.ramStopDivisor': '撞車停頓除數（越大停越短）',

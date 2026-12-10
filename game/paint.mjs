@@ -163,20 +163,50 @@ function drawTeammateArrows(context, battle, self, view, canvas) {
   }
 }
 
-// 主砲打出砲彈（圖朝上，轉到飛行方向），機槍與霰彈打出子彈。
+// 三種波導砲共用同一張圖，大的照原作的大小係數放大。
+const SHOT_SCALE = { waveMid: 1.75, waveLarge: 3, waveT: 3 };
+
+// 光束用自己的圖，主砲打出砲彈（圖都朝上，轉到飛行方向），機槍與霰彈打出子彈。
 function drawShot(context, shot) {
-  const shell = Boolean(SPRITES[shot.key]?.cell);
-  const name = shell ? 'shell' : 'vulcan';
+  const own = `${shot.key}Shot`;
+  const name = SPRITES[own] ? own : SPRITES[shot.key]?.cell ? 'shell' : 'vulcan';
   const image = sprite(name);
   if (!image) return circle(context, shot.x, shot.y, 3, shot.color);
-  const zoom = shell ? OBJECT_ZOOM : 1;
+  const bullet = name === 'vulcan';
+  const zoom = bullet ? 1 : OBJECT_ZOOM * (SHOT_SCALE[shot.key] ?? 1);
   const width = SPRITES[name].width * zoom;
   const height = SPRITES[name].height * zoom;
   context.save();
   context.globalAlpha = shot.drop ? .55 : 1;
   context.translate(shot.x, shot.y);
-  if (shell) context.rotate(shot.angle + Math.PI / 2);
+  if (!bullet) context.rotate(shot.angle + Math.PI / 2);
   context.drawImage(image, -width / 2, -height / 2, width, height);
+  context.restore();
+}
+
+// 伸在車外的近戰光束與牽引光束：圖從車身拉長到 length；電鋸是左右各一片鋸盤接在臂端。
+// 打樁槍的圖尖端朝下（upright 是 false），其他朝上。
+function drawReach(context, key, { x, y, angle, length, color }, upright = true) {
+  const name = `${key}Shot`;
+  const image = sprite(name);
+  const disc = key === 'buzzsaw';
+  context.save();
+  context.translate(x, y);
+  context.rotate(angle + (upright ? Math.PI / 2 : -Math.PI / 2));
+  const toward = upright ? -1 : 1;
+  if (!image || disc) {
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.lineTo(0, toward * length);
+    context.strokeStyle = color;
+    context.lineWidth = 3;
+    context.stroke();
+  }
+  if (image) {
+    const width = SPRITES[name].width * OBJECT_ZOOM;
+    const height = disc ? SPRITES[name].height * OBJECT_ZOOM : length;
+    context.drawImage(image, -width / 2, disc ? -length - height / 2 : upright ? -length : 0, width, height);
+  }
   context.restore();
 }
 
@@ -199,6 +229,8 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
   context.save();
   context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
   drawBackground(context, arenaById(battle.arena));
+  // 畫在車的下面，看起來是從車身伸出去的。
+  for (const beam of battle.beams ?? []) drawReach(context, beam.kind, beam);
   for (const car of battle.cars) {
     if (car.team === 1 && car.hp > 0) {
       context.lineWidth = 2;
@@ -234,6 +266,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     context.globalAlpha = clamp(effect.life * 4, 0, 1);
     context.lineWidth = 2;
     if (effect.kind === 'blast') drawBlast(context, effect);
+    else if (effect.kind === 'stab') drawReach(context, effect.key, effect, false);
     else circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
     context.restore();
   }

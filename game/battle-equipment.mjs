@@ -7,11 +7,17 @@ const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), M
 
 export class BattleEquipment {
   shots = [];
+  // 這一步伸著的近戰光束與牽引光束，只給畫面用。
+  #beams = [];
   #blasts = [];
   #world;
 
   constructor(world) {
     this.#world = world;
+  }
+
+  begin() {
+    this.#beams = [];
   }
 
   aimAndFire(car, cars, tuning) {
@@ -24,11 +30,89 @@ export class BattleEquipment {
       const spec = tuning.weapons[gun.key];
       const bit = 1 << index;
       const auto = gun.auto === true && canAutoFire(gun, tuning);
-      const triggered = (input.press & bit) || (spec.mode === 'auto' && (input.fire & bit)) || auto;
-      if (triggered && gun.cd === 0 && (auto || gun.ammo !== 0)) this.#fire(car, gun, spec, index, tuning);
+      const held = Boolean(input.fire & bit) || auto;
+      if (spec.form === 'melee') return this.#melee(car, cars, gun, spec, held, auto, tuning);
+      if (spec.form === 'tractor') return this.#tractor(car, cars, gun, spec, held, auto, tuning);
+      // 新按下可以比按住提早 tapAhead 步。
+      const triggered = ((input.press & bit) && gun.cd <= (spec.tapAhead ?? 0)) ||
+        (gun.cd === 0 && (auto || (spec.mode === 'auto' && (input.fire & bit))));
+      // 自己上一發還在場上就打不出下一發（電漿火球、換位雷射）。
+      const waiting = spec.single && this.shots.some(shot => shot.owner === car.id && shot.slot === index);
+      if (triggered && !waiting && (auto || (gun.ammo !== 0 && this.#powered(car, spec.cost)))) this.#fire(car, cars, gun, spec, index, tuning);
       // 連發打到一半停手超過一組的冷卻時間，下次重新從第一發算起。
       else if (gun.fired && gun.cd === 0 && !(input.fire & bit) && ++gun.idle >= spec.cooldown) gun.fired = 0;
     });
+  }
+
+  #powered(car, cost) {
+    return !cost || car.battery >= cost;
+  }
+
+  // 近戰光束：按住且有電時伸出，每步耗電並打一次（停頓與無敵期間打不到）；收起後要等 cooldown 步。
+  #melee(car, cars, gun, spec, held, auto, tuning) {
+    if (!held || gun.cd > 0 || !(auto || this.#powered(car, spec.drain))) {
+      if (gun.active) Object.assign(gun, { active: false, cd: spec.cooldown });
+      return;
+    }
+    gun.active = true;
+    if (!auto) car.battery -= spec.drain;
+    for (const { x, y, angle } of this.#strikeLines(car, gun, spec)) {
+      this.#beams.push({ kind: gun.key, x, y, angle, length: spec.reach, color: spec.color });
+    }
+    this.#strikeAhead(car, cars, gun, spec, tuning);
+  }
+
+  // 近戰的打擊線：從車身中心往掛載方向；有 gap 的（電鋸）左右各一條。
+  #strikeLines(car, gun, spec) {
+    const angle = car.angle + (gun.mount === 'rear' ? Math.PI : 0);
+    return (spec.gap ? [-spec.gap, spec.gap] : [0])
+      .map(side => ({ x: car.x - Math.sin(angle) * side, y: car.y + Math.cos(angle) * side, angle }));
+  }
+
+  // 打擊線上碰得到的每一台車打一次；牆後面打不到。
+  #strikeAhead(car, cars, gun, spec, tuning) {
+    const attack = { ...spec, damage: weaponStats(gun, car, tuning).damage };
+    // 偏到車身旁邊的鋸片，和車身之間隔著牆就打不出去。
+    const lines = this.#strikeLines(car, gun, spec).filter(line => !this.#wallBetween(car, line));
+    for (const other of cars) {
+      if (other === car || other.hp <= 0 || other.removed) continue;
+      let side = null;
+      for (const line of lines) {
+        for (let reach = SHOT_PITCH * 10; ; reach += SHOT_PITCH) {
+          const at = Math.min(reach, spec.reach);
+          const x = line.x + Math.cos(line.angle) * at;
+          const y = line.y + Math.sin(line.angle) * at;
+          if (this.#world.blocked(x, y)) break;
+          const touched = this.#world.touch(other, x, y, spec.shotRadius);
+          if (touched === 'rear') side = 'rear';
+          else side ??= touched;
+          if (at === spec.reach) break;
+        }
+      }
+      if (side) this.#world.strike(other, attack, side, car);
+    }
+  }
+
+  // 牽引光束：伸到底後，車頭前方 anchor 點處把附近的車（隊友也算）吸過去。
+  #tractor(car, cars, gun, spec, held, auto, tuning) {
+    if (!held || gun.cd > 0 || !(auto || this.#powered(car, spec.drain))) {
+      if (gun.held) Object.assign(gun, { held: 0, cd: this.#powered(car, spec.drain) ? spec.cooldown : spec.emptyCooldown });
+      return;
+    }
+    gun.held = (gun.held ?? 0) + 1;
+    if (!auto) car.battery -= spec.drain;
+    const angle = car.angle + (gun.mount === 'rear' ? Math.PI : 0);
+    const anchor = { x: car.x + Math.cos(angle) * spec.anchor, y: car.y + Math.sin(angle) * spec.anchor };
+    this.#beams.push({ kind: gun.key, x: car.x, y: car.y, angle, length: spec.anchor * Math.min(1, gun.held / spec.extendSteps), color: spec.color });
+    if (gun.held <= spec.extendSteps) return;
+    for (const other of cars) {
+      if (other === car || other.hp <= 0 || other.removed) continue;
+      this.#world.pull(other, anchor, spec.pullRadius, spec.pullForce);
+    }
+  }
+
+  viewBeams() {
+    return this.#beams;
   }
 
   advance(cars, tuning) {
@@ -54,7 +138,7 @@ export class BattleEquipment {
     car.turret = angleDelta(car.turret + clamp(angleDelta(wanted, car.turret), -rate, rate), 0);
   }
 
-  #fire(car, gun, spec, index, tuning) {
+  #fire(car, cars, gun, spec, index, tuning) {
     const angle = car.angle + (gun.mount === 'rear' ? Math.PI : 0) + (WEAPONS[gun.key].turret ? car.turret : 0);
     // 主砲的砲口在車前方，距離隨車身大小；其他武器在固定的距離，依槽位左右錯開。
     const { size, scale } = tuning.cars[car.kind].hit;
@@ -70,16 +154,27 @@ export class BattleEquipment {
       if (gun.fired < spec.burst) gun.cd = spec.burstInterval;
       else gun.fired = 0;
     }
+    if (spec.cost && gun.auto !== true) car.battery -= spec.cost;
+    // 打樁槍沒有彈體：當場往前刺一下。
+    if (spec.form === 'stab') {
+      if (gun.ammo != null && gun.auto !== true) gun.ammo--;
+      this.#strikeAhead(car, cars, gun, spec, tuning);
+      for (const line of this.#strikeLines(car, gun, spec)) {
+        this.#world.addEffect({ kind: 'stab', key: gun.key, ...line, length: spec.reach, size: 12, life: .15, color: spec.color });
+      }
+      return;
+    }
     // 車身和砲口之間隔著牆時打在牆上。車輛的命中判定從砲口開始。
     const wall = this.#wallBetween(car, { x, y });
     // 自動發射與電腦車（ammo: null）彈藥無限；霰彈一顆耗 1 彈，剩不到一整組就射剩下的。
-    const spends = gun.ammo !== null && gun.auto !== true;
+    const spends = gun.ammo != null && gun.auto !== true;
     const pellets = Math.min(spec.pellets ?? 1, spends ? gun.ammo : Infinity);
     if (spends) gun.ammo -= pellets;
     for (let pellet = 0; pellet < pellets; pellet++) {
       // 第一顆正前，之後左、右各偏 spread 度。
       const turned = angle + (pellet ? (pellet % 2 ? -1 : 1) * Math.ceil(pellet / 2) * spec.spread * DEG : 0);
-      const shot = { ...spec, id: this.#world.nextId(), owner: car.id, team: car.team, key: gun.key, x, y, angle: turned, damage, pitch: spec.speed / 60, flown: 0 };
+      // marks 記下貫穿光束打過誰、打的哪一面。
+      const shot = { ...spec, id: this.#world.nextId(), owner: car.id, team: car.team, key: gun.key, slot: index, x, y, angle: turned, damage, pitch: spec.speed / 60, flown: 0, marks: {} };
       if (wall) this.#explode({ ...shot, ...wall }, false, tuning);
       else this.shots.push(shot);
     }
@@ -100,6 +195,7 @@ export class BattleEquipment {
   // 子彈逐段檢查牆壁和車輛，射手本人除外。停頓或無敵中的車會讓子彈穿過。
   #advanceShots(cars, tuning) {
     for (const shot of this.shots) {
+      if (shot.form === 'swap') this.#home(shot, cars);
       let travel = Math.min(shot.pitch, shot.range - shot.flown);
       shot.flown += travel;
       while (travel > 0) {
@@ -110,14 +206,59 @@ export class BattleEquipment {
         if (this.#world.blocked(shot.x, shot.y)) { this.#explode(shot, false, tuning); shot.range = 0; break; }
         const struck = cars.some(car => {
           if (car.id === shot.owner || car.hp <= 0 || car.removed) return false;
-          return this.#world.hit(car, shot, shot.shotRadius);
+          return this.#strikeWith(shot, car);
         });
         if (struck) { this.#explode(shot, true, tuning); shot.range = 0; break; }
       }
       // 飛到射程盡頭就是落地，高爆彈照樣爆炸。
       if (shot.range && shot.flown >= shot.range) this.#explode(shot, false, tuning);
+      // 電漿火球：移動後減速到最低速，時間到就消失。
+      if (shot.form === 'plasma') {
+        shot.pitch = Math.max(shot.minSpeed / 60, shot.pitch * shot.decay);
+        if (--shot.life <= 0) shot.range = 0;
+      }
     }
     this.shots = this.shots.filter(shot => shot.flown < shot.range);
+  }
+
+  // 彈體碰車：回傳 true 表示這一發到此為止。
+  #strikeWith(shot, car) {
+    if (shot.pierce) {
+      this.#pierce(shot, car);
+      return false;
+    }
+    if (shot.form === 'swap') {
+      return this.#world.touch(car, shot.x, shot.y, shot.shotRadius) !== null && this.#world.swap(shot.owner, car, shot.stopSteps);
+    }
+    const hit = this.#world.hit(car, shot, shot.shotRadius);
+    if (hit && shot.form === 'plasma') this.#world.slow(car, shot);
+    return hit;
+  }
+
+  // 貫穿光束對每台車最多打兩次：進去時打碰到的那一面，飛過車身中心後再打另一面（原作量到的是正背面各一次）。
+  #pierce(shot, car) {
+    const mark = shot.marks[car.id];
+    if (mark === 'done') return;
+    const side = this.#world.touch(car, shot.x, shot.y, shot.shotRadius);
+    if (!side) return;
+    if (!mark) {
+      if (this.#world.strike(car, shot, side, shot)) shot.marks[car.id] = side;
+      return;
+    }
+    const [ux, uy] = [Math.cos(shot.angle), Math.sin(shot.angle)];
+    if ((shot.x - car.x) * ux + (shot.y - car.y) * uy <= 0) return;
+    // 穿出時的擊退照樣往光束飛的方向。
+    const from = { x: car.x - ux, y: car.y - uy };
+    if (this.#world.strike(car, shot, mark === 'front' ? 'rear' : 'front', from)) shot.marks[car.id] = 'done';
+  }
+
+  // 追著最近的敵車轉，每步最多 turn 度。
+  #home(shot, cars) {
+    const enemies = cars.filter(car => car.team !== shot.team && car.hp > 0 && !car.removed);
+    if (!enemies.length) return;
+    const target = enemies.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest);
+    const rate = shot.turn * DEG;
+    shot.angle += clamp(angleDelta(Math.atan2(target.y - shot.y, target.x - shot.x), shot.angle), -rate, rate);
   }
 
   // 引爆時讀取當下的爆風數值。直擊的持續步數優先沿用彈體在發射時記下的數值。

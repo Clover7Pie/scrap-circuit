@@ -669,7 +669,8 @@ test('大廳的裝備格有自動開火開關，並反映目前的偏好', () =>
   session.dispatch('host', { type: 'profile', profile: { ...profile, auto: false } });
   const html = lobby(session.view('host'), '', ui);
   assert.equal(autoToggle(html, id), 'false');
-  assert.equal(html.match(/data-act="auto-fire"/g).length, 1);
+  // 越野車能用的是火神砲與電鋸。
+  assert.equal(html.match(/data-act="auto-fire"/g).length, 2);
   assert.doesNotMatch(html.match(/<button[^>]*data-act="auto-fire"[^>]*>/)[0], /disabled/);
 });
 
@@ -1492,7 +1493,8 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
   const own = battle.cars.find(car => car.team === 0);
   const [enemy] = battle.cars.filter(car => car.team === 1);
   asBuggy(battle, enemy); // 車種是隨機的，固定成越野車
-  own.guns[1].auto = false;
+  // 全部關掉自動開火：玩家完全不還手（自動的電鋸會把靠近的敵人鋸掉）。
+  for (const gun of own.guns) if (gun) gun.auto = false;
   const start = Math.hypot(enemy.x - own.x, enemy.y - own.y);
   let nearest = start;
   let fired = 0;
@@ -1748,7 +1750,7 @@ test('名稱與圖像：越野車、30mm 火神砲、原作圖像，沒有圖時
   assert.equal(paletteOf(defaultTuning().enemy.color), 4);
   // 圖示與繪製：沒有圖像載入（Node 測試環境）時退回簡單方塊，不丟錯。
   assert.match(icon('vulcan'), /<img class="bag-icon bag-sprite" src="[^"]*vulcan\.png"/);
-  assert.match(icon('pilebunker', WEAPONS.pilebunker.name), /<span class="bag-icon bag-text"/);
+  assert.match(icon('mine', WEAPONS.mine.name), /<span class="bag-icon bag-text"/);
   const calls = [];
   const context = new Proxy({}, { get: (_, name) => (...args) => { calls.push(name); }, set: () => true });
   assert.doesNotThrow(() => drawVehicle(context, { x: 10, y: 10, angle: 1, color: '#ff716b', radius: 15, hp: 5, maxHp: 10 }));
@@ -2003,13 +2005,14 @@ test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與
   const crew = battle.cars.filter(car => car.team === 0);
   // 重量 ＝ 車體基本重量 ＋ 預設裝備（還沒做出行為的武器有一件暫代成火神砲）；半徑是兩個碰撞圓裡大的那個。
   assert.deepEqual(crew.map(car => [car.kind, car.hp, car.maxHp, car.weight, car.radius.toFixed(2)]), [
-    ['rally', 32768, 32768, 257, '15.81'], ['roller', 32768, 32768, 436, '20.95'],
-    ['trike', 32768, 32768, 306, '14.63'], ['bus', 32768, 32768, 548, '23.99'],
+    ['rally', 32768, 32768, 257, '15.81'], ['roller', 32768, 32768, 432, '20.95'],
+    ['trike', 32768, 32768, 306, '14.63'], ['bus', 32768, 32768, 546, '23.99'],
   ]);
   for (const id of ids) {
     const view = session.view(id);
     assert.match(healthPanel(view, session.battleFor(id).view().cars.find(car => car.id === id)), /32768 \/ 32768/);
-    assert.ok(battleHUD(view, DEFAULT_KEYS.keys.slots).includes(WEAPONS[id === 'guest-2' ? 'chaingun' : 'vulcan'].name), id);
+    const first = { host: 'vulcan', 'guest-1': 'laserVulcan', 'guest-2': 'chaingun', 'guest-3': 'particleGun' }[id];
+    assert.ok(battleHUD(view, DEFAULT_KEYS.keys.slots).includes(WEAPONS[first].name), id);
     assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
   }
   for (const [index, id] of ALL_CARS.entries()) {
@@ -2040,7 +2043,7 @@ test('敵人車種：每台敵車用戰鬥的亂數從 9 台車裡挑並帶那�
     const parts = guns => guns.map(item => item && `${item.key}:${item.mount}`);
     assert.deepEqual(parts(car.guns), parts(mine.slots), car.kind);
     assert.deepEqual([car.maxHp, car.hp, car.armor], [32768, 32768, cars[car.kind].armor]);
-    assert.equal(car.weight, { buggy: 272, rally: 257, mbt: 619, mcannon: 326, hover: 259, roller: 436, tkreis: 307, trike: 306, bus: 548 }[car.kind], car.kind);
+    assert.equal(car.weight, { buggy: 272, rally: 257, mbt: 619, mcannon: 324, hover: 259, roller: 432, tkreis: 305, trike: 306, bus: 546 }[car.kind], car.kind);
   }
   // 試車場的靶只帶火神砲。
   assert.deepEqual(enemiesOf(7, 'test').map(car => [car.kind, car.weight]), [['buggy', 225], ['buggy', 225]]);
@@ -4074,7 +4077,7 @@ test('預設裝備：9 台車開局帶原作配置，全部合法，含裝備重
   }
 });
 
-test('預設裝備：沒有能用武器的 4 台車，第一件朝前小型武器暫時換成火神砲，每台車都打得出子彈', () => {
+test('預設裝備：9 台車的原作配置開局就有能用的武器，不用暫代，每台車都打得出東西', () => {
   const standIns = {};
   const fired = {};
   for (const car of Object.keys(DEFAULT_PARTS)) {
@@ -4087,12 +4090,11 @@ test('預設裝備：沒有能用武器的 4 台車，第一件朝前小型武�
     fired[car] = [...new Set(battle.shots.map(shot => shot.key))];
   }
   assert.deepEqual(standIns, {
-    buggy: [], mbt: [], rally: [], mcannon: ['1:triLaser→vulcan'], hover: [],
-    roller: ['1:laserVulcan→vulcan'], tkreis: ['1:particleGun→vulcan'], trike: [], bus: ['1:particleGun→vulcan'],
+    buggy: [], mbt: [], rally: [], mcannon: [], hover: [], roller: [], tkreis: [], trike: [], bus: [],
   });
   assert.deepEqual(fired, {
-    buggy: ['vulcan'], mbt: ['het155'], rally: ['vulcan'], mcannon: ['vulcan'], hover: ['chaingun'],
-    roller: ['vulcan'], tkreis: ['vulcan'], trike: ['chaingun'], bus: ['vulcan'],
+    buggy: ['vulcan'], mbt: ['het155'], rally: ['vulcan', 'neutron'], mcannon: ['triLaser'], hover: ['chaingun'],
+    roller: ['laserVulcan'], tkreis: ['particleGun'], trike: ['chaingun'], bus: ['particleGun'],
   });
 });
 
@@ -4107,7 +4109,7 @@ test('還沒做出行為的裝備：按鍵與自動開火都不會發射，也�
   const session = mapSession();
   const slots = session.players[0].slots;
   assert.equal(canAutoFire(slots[1]), true);
-  assert.deepEqual(slots.map(item => canAutoFire(item)), [false, true, false, false, false, false]);
+  assert.deepEqual(slots.map(item => canAutoFire(item)), [false, true, false, false, true, false]);
   const html = campaign(session.view('host'), '', uiFor());
   assert.equal(autoToggle(html, slots[0].id), undefined);
   assert.equal(autoToggle(html, slots[1].id), 'true');
@@ -4196,7 +4198,7 @@ test('裝備畫面：大廳與路線圖看得出每件的掛載方式，不能�
     const cells = html.split('class="slot-cell').slice(1, 7);
     assert.equal(cells.length, 6);
     assert.deepEqual(cells.map(cell => cell.match(/class="mount-tag[^"]*"[^>]*>([^<]+)</)?.[1]), ['特殊', '朝前', '主砲', '朝後', '朝前', '朝後']);
-    assert.deepEqual(cells.map(cell => cell.includes('不可用')), [true, false, true, true, true, true]);
+    assert.deepEqual(cells.map(cell => cell.includes('不可用')), [true, false, true, true, false, true]);
     assert.deepEqual(cells.map(cell => /data-act="mount"/.test(cell)), [false, true, false, true, true, true]);
     assert.match(html, /朝前 2\/2/);
     assert.match(html, /朝後 2\/2/);
@@ -4236,6 +4238,7 @@ test('換裝不能讓身上一件能用的武器都不剩：不可用的裝備�
   const [player] = session.players;
   const [shield, vulcan] = player.slots;
   session.dispatch('host', { type: 'unequip', slot: 0 });
+  session.dispatch('host', { type: 'unequip', slot: 4 }); // 拿掉電鋸，只剩火神砲能用
   session.dispatch('host', { type: 'equip', id: shield.id, slot: 1 });
   assert.equal(player.slots[1], vulcan);
   assert.ok(player.bag.includes(shield));
@@ -4688,7 +4691,7 @@ test('圖示：機槍與霰彈用子彈圖，主砲用砲彈圖', async () => {
   const { icon } = await import('../game/icons.mjs');
   for (const key of ['vulcan', 'chaingun', 'shotgun']) assert.match(icon(key), /src="[^"]*\/vulcan\.png"/, key);
   for (const key of CANNON_KEYS) assert.match(icon(key), /src="[^"]*\/shell\.png"/, key);
-  assert.match(icon('pilebunker', WEAPONS.pilebunker.name), /bag-text/);
+  assert.match(icon('mine', WEAPONS.mine.name), /bag-text/);
 });
 
 test('砲口伸在車身外面：車身和砲口之間隔著牆就打在牆上，不能跳過牆', () => {
@@ -4710,4 +4713,390 @@ test('砲口伸在車身外面：車身和砲口之間隔著牆就打在牆上�
     hold(battle, 90, false);
     assert.equal(dummy.hp, dummy.maxHp, key);
   }
+});
+
+// ---- 電池、光束與近戰武器（票券 11） ----
+
+// [攻擊力, 冷卻, 耗電, 彈速, 直飛距離, 消失距離, 打擊半徑, 停頓, 擊退步數, 擊退力]
+const BEAM_DATA = {
+  laserVulcan: [1024, 40, 256, 540, 320, 396, 4, 1, 4, 128],
+  triLaser: [1024, 30, 512, 540, 320, 396, 4, 1, 4, 128],
+  particleGun: [1792, 18, 512, 705, 320, 450, 5, 3, 4, 160],
+  neutron: [4608, 30, 4096, 120, 320, 386, 4, 7, 11, 896],
+  waveSmall: [6912, 60, 16384, 503, 320, 387, 12, 4, 13, 992],
+  waveMid: [8448, 90, 24576, 503, 580, 647, 21, 4, 16, 1088],
+  waveLarge: [10752, 120, 32768, 533, 630, 701, 37, 4, 19, 1168],
+  waveT: [10752, 120, 32768, 533, 630, 701, 37, 4, 19, 1168],
+};
+// 靶車不再自己回原位，量得到被打、被拉、被換位置之後停在哪裡。
+const loose = dummy => { dummy.rule = 'floor'; return dummy; };
+// 玩家只裝一件 key、靶車在東邊 gap 點面向射手；full 把電池充滿。
+function duel(key, gap, { kind = 'buggy', side = 0, full = true, patch, mount } = {}) {
+  const room = armed(key, { kind, patch, open: true });
+  const { own, dummy, spawn } = room;
+  if (mount) own.guns[1].mount = mount;
+  place(own, spawn.x, spawn.y, 0);
+  place(dummy, spawn.x + gap, spawn.y + side, Math.PI);
+  if (full) own.battery = 32768;
+  return room;
+}
+const lostOf = car => car.maxHp - car.hp;
+
+test('電池：開場 8192、上限 32768；車越快充越慢，到基準速度時不充', () => {
+  const { cars, battle: rules } = defaultTuning();
+  assert.deepEqual([rules.batteryStart, rules.batteryMax], [8192, 32768]);
+  assert.deepEqual(Object.fromEntries(Object.entries(cars).map(([kind, car]) => [kind, car.charge])),
+    { buggy: 24, rally: 24, roller: 24, mbt: 24, hover: 24, mcannon: 24, tkreis: 29, trike: 29, bus: 38 });
+  const room = (kind = 'buggy') => {
+    const { battle, own, spawn } = lab(undefined, 9, kind, true);
+    battle.cars = [own];
+    battle.blocked = () => false;
+    own.guns = own.guns.map(() => null);
+    place(own, spawn.x, spawn.y, 0);
+    return { battle, own };
+  };
+  const gain = (speed, kind) => {
+    const { battle, own } = room(kind);
+    assert.equal(own.battery, 8192, '開場電量');
+    own.speed = speed;
+    battle.step();
+    return own.battery - 8192;
+  };
+  // 越野車基準速度 1184：停著 24、一半 12、到基準以上不充。
+  assert.deepEqual([0, 592, 888, 1184, 1500, -592].map(speed => gain(speed)), [24, 12, 6, 0, 0, 12]);
+  assert.deepEqual([gain(0, 'bus'), gain(0, 'tkreis')], [38, 29]);
+  const { battle, own } = room();
+  own.battery = 32760;
+  battle.step();
+  assert.equal(own.battery, 32768);
+  assert.equal(battle.view().cars[0].battery, 32768, '畫面資料帶電量');
+  // 下一場是新的一台車，回到開場電量。
+  assert.equal(room().own.battery, 8192);
+});
+
+test('光束武器：攻擊力、冷卻、耗電、彈速、射程、停頓與擊退照攻略與程式資料', () => {
+  const { weapons } = defaultTuning();
+  for (const [key, expected] of Object.entries(BEAM_DATA)) {
+    const spec = weapons[key];
+    assert.deepEqual([spec.damage, spec.cooldown, spec.cost, spec.speed, spec.flight, spec.range, spec.shotRadius, spec.hitStop, spec.knockSteps, spec.knockForce], expected, key);
+  }
+  for (const key of ['pilebunker', 'laserSpear', 'buzzsaw', 'plasma', 'tractor', 'changeLaser', 'laserBlade', ...Object.keys(BEAM_DATA)]) {
+    assert.equal(WEAPONS[key].ready, true, `${key} 要可以使用`);
+  }
+  assert.deepEqual(['pilebunker', 'laserSpear', 'laserBlade', 'buzzsaw'].map(key => weapons[key].damage), [976, 640, 960, 976]);
+  assert.deepEqual(['laserSpear', 'laserBlade', 'buzzsaw', 'tractor'].map(key => weapons[key].drain), [35, 60, 40, 90]);
+  assert.deepEqual([weapons.plasma.damage, weapons.plasma.cost, weapons.changeLaser.cost, weapons.changeLaser.damage], [2560, 2048, 4096, 0]);
+});
+
+test('光束要有足夠的電才打得出來，每發扣電；自動發射開著時不扣電', () => {
+  for (const [key, [, , cost]] of Object.entries(BEAM_DATA)) {
+    const kind = key === 'waveT' ? 'mbt' : 'tkreis';
+    const poor = duel(key, 600, { kind, full: false });
+    poor.own.battery = cost - 100;
+    hold(poor.battle, 1);
+    assert.equal(poor.battle.shots.length, 0, key + '：電量不足');
+    const rich = duel(key, 600, { kind });
+    hold(rich.battle, 1);
+    assert.equal(rich.battle.shots.length, key === 'triLaser' ? 3 : 1, key);
+    assert.equal(rich.own.battery, 32768 - cost, key + '：耗電');
+  }
+  const free = duel('waveLarge', 600, { kind: 'tkreis', full: false });
+  free.own.battery = 0;
+  free.own.guns[1].auto = true;
+  hold(free.battle, 1, false);
+  assert.equal(free.battle.shots.length, 1);
+  assert.equal(free.own.battery, 29, '只有充電');
+});
+
+test('雷射機槍：按住每 16 步一發、四發後停 40 步；連點間隔 6 步、四發後 30 步', () => {
+  const held = duel('laserVulcan', 600);
+  assert.deepEqual(shotSteps(held.battle, 150, true), [0, 16, 32, 48, 88, 104, 120, 136]);
+  const { battle } = duel('laserVulcan', 600);
+  const fired = [];
+  for (let step = 0; step < 80; step++) {
+    battle.setInput('host', { ...idle, press: step % 2 ? 0 : 1 << 1 });
+    const before = battle.sequence;
+    battle.step();
+    if (battle.shots.some(shot => shot.id > before)) fired.push(step);
+  }
+  assert.deepEqual(fired, [0, 6, 12, 18, 48, 54, 60, 66]);
+});
+
+test('三向雷射一次三道（正前與左右各 20 度）；光束類只在新按下時發射', () => {
+  const { battle } = duel('triLaser', 600);
+  hold(battle, 1);
+  assert.deepEqual(battle.shots.map(shot => Math.round(shot.angle / DEG1)), [0, -20, 20]);
+  for (const key of ['triLaser', 'particleGun', 'neutron', 'waveSmall']) {
+    assert.equal(shotSteps(duel(key, 600, { kind: 'tkreis' }).battle, 90, true).length, key === 'triLaser' ? 3 : 1, key);
+  }
+});
+
+test('雷射打到車就消失；粒子、中子、波導砲貫穿，每台車進去打一面、出來打另一面', () => {
+  const behind = key => {
+    const { battle, own, dummy } = duel(key, 150, { kind: key === 'neutron' ? 'rally' : 'tkreis' });
+    const second = loose(battle.enemy('buggy', own.x + 280, own.y, 'fixed', 'dummy'));
+    battle.cars.push(second);
+    loose(dummy);
+    // 只打一發（雷射連射按住會一直打）。
+    hold(battle, 1);
+    battle.setInput('host', idle);
+    run(battle, 200);
+    return [lostOf(dummy), lostOf(second)];
+  };
+  assert.deepEqual(behind('laserVulcan'), [1024 - 144, 0]);
+  for (const [key, damage] of [['particleGun', 1792], ['neutron', 4608], ['waveSmall', 6912]]) {
+    const [first, second] = behind(key);
+    assert.equal(first, damage - 144 + damage - 101, key);
+    assert.ok(second >= damage - 144, `${key}：打得到後面的車`);
+  }
+});
+
+test('大型波導砲打預設越野車總傷害 21259', () => {
+  for (const [key, kind, gap] of [['waveLarge', 'tkreis', 100], ['waveLarge', 'tkreis', 200], ['waveLarge', 'tkreis', 450], ['waveT', 'mbt', 300]]) {
+    const { battle, dummy } = duel(key, gap, { kind });
+    hold(battle, 200);
+    assert.equal(lostOf(dummy), 21259, `${key} 車距 ${gap}`);
+  }
+});
+
+test('電漿火球：每格同時只能有一顆，越飛越慢、6 秒消失；打中的車極速降到四分之一', () => {
+  const { battle, own, dummy } = duel('plasma', 600);
+  hold(battle, 1);
+  const [ball] = battle.shots;
+  const startX = ball.x;
+  hold(battle, 1);
+  hold(battle, 1);
+  assert.equal(battle.shots.length, 1, '前一顆還在就打不出下一顆');
+  assert.equal(own.battery, 32768 - 2048 + 48);
+  let last = ball.x;
+  let steps = 3;
+  while (battle.shots.length) { last = battle.shots[0].x; battle.step(); steps++; }
+  assert.ok(steps >= 358 && steps <= 362, `存在 ${steps} 步`);
+  assert.ok(Math.abs(last - startX - 417) <= 15, `飄了 ${last - startX} 點`);
+  assert.equal(dummy.hp, dummy.maxHp);
+
+  const hit = duel('plasma', 120);
+  hold(hit.battle, 1);
+  for (let step = 0; step < 30 && !hit.dummy.slow; step++) hit.battle.step();
+  assert.equal(lostOf(hit.dummy), 2560 - 144);
+  assert.ok(hit.dummy.slow >= 120 && hit.dummy.slow <= 151, `減速 ${hit.dummy.slow} 步`);
+  assert.equal(hit.battle.shots.length, 0, '撞到車就停');
+  assert.equal(hit.battle.view().cars.find(car => car.id === hit.dummy.id).slow, true);
+
+  // 減速中全油門也只能開到極速的四分之一，時間到才恢復。
+  const car = duel('plasma', 600);
+  car.own.slow = 60;
+  car.own.speed = 1184;
+  const speeds = [];
+  for (let step = 0; step < 90; step++) {
+    car.battle.setInput('host', { ...idle, throttle: 1 });
+    car.battle.step();
+    speeds.push(car.own.speed);
+  }
+  assert.ok(speeds[40] <= 1184 / 4 + 1e-6, `減速中速度 ${speeds[40]}`);
+  assert.ok(speeds[89] > 1184 / 4 + 100, '減速結束後再加速');
+});
+
+test('換位雷射：追著敵車飛、不傷人，打中後兩車停 30 步再互換位置；同時只能有一道', () => {
+  const { battle, own, dummy } = duel('changeLaser', 220, { side: 50 });
+  loose(dummy);
+  hold(battle, 1);
+  hold(battle, 1);
+  assert.equal(battle.shots.length, 1);
+  let steps = 0;
+  while (battle.shots.length && steps++ < 120) battle.step();
+  assert.deepEqual([dummy.hp, own.hp], [dummy.maxHp, own.maxHp]);
+  const before = [[own.x, own.y], [dummy.x, dummy.y]];
+  assert.ok(Math.hypot(before[1][0] - before[0][0], before[1][1] - before[0][1]) > 150);
+  for (let step = 0; step < 29; step++) battle.step();
+  assert.deepEqual([[own.x, own.y], [dummy.x, dummy.y]], before, '停頓期間不動');
+  battle.step();
+  battle.step();
+  assert.deepEqual([[own.x, own.y], [dummy.x, dummy.y]], [before[1], before[0]]);
+  assert.ok(battle.view().cars.every(car => car.stun === 0));
+});
+
+test('牽引光束：按住時把車頭前方的敵車拉過來停住，太遠太近都拉不到，越重拉得越慢', () => {
+  const pulled = (gap, steps = 80, options) => {
+    const { battle, own, dummy } = duel('tractor', gap, options);
+    loose(dummy);
+    hold(battle, steps);
+    return { own, dummy, battle, distance: dummy.x - own.x };
+  };
+  const mid = pulled(290);
+  assert.ok(Math.abs(mid.distance - 205) <= 8, `停在 ${mid.distance}`);
+  assert.equal(mid.dummy.hp, mid.dummy.maxHp);
+  assert.equal(mid.own.battery, 32768 - 90 - 79 * (90 - 24), '每步耗電 90，同時照樣充電');
+  assert.ok(Math.abs(pulled(120).distance - 205) <= 8, '近的往外推到吸引點');
+  assert.equal(pulled(360).distance, 360, '太遠');
+  assert.equal(pulled(60).distance, 60, '太近');
+  assert.equal(pulled(290, 12).distance, 290, '光束還沒伸到底');
+  // 光束伸到底（16 步）之後拉 8 步：越野車比主力戰車拉得快。
+  const light = 290 - pulled(290, 24).distance;
+  const room = duel('tractor', 290);
+  room.dummy.kind = 'mbt';
+  room.battle.applyCarStats(loose(room.dummy));
+  hold(room.battle, 24);
+  assert.ok(light > 30 && 290 - room.dummy.x + room.own.x < 15, `${light}`);
+  // 放開就不拉了。
+  const freed = duel('tractor', 290);
+  loose(freed.dummy);
+  hold(freed.battle, 24);
+  const x = freed.dummy.x;
+  freed.battle.setInput('host', idle);
+  run(freed.battle, 30);
+  assert.ok(Math.abs(freed.dummy.x - x) < 20, '放開後只剩最後一步');
+  assert.equal(freed.battle.view().beams.length, 0);
+});
+
+test('近戰：雷射矛按住才伸出、伸出時每步耗電，打得到車頭前方射程內的車', () => {
+  const near = duel('laserSpear', 100, { full: false });
+  hold(near.battle, 10);
+  assert.equal(near.own.battery, 8192 - 10 * (35 - 24));
+  assert.ok(lostOf(near.dummy) >= 640 - 101);
+  assert.equal(near.battle.view().beams.length, 1);
+  assert.equal(duel('laserSpear', 100).battle.view().beams.length, 0);
+  const first = duel('laserSpear', 100);
+  hold(first.battle, 1);
+  assert.equal(lostOf(first.dummy), 640 - 101, '尖端穿過車身中心，扣後裝甲');
+  const far = duel('laserSpear', 140);
+  hold(far.battle, 10);
+  assert.equal(far.dummy.hp, far.dummy.maxHp);
+  const empty = duel('laserSpear', 100, { full: false });
+  empty.own.battery = 0;
+  hold(empty.battle, 1);
+  assert.equal(empty.dummy.hp, empty.dummy.maxHp);
+  // 雷射劍比雷射矛長。
+  const blade = duel('laserBlade', 125);
+  hold(blade.battle, 1);
+  assert.ok(lostOf(blade.dummy) > 0);
+});
+
+test('近戰：電鋸左右各一片，側邊的車也打得到；打樁槍每 14 步刺一下、耗彈，朝後裝就往後刺', () => {
+  const side = key => {
+    const room = duel(key, 70, { side: 50 });
+    hold(room.battle, 1);
+    return lostOf(room.dummy);
+  };
+  assert.ok(side('buzzsaw') > 0);
+  assert.equal(side('laserSpear'), 0);
+  const pile = duel('pilebunker', 100);
+  hold(pile.battle, 29);
+  assert.equal(pile.own.guns[1].ammo, 97);
+  assert.ok(lostOf(pile.dummy) >= 976 - 144);
+  assert.equal(pile.own.battery, 32768, '打樁槍不用電');
+  const back = duel('pilebunker', -100, { mount: 'rear' });
+  hold(back.battle, 1);
+  assert.ok(lostOf(back.dummy) > 0);
+});
+
+test('電腦對手：近戰武器只在搆得到時才伸出來，不會在遠處白白耗電', () => {
+  const used = gap => {
+    const { battle, own, dummy, spawn } = armed('vulcan', { open: true });
+    const enemy = loose(battle.enemy('buggy', spawn.x + 200, spawn.y, 'floor'));
+    enemy.guns = [null, { id: 901, key: 'laserSpear', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }, null, null, null, null];
+    enemy.attack = 0;
+    battle.cars = [own, enemy];
+    place(own, spawn.x, spawn.y, 0);
+    place(enemy, spawn.x + gap, spawn.y, Math.PI);
+    battle.step();
+    return enemy.battery < 8192;
+  };
+  assert.deepEqual([used(250), used(100)], [false, true]);
+});
+
+test('多人：換位與牽引之後，房主和隊友看到的車位置一致', () => {
+  const session = start(2);
+  const battle = fight(session);
+  const host = battle.cars.find(car => car.id === 'host');
+  const enemy = asBuggy(battle, battle.cars.find(car => car.team === 1));
+  battle.cars = [host, battle.cars.find(car => car.id === 'guest-1'), enemy];
+  battle.blocked = () => false;
+  enemy.role = 'dummy'; // 敵車停著不動，才看得出換到的是哪個位置。
+  host.guns = [null, { id: 902, key: 'changeLaser', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }, null, null, null, null];
+  const { spawn } = battle.arena;
+  place(host, spawn.x, spawn.y, 0);
+  place(enemy, spawn.x + 200, spawn.y, Math.PI);
+  place(battle.cars[1], spawn.x, spawn.y + 300, 0);
+  session.dispatch('host', { type: 'input', throttle: 0, turn: 0, fire: 2, press: 2 });
+  frames(session, 90);
+  const positions = id => session.view(id).battle.cars.map(({ id: car, x, y }) => [car, Math.round(x), Math.round(y)]);
+  assert.deepEqual(positions('host'), positions('guest-1'));
+  assert.ok(host.x > spawn.x + 100, '房主換到敵車原本的位置');
+});
+
+test('畫面：戰鬥面板顯示電量，電量不夠的武器標示出來；提示寫耗電而不是彈藥', () => {
+  // 自動發射中不耗電，關掉才看得到電量不足。
+  const session = mapSession('tkreis', { auto: false });
+  const battle = fight(session);
+  const html = battleHUD(session.view('host'), DEFAULT_KEYS.keys.slots);
+  assert.match(html, /電池/);
+  assert.match(html, /8192/);
+  assert.match(html, /電量不足/);
+  const id = battle.cars.find(car => car.id === 'host').guns[2].id;
+  const tip = itemTooltip(session.view('host'), { dataset: { tooltip: 'battle-weapon', item: String(id) } });
+  assert.match(tip, /耗電/);
+  assert.match(tip, /32,768|32768/);
+});
+
+test('光束與近戰武器用原作圖；波導砲與中子光束的砲身疊在車上', async () => {
+  const { SPRITES } = await import('../game/sprites/index.mjs');
+  for (const key of ['pilebunker', 'laserSpear', 'buzzsaw', 'laserVulcan', 'triLaser', 'particleGun', 'waveSmall', 'plasma', 'tractor', 'changeLaser', 'laserBlade', 'neutron', 'waveMid', 'waveLarge', 'waveT']) {
+    assert.ok(SPRITES[key + 'Shot'], key);
+  }
+  for (const [key, colors] of [['neutron', 1], ['waveMid', 1], ['waveLarge', 1], ['waveT', 6]]) assert.equal(SPRITES[key]?.colors, colors, key);
+});
+
+test('電漿減速：倒下的車救起後、練習場靶車重置後，都不帶著減速', () => {
+  const battle = new Battle(players4().slice(0, 2), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const [down, mate] = battle.cars.filter(car => car.team === 0);
+  const [foe] = battle.cars.filter(car => car.team === 1);
+  foe.role = 'dummy';
+  battle.cars = [down, mate, foe];
+  place(down, battle.arena.spawn.x, battle.arena.spawn.y, 0);
+  place(mate, down.x + 40, down.y, 0);
+  Object.assign(down, { hp: 0, slow: 100 });
+  for (let step = 0; step < 60 * 4 && !down.hp; step++) battle.step();
+  assert.ok(down.hp > 0, '沒有救起來');
+  assert.equal(down.slow, 0);
+
+  const room = duel('plasma', 100);
+  room.dummy.hp = 100;
+  hold(room.battle, 1);
+  room.battle.setInput('host', idle);
+  // 打倒的那一步就要檢查：晚了減速自己倒數完，看不出差別。
+  for (let step = 0; step < 300 && room.dummy.hp === 100; step++) room.battle.step();
+  assert.equal(room.dummy.hp, room.dummy.maxHp, '靶車應該被打倒後重置');
+  assert.equal(room.dummy.slow, 0);
+});
+
+test('電腦對手：雷射機槍照按住的節奏射擊，不當成連點', () => {
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const own = battle.cars.find(car => car.team === 0);
+  const [enemy] = battle.cars.filter(car => car.team === 1);
+  asBuggy(battle, enemy);
+  battle.cars = [own, enemy];
+  for (const gun of own.guns) if (gun) gun.auto = false;
+  enemy.guns = [{ id: 999, key: 'laserVulcan', level: 1, mount: 'front', cd: 0, ammo: null }];
+  Object.assign(enemy, { role: 'turret', attack: 0, battery: 32768 });
+  const { x, y } = battle.arena.spawn;
+  place(own, x, y, 0);
+  place(enemy, x + 200, y, Math.PI);
+  const fired = [];
+  for (let step = 0; step < 100; step++) {
+    const before = battle.sequence;
+    battle.step();
+    if (battle.shots.some(shot => shot.id > before && shot.team === 1)) fired.push(step);
+  }
+  assert.deepEqual(fired.slice(0, 5), [0, 16, 32, 48, 88]);
+});
+
+test('電鋸：側邊的鋸片和車身之間隔著牆時，打不到牆另一邊的車', () => {
+  const { battle, own, dummy } = duel('buzzsaw', 50, { side: 45 });
+  const wall = own.y + 20;
+  battle.blocked = (x, y) => y > wall && y < wall + 6;
+  hold(battle, 5);
+  assert.equal(lostOf(dummy), 0);
 });

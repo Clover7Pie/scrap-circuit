@@ -306,12 +306,25 @@ function battleScreen(state, config) {
   <div class="practice-meta"><span>${controlHint(config, state.self.car)}</span><span>${state.capacity > 1 ? '靠近倒下的隊友進行救援' : '擊敗場上的敵車'}</span></div>`, 'battle-panel');
 }
 
-export function battleHUD(state, keys) {
+// 用電池的裝備每次發射或每一步耗多少電；不用電的是 undefined。
+const powerCost = (key, tuning) => tuning.weapons[key].cost ?? tuning.weapons[key].drain;
+
+export function battleHUD(state, keys, tuning = DEFAULTS) {
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   if (!own) return '';
-  const status = gun => !usableWeapon(gun) ? '不可用' :
-    (gun.ammo === null || gun.auto === true ? '∞' : gun.ammo) + (gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒');
-  return own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? usableWeapon(gun) ? '' : ' slot-unready' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
+  const status = gun => {
+    if (!usableWeapon(gun)) return '不可用';
+    const wait = gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒';
+    const cost = powerCost(gun.key, tuning);
+    // 自動發射中不耗彈也不耗電。
+    if (gun.auto === true) return '∞' + wait;
+    if (cost) return own.battery < cost ? '電量不足' : '用電' + wait;
+    return (gun.ammo === null ? '∞' : gun.ammo) + wait;
+  };
+  const { batteryMax } = tuning.battle;
+  const powered = own.guns.some(gun => gun && usableWeapon(gun) && powerCost(gun.key, tuning));
+  const battery = powered ? `<div class="battery">電池<meter max="${batteryMax}" value="${own.battery}"></meter><span>${own.battery} / ${batteryMax}</span></div>` : '';
+  return battery + own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? usableWeapon(gun) ? '' : ' slot-unready' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
     <small><kbd>${keyLabel(keys[index])}</kbd> ${gun ? MOUNT_LABELS[gun.mount] : SLOTS[index]}</small>
     <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
     ${gun ? `<small>${status(gun)}</small>` : ''}
@@ -349,9 +362,14 @@ function weaponRows(item, modifiers, tuning) {
     return rows;
   }
   const { damage, cooldown } = weaponStats(item, modifiers, tuning);
-  rows.push(['攻擊力', statNumber.format(damage)]);
-  rows.push(['冷卻時間', statNumber.format(cooldown / 60) + ' 秒']);
-  rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
+  // 牽引光束與換位雷射不傷人。
+  if (spec.damage) rows.push(['攻擊力', statNumber.format(damage)]);
+  rows.push(['冷卻時間', statNumber.format((cooldown || 0) / 60) + ' 秒']);
+  const cost = powerCost(item.key, tuning);
+  if (cost) {
+    rows.push(['耗電', (spec.drain ? '每步 ' : '每次 ') + statNumber.format(cost) + '（電池上限 ' + statNumber.format(tuning.battle.batteryMax) + '）' +
+      (item.auto === true ? '，自動發射中不耗電' : '')]);
+  } else rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
   return rows;
 }
 

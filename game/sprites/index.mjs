@@ -1,4 +1,4 @@
-// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、爆炸。
+// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、爆炸。
 // 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：
 // 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。
 export const SPRITES = {
@@ -144,6 +144,34 @@ export const SPRITES = {
     colors: 6,
     offsets: [[-23, -49], [-21, -48], [-27, -46], [-24, -42], [-20, -40], [-28, -35], [-28, -28], [-21, -21], [-26, -25], [-26, -22], [-25, -26], [-21, -25], [-23, -26], [-26, -28], [-27, -24], [-23, -29], [-27, -25], [-25, -29], [-21, -24], [-30, -28], [-41, -26], [-43, -25], [-47, -26], [-46, -22], [-46, -25], [-51, -21], [-44, -28], [-44, -35], [-36, -40], [-32, -42], [-21, -46], [-27, -48]],
   },
+  neutron: {
+    image: new URL('./neutron.png', import.meta.url).href,
+    cell: { width: 80, height: 72 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-21, -52], [-22, -51], [-24, -46], [-21, -50], [-21, -39], [-25, -35], [-25, -30], [-25, -23], [-27, -25], [-24, -25], [-26, -24], [-19, -24], [-21, -27], [-26, -31], [-25, -33], [-21, -28], [-22, -28], [-18, -28], [-30, -33], [-37, -31], [-42, -27], [-44, -24], [-53, -24], [-55, -25], [-52, -25], [-54, -23], [-46, -30], [-46, -35], [-42, -39], [-34, -50], [-23, -46], [-17, -51]],
+  },
+  waveMid: {
+    image: new URL('./waveMid.png', import.meta.url).href,
+    cell: { width: 88, height: 72 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-20, -55], [-20, -58], [-17, -58], [-18, -57], [-23, -51], [-30, -50], [-26, -44], [-27, -43], [-28, -42], [-33, -36], [-31, -32], [-25, -30], [-24, -31], [-22, -38], [-18, -36], [-21, -37], [-20, -37], [-27, -37], [-38, -36], [-42, -38], [-40, -31], [-47, -30], [-49, -32], [-55, -36], [-52, -42], [-53, -43], [-46, -44], [-42, -50], [-41, -51], [-38, -57], [-31, -58], [-28, -58]],
+  },
+  waveLarge: {
+    image: new URL('./waveLarge.png', import.meta.url).href,
+    cell: { width: 88, height: 72 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-23, -54], [-26, -54], [-24, -55], [-26, -53], [-24, -49], [-28, -45], [-23, -39], [-29, -34], [-21, -27], [-25, -23], [-18, -23], [-19, -21], [-19, -28], [-20, -25], [-20, -29], [-14, -24], [-17, -23], [-27, -28], [-34, -27], [-42, -23], [-51, -24], [-51, -21], [-55, -21], [-61, -20], [-58, -21], [-59, -29], [-54, -37], [-50, -44], [-45, -49], [-37, -47], [-32, -54], [-26, -53]],
+  },
+  waveT: {
+    image: new URL('./waveT.png', import.meta.url).href,
+    cell: { width: 64, height: 64 },
+    directions: 32,
+    colors: 6,
+    offsets: [[-24, -39], [-28, -37], [-22, -32], [-26, -35], [-24, -26], [-26, -26], [-27, -23], [-25, -28], [-21, -24], [-23, -22], [-23, -22], [-21, -25], [-22, -23], [-25, -22], [-22, -23], [-28, -29], [-26, -30], [-28, -29], [-26, -23], [-23, -22], [-26, -23], [-35, -25], [-33, -22], [-33, -22], [-34, -24], [-39, -28], [-37, -23], [-30, -26], [-24, -26], [-22, -35], [-26, -32], [-28, -37]],
+  },
   vulcan: {
     image: new URL('./vulcan.png', import.meta.url).href,
     width: 14,
@@ -153,6 +181,81 @@ export const SPRITES = {
     image: new URL('./shell.png', import.meta.url).href,
     width: 15,
     height: 26,
+  },
+  pilebunkerShot: {
+    image: new URL('./pilebunkerShot.png', import.meta.url).href,
+    width: 30,
+    height: 57,
+  },
+  laserSpearShot: {
+    image: new URL('./laserSpearShot.png', import.meta.url).href,
+    width: 8,
+    height: 40,
+  },
+  buzzsawShot: {
+    image: new URL('./buzzsawShot.png', import.meta.url).href,
+    width: 24,
+    height: 24,
+  },
+  laserVulcanShot: {
+    image: new URL('./laserVulcanShot.png', import.meta.url).href,
+    width: 16,
+    height: 17,
+  },
+  triLaserShot: {
+    image: new URL('./triLaserShot.png', import.meta.url).href,
+    width: 16,
+    height: 17,
+  },
+  particleGunShot: {
+    image: new URL('./particleGunShot.png', import.meta.url).href,
+    width: 14,
+    height: 62,
+  },
+  waveSmallShot: {
+    image: new URL('./waveSmallShot.png', import.meta.url).href,
+    width: 46,
+    height: 96,
+  },
+  plasmaShot: {
+    image: new URL('./plasmaShot.png', import.meta.url).href,
+    width: 50,
+    height: 55,
+  },
+  tractorShot: {
+    image: new URL('./tractorShot.png', import.meta.url).href,
+    width: 44,
+    height: 208,
+  },
+  changeLaserShot: {
+    image: new URL('./changeLaserShot.png', import.meta.url).href,
+    width: 46,
+    height: 44,
+  },
+  laserBladeShot: {
+    image: new URL('./laserBladeShot.png', import.meta.url).href,
+    width: 8,
+    height: 40,
+  },
+  neutronShot: {
+    image: new URL('./neutronShot.png', import.meta.url).href,
+    width: 24,
+    height: 50,
+  },
+  waveMidShot: {
+    image: new URL('./waveMidShot.png', import.meta.url).href,
+    width: 46,
+    height: 96,
+  },
+  waveLargeShot: {
+    image: new URL('./waveLargeShot.png', import.meta.url).href,
+    width: 46,
+    height: 96,
+  },
+  waveTShot: {
+    image: new URL('./waveTShot.png', import.meta.url).href,
+    width: 46,
+    height: 96,
   },
   blast0air: {
     image: new URL('./blast0air.png', import.meta.url).href,

@@ -10,6 +10,16 @@ const AP_MEDIUM = { ...SHELL, hitStop: 2, knockSteps: 7, knockForce: 208 };
 const AP_LARGE = { ...SHELL, hitStop: 4, knockSteps: 10, knockForce: 256 };
 const HE = { ...SHELL, damage: 1024, hitStop: 1, knockSteps: 6, knockForce: 160 };
 
+// 用電的光束：form 'beam' 直線飛，flight 是攻略的射程（原作的飛行計數），之後淡出的一小段仍打得到，到 range 才消失；
+// cost 是每發耗電；pierce 貫穿（每台車進去打一次、出來打另一面一次）。打擊半徑照原作的碰撞資料。
+const BEAM = { form: 'beam', invuln: 0, flight: 320, speed: 540, range: 396, shotRadius: 4, color: '#8fe9ff' };
+const LASER = { ...BEAM, damage: 1024, hitStop: 1, knockSteps: 4, knockForce: 128 };
+const WAVE = { ...BEAM, pierce: true, hitStop: 4 };
+const WAVE_LARGE = { ...WAVE, damage: 10752, cooldown: 120, cost: 32768, speed: 533, flight: 630, range: 701, shotRadius: 37, knockSteps: 19, knockForce: 1168 };
+// 近戰：form 'melee' 按住才伸出，伸出時每步耗電 drain；reach 是尖端離車身中心的距離，shotRadius 是半寬，
+// gap 有給時左右各一片；cooldown 是收起來之後多久才能再伸出。
+const MELEE = { form: 'melee', color: '#ff8c8c' };
+
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
 // 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
@@ -30,7 +40,7 @@ const TUNING = {
       // 甩尾：行進方向每步朝車頭追 base 度（踩油門與倒車各乘一個倍率，上面 steer）；速度超過 lossSpeed 後，每多 lossStep 速度少 1 度。
       // wall 是撞牆那一步行進方向追車頭的度數（攻略沒寫，沿用實測約 11）。
       grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
-      refSpeed: 1184, ramPower: 768,
+      refSpeed: 1184, ramPower: 768, charge: 24,
     },
     // 另外 4 台輪胎車，換算方式同越野車。steer.minSpeed 16、grip.wall 11 攻略與程式資料沒寫，沿用越野車的實測值。
     rally: {
@@ -40,7 +50,7 @@ const TUNING = {
       maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11, topTaperRange: 0, topTaperFactor: 1,
       steer: { amount: 22, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 },
       grip: { base: 8, lossSpeed: 912, lossStep: 128, wall: 11 },
-      refSpeed: 1456, ramPower: 800,
+      refSpeed: 1456, ramPower: 800, charge: 24,
     },
     roller: {
       hp: 32768, front: 3, rear: 4, main: 3, weight: 380,
@@ -49,7 +59,7 @@ const TUNING = {
       maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3, topTaperRange: 0, topTaperFactor: 1,
       steer: { amount: 11, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 },
       grip: { base: 7, lossSpeed: 592, lossStep: 128, wall: 11 },
-      refSpeed: 1344, ramPower: 1088,
+      refSpeed: 1344, ramPower: 1088, charge: 24,
       // 高速時車身本身就是武器（分析報告 9.24、攻擊資料 0x0606E050／0x0606E05C）：速度 lowSpeed 以上用 lowDamage、
       // highSpeed 以上用 highDamage 打碰到的車，這段時間不算一般的車撞車。hitStop 停頓、invuln 無敵（步）、不擊退。
       body: { lowSpeed: 864, lowDamage: 4224, highSpeed: 1536, highDamage: 4864, hitStop: 12, invuln: 2, knockSteps: 0, knockForce: 0 },
@@ -61,7 +71,7 @@ const TUNING = {
       maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 0, topTaperFactor: 1,
       steer: { amount: 36, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
       grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
-      refSpeed: 1184, ramPower: 768,
+      refSpeed: 1184, ramPower: 768, charge: 29,
     },
     bus: {
       hp: 32768, front: 4, rear: 3, main: 3, weight: 488,
@@ -70,7 +80,7 @@ const TUNING = {
       maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18, topTaperRange: 0, topTaperFactor: 1,
       steer: { amount: 29, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 },
       grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 },
-      refSpeed: 1056, ramPower: 768,
+      refSpeed: 1056, ramPower: 768, charge: 38,
     },
     // 履帶、氣墊、全方向車：原作用另外三支行駛程式（0x06039908、0x060396C8、0x06039B54），欄位和輪胎車不同。
     // 原作 0x060453FA 讓碰撞圓繞物件類型表 +8 資料指定的位置轉；pivot 是那份資料兩組 y 的和（本作換算），
@@ -84,7 +94,7 @@ const TUNING = {
       // steer.amount 是原作最大轉向量；每步轉的度數 ＝ 轉向量 × floor(8192 ÷ 重量) ÷ 256 取整數，不是 0 就至少 1 度。
       maxSpeed: 788, reverseSpeed: 608, accel: 56, reverseAccel: 107, coast: 36,
       steer: { amount: 20 },
-      refSpeed: 864, ramPower: 1152,
+      refSpeed: 864, ramPower: 1152, charge: 24,
     },
     hover: {
       hp: 32768, front: 2, rear: 2, main: 1, weight: 192,
@@ -96,7 +106,7 @@ const TUNING = {
       maxSpeed: 1104, reverseSpeed: 1104, accel: 50, reverseAccel: 50, coast: 20,
       steer: { amount: 4 },
       grip: { pull: 3, wall: 11 },
-      refSpeed: 1104, ramPower: 240,
+      refSpeed: 1104, ramPower: 240, charge: 24,
     },
     // 全方向車：thrust 是推力，往指定方向加到速度上（× 256 ÷ 重量）；steer.amount 是轉車頭每步幾度。
     // 只有前面一個碰撞區（後面半徑 0），圓心就在轉動中心。
@@ -106,7 +116,7 @@ const TUNING = {
       hit: { size: 300, scale: 208, frontRadius: 5632, rearRadius: 0, frontOffset: 3584, rearOffset: 0, pivot: 3584 },
       maxSpeed: 992, thrust: 234, coast: 18,
       steer: { amount: 4 },
-      refSpeed: 968, ramPower: 256,
+      refSpeed: 968, ramPower: 256, charge: 24,
     },
     tkreis: {
       hp: 32768, front: 2, rear: 2, main: 3, weight: 256,
@@ -114,7 +124,7 @@ const TUNING = {
       hit: { size: 288, scale: 208, frontRadius: 3840, rearRadius: 0, frontOffset: 5888, rearOffset: 0, pivot: 5888 },
       maxSpeed: 1024, thrust: 136, coast: 9,
       steer: { amount: 3 },
-      refSpeed: 992, ramPower: 256,
+      refSpeed: 992, ramPower: 256, charge: 29,
     },
   },
   // 裝備依原作零件編號 1～60 排列。size：小型武器佔用的容量（1～3）、主砲尺寸（1＝S、2＝M、3＝L、4＝T）、特殊裝備 0。
@@ -122,7 +132,11 @@ const TUNING = {
   // mode 'auto' 按住連發，沒寫的要重新按下才有下一發。muzzle 是主砲砲口在車前方的距離（原作單位，隨車身大小換算）；
   // blast 是高爆彈的爆炸等級（見下面的 blasts）。攻擊力、冷卻、彈數、彈速、射程照攻略的武器資料表。
   weapons: {
-    pilebunker: { size: 1, weight: 10, ammo: 100 },
+    // 打樁槍：按住每 cooldown 步刺一下，耗彈。
+    pilebunker: {
+      size: 1, weight: 10, ammo: 100, form: 'stab', damage: 976, cooldown: 14, mode: 'auto', reach: 88, shotRadius: 13, color: '#ffd9a0',
+      hitStop: 8, invuln: 6, knockSteps: 16, knockForce: 1952,
+    },
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
     // hitStop／invuln／knockSteps／knockForce 是攻擊資料表的停頓、無敵、擊退次數（都以步為單位）與擊退力（1/256 點）。
     vulcan: {
@@ -142,11 +156,13 @@ const TUNING = {
     reactionBomb: { size: 1, weight: 12, ammo: 1 },
     oil: { size: 1, weight: 4, ammo: 40 },
     smoke: { size: 1, weight: 3, ammo: 30 },
-    laserSpear: { size: 1, weight: 1 },
-    buzzsaw: { size: 1, weight: 8 },
-    laserVulcan: { size: 1, weight: 1 },
-    triLaser: { size: 1, weight: 3 },
-    particleGun: { size: 1, weight: 3 },
+    laserSpear: { size: 1, weight: 1, ...MELEE, damage: 640, drain: 35, cooldown: 8, reach: 84, shotRadius: 9, hitStop: 5, invuln: 4, knockSteps: 10, knockForce: 992 },
+    buzzsaw: { size: 1, weight: 8, ...MELEE, damage: 976, drain: 40, cooldown: 6, reach: 72, shotRadius: 7, gap: 45, color: '#d8dde0', hitStop: 6, invuln: 4, knockSteps: 10, knockForce: 1040 },
+    // 雷射機槍：按住四發一組（組內隔 burstInterval、組間隔 cooldown）；新按下時可以提早 tapAhead 步，所以連點比按住快。
+    laserVulcan: { size: 1, weight: 1, ...LASER, cooldown: 40, burst: 4, burstInterval: 16, tapAhead: 10, mode: 'auto', cost: 256 },
+    // 三向雷射：正前與左右各偏 spread 度。
+    triLaser: { size: 1, weight: 3, ...LASER, cooldown: 30, cost: 512, pellets: 3, spread: 20 },
+    particleGun: { size: 1, weight: 3, ...BEAM, pierce: true, damage: 1792, cooldown: 18, cost: 512, speed: 705, range: 450, shotRadius: 5, color: '#ffb347', hitStop: 3, knockSteps: 4, knockForce: 160 },
     fireGun: { size: 1, weight: 6, ammo: 20 },
     napalm: { size: 2, weight: 9, ammo: 30 },
     // 霰彈：一次射 pellets 顆（正前與左右各 spread 度），每顆耗 1 彈。
@@ -158,27 +174,35 @@ const TUNING = {
     seagull: { size: 2, weight: 9, ammo: 12 },
     remoteBomb: { size: 2, weight: 4, ammo: 15 },
     homingMine: { size: 2, weight: 5, ammo: 10 },
-    waveSmall: { size: 2, weight: 8 },
-    plasma: { size: 2, weight: 6 },
-    tractor: { size: 2, weight: 8 },
-    changeLaser: { size: 2, weight: 6 },
-    laserBlade: { size: 2, weight: 3 },
+    waveSmall: { size: 2, weight: 8, ...WAVE, damage: 6912, cooldown: 60, cost: 16384, speed: 503, range: 387, shotRadius: 12, knockSteps: 13, knockForce: 992 },
+    // 電漿火球：每步速度乘 decay 直到 minSpeed，存在 life 步；打中的車減速 slowSteps ＋ 0～slowRandom 步、極速乘 slowFactor。
+    // single：自己上一發還在場上就打不出下一發。
+    plasma: {
+      size: 2, weight: 6, form: 'plasma', damage: 2560, cooldown: 1, cost: 2048, speed: 622, decay: .875, minSpeed: 60, life: 360, range: 2000,
+      shotRadius: 12, single: true, slowSteps: 120, slowRandom: 31, slowFactor: .25, color: '#bff4ff', hitStop: 4, invuln: 0, knockSteps: 9, knockForce: 480,
+    },
+    // 牽引光束：按住時每步耗電 drain；伸 extendSteps 步後，車頭前方 anchor 點處成為吸引點，pullRadius 內的車每步被拉
+    // pullForce × max(64, 512 − 重量) ÷ 256 點。沒電收起後要等 emptyCooldown 步。
+    tractor: { size: 2, weight: 8, form: 'tractor', drain: 90, extendSteps: 16, anchor: 205, pullRadius: 110, pullForce: 5, cooldown: 4, emptyCooldown: 20, color: '#ffc4dd' },
+    // 換位雷射：每步最多轉 turn 度追最近的敵車，打中後兩車停 stopSteps 步再互換位置。
+    changeLaser: { size: 2, weight: 6, form: 'swap', damage: 0, cooldown: 1, cost: 4096, speed: 435, flight: 320, range: 320, shotRadius: 16, turn: 2, stopSteps: 30, single: true, color: '#9ff6ff' },
+    laserBlade: { size: 2, weight: 3, ...MELEE, damage: 960, drain: 60, cooldown: 8, reach: 102, shotRadius: 9, hitStop: 5, invuln: 6, knockSteps: 14, knockForce: 1024 },
     albatross: { size: 3, weight: 13, ammo: 24 },
     ap88: { size: 1, weight: 8, ...AP_SMALL, damage: 2304, cooldown: 30, ammo: 20, speed: 1200, flight: 284, range: 284, muzzle: 11776 },
     he88: { size: 1, weight: 9, ...HE, cooldown: 50, ammo: 15, speed: 1020, flight: 238, range: 238, muzzle: 11776, blast: 'small' },
     albatrossEx: { size: 1, weight: 13, ammo: 16 },
     clusterA: { size: 1, weight: 14, ammo: 4 },
-    neutron: { size: 1, weight: 6 },
+    neutron: { size: 1, weight: 6, ...BEAM, pierce: true, damage: 4608, cooldown: 30, cost: 4096, speed: 120, range: 386, muzzle: 11776, color: '#b8ff9a', hitStop: 7, knockSteps: 11, knockForce: 896 },
     ap105: { size: 2, weight: 10, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
     he105: { size: 2, weight: 13, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
     clusterB: { size: 2, weight: 26, ammo: 8 },
     blackhole: { size: 2, weight: 14, ammo: 2 },
-    waveMid: { size: 2, weight: 10 },
+    waveMid: { size: 2, weight: 10, ...WAVE, damage: 8448, cooldown: 90, cost: 24576, speed: 503, flight: 580, range: 647, shotRadius: 21, muzzle: 11520, knockSteps: 16, knockForce: 1088 },
     ap125: { size: 3, weight: 17, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
     he125: { size: 3, weight: 20, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
     parachute: { size: 3, weight: 23, ammo: 10 },
     gorgon: { size: 3, weight: 22, ammo: 1 },
-    waveLarge: { size: 3, weight: 20 },
+    waveLarge: { size: 3, weight: 20, ...WAVE_LARGE, muzzle: 13056 },
     apt120: { size: 4, weight: 15, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 40, speed: 960, flight: 361, range: 361, muzzle: 15360 },
     // blastSteps 蓋掉爆炸等級的有效步數：同樣是 1 級爆炸，實測 105mm 扣兩次、戰車的 120mm 只扣一次。
     het120: { size: 4, weight: 19, ...HE, cooldown: 60, ammo: 30, speed: 960, flight: 361, range: 361, muzzle: 13824, blast: 'medium', blastSteps: 8 },
@@ -186,7 +210,7 @@ const TUNING = {
     het155: { size: 4, weight: 26, ...HE, cooldown: 70, ammo: 30, speed: 900, flight: 360, range: 360, muzzle: 13824, blast: 'large' },
     clusterT: { size: 4, weight: 31, ammo: 8 },
     godbird: { size: 4, weight: 33, ammo: 10 },
-    waveT: { size: 4, weight: 20 },
+    waveT: { size: 4, weight: 20, ...WAVE_LARGE, muzzle: 13824 },
     horn: { size: 0, weight: 0 },
     shield: { size: 0, weight: 5 },
     energyShield: { size: 0, weight: 10 },
@@ -214,6 +238,9 @@ const TUNING = {
   },
   battle: {
     startDelay: 1.35, shieldDamageFactor: .25,
+    // 電池（全車共用）：開場 batteryStart、上限 batteryMax，每場重置。
+    // 每步充 charge ×（基準速度 − 目前速度）÷ 基準速度（各車的 charge 與 refSpeed），到基準速度時不充。
+    batteryStart: 8192, batteryMax: 32768,
     // T 級砲塔：有敵人時每步最多轉 turretTurn 度對準最近的一台，沒有時每步 turretReturn 度轉回車頭。
     turretTurn: 2, turretReturn: 1,
     reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
@@ -274,7 +301,7 @@ const CAR_INFO = {
 // ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。turret 是戰車砲塔（T 級）：自己轉向敵人。
 const GRADES = { small: '小型武器', main: '主砲', special: '特殊裝備' };
 const WEAPON_INFO = {
-  pilebunker: { name: '打樁槍', type: 'small', desc: '近身戰用打擊武器' },
+  pilebunker: { name: '打樁槍', type: 'small', ready: true, desc: '近身戰用打擊武器：按住每隔一小段時間刺一下，擊退最強，每下耗 1 發。' },
   vulcan: { name: '30mm 火神砲', type: 'small', ready: true, desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
   chaingun: { name: '20mm 鏈砲', type: 'small', ready: true, desc: '三連發機砲：按住時三發一組射出，每發耗 1 彈。先直飛約 180 點再落下，約 240 點消失。' },
   bomb1lb: { name: '1 磅炸彈', type: 'small', desc: '以拋物線射出的炸彈' },
@@ -285,11 +312,11 @@ const WEAPON_INFO = {
   reactionBomb: { name: '反應彈', type: 'small', desc: '吸收攻擊後大爆炸的炸彈' },
   oil: { name: '機油', type: 'small', desc: '化學合成機油，壓到會打滑' },
   smoke: { name: '煙幕彈發射器', type: 'small', desc: '煙幕彈，會讓部分攻擊爆炸' },
-  laserSpear: { name: '雷射矛', type: 'small', battery: true, desc: '小型雷射劍，有貫穿力' },
-  buzzsaw: { name: '電鋸', type: 'small', battery: true, desc: '近身戰用電動圓鋸' },
-  laserVulcan: { name: '雷射機槍', type: 'small', battery: true, desc: '中距離連射雷射槍' },
-  triLaser: { name: '三向雷射', type: 'small', battery: true, desc: '同時向 3 個方向發射的雷射槍' },
-  particleGun: { name: '粒子光束槍', type: 'small', battery: true, desc: '中口徑光束槍，有貫穿力' },
+  laserSpear: { name: '雷射矛', type: 'small', ready: true, battery: true, desc: '小型雷射劍：按住才伸出，射程內的車都打得到。' },
+  buzzsaw: { name: '電鋸', type: 'small', ready: true, battery: true, desc: '近身戰用電動圓鋸：按住時左右各伸出一片，側邊的車也鋸得到。' },
+  laserVulcan: { name: '雷射機槍', type: 'small', ready: true, battery: true, desc: '中距離連射雷射槍：按住四發一組，連點比按住快。' },
+  triLaser: { name: '三向雷射', type: 'small', ready: true, battery: true, desc: '按一下向正前與左右各偏 20 度射出三道雷射。' },
+  particleGun: { name: '粒子光束槍', type: 'small', ready: true, battery: true, desc: '中口徑光束槍，貫穿車身：進去、出來各打一次。' },
   fireGun: { name: '火焰槍', type: 'small', desc: '火焰噴射器' },
   napalm: { name: '汽油彈砲', type: 'small', desc: '中距離火焰彈' },
   shotgun: { name: '50mm 霰彈槍', type: 'small', ready: true, desc: '按一下射出三顆（正前與左右各偏 12 度）、耗 3 彈。先直飛約 130 點再落下，約 186 點消失。' },
@@ -297,34 +324,34 @@ const WEAPON_INFO = {
   seagull: { name: '海鷗飛彈', type: 'small', desc: '低速手動追蹤飛彈' },
   remoteBomb: { name: '1kg 遙控炸彈', type: 'small', desc: '小型、可以隨時引爆的炸彈' },
   homingMine: { name: '追蹤地雷', type: 'small', desc: '會鎖定最近敵車的地雷' },
-  waveSmall: { name: '小型波導砲', type: 'small', battery: true, desc: '威力強大的光束砲' },
-  plasma: { name: '電漿火球', type: 'small', battery: true, desc: '高壓、高溫的光彈' },
-  tractor: { name: '牽引光束', type: 'small', battery: true, desc: '近距離吸引光束' },
-  changeLaser: { name: '換位雷射', type: 'small', battery: true, desc: '互換自己和對手的位置' },
-  laserBlade: { name: '雷射劍', type: 'small', battery: true, desc: '大型雷射劍，有貫穿力' },
+  waveSmall: { name: '小型波導砲', type: 'small', ready: true, battery: true, desc: '威力強大的貫穿光球，要半條以上的電。' },
+  plasma: { name: '電漿火球', type: 'small', ready: true, battery: true, desc: '慢慢飄的火球，打中的車會減速；前一顆消失才能再打。' },
+  tractor: { name: '牽引光束', type: 'small', ready: true, battery: true, desc: '按住時把車頭前方附近的車吸過來，不造成傷害。' },
+  changeLaser: { name: '換位雷射', type: 'small', ready: true, battery: true, desc: '追著敵車飛，打中後兩車停一下再互換位置，不造成傷害。' },
+  laserBlade: { name: '雷射劍', type: 'small', ready: true, battery: true, desc: '大型雷射劍：按住才伸出，比雷射矛長。' },
   albatross: { name: '信天翁飛彈', type: 'small', desc: '中型自動追蹤飛彈' },
   ap88: { name: '88mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，按一下射一發，射程約 284 點。' },
   he88: { name: '88mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 238 點時爆炸；爆風敵我和自己都傷得到。按一下射一發。' },
   albatrossEx: { name: '信天翁 EX', type: 'main', desc: '裝在外部的信天翁飛彈' },
   clusterA: { name: '多彈頭彈 A', type: 'main', desc: '撒出大量子彈的炸彈' },
-  neutron: { name: '中子光束', type: 'main', battery: true, desc: '大威力光束槍，有貫穿力' },
+  neutron: { name: '中子光束', type: 'main', ready: true, battery: true, desc: '很慢的大威力貫穿光束。' },
   ap105: { name: '105mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，威力比 88mm 大。按一下射一發，射程約 293 點。' },
   he105: { name: '105mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 242 點時爆炸，直接打中時爆風扣兩次；自己也傷得到。' },
   clusterB: { name: '多彈頭彈 B', type: 'main', desc: '多彈頭彈 A 的兩倍' },
   blackhole: { name: '黑洞彈', type: 'main', desc: '爆炸後產生超重力場的炸彈' },
-  waveMid: { name: '中型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
+  waveMid: { name: '中型波導砲', type: 'main', ready: true, battery: true, desc: '貫穿光球，射程長，要四分之三的電。' },
   ap125: { name: '125mm 穿甲彈', type: 'main', ready: true, desc: '威力最大的穿甲彈。按一下射一發，射程約 295 點。' },
   he125: { name: '125mm 高爆彈', type: 'main', ready: true, desc: '大範圍爆炸，打中、撞牆或飛到約 243 點時引爆；自己也傷得到。' },
   parachute: { name: '降落傘炸彈', type: 'main', desc: '撒出附降落傘子彈的炸彈' },
   gorgon: { name: '戈爾貢飛彈', type: 'main', desc: '波及大範圍的超大型飛彈' },
-  waveLarge: { name: '大型波導砲', type: 'main', battery: true, desc: '威力強大的光束砲' },
+  waveLarge: { name: '大型波導砲', type: 'main', ready: true, battery: true, desc: '最大的貫穿光球，要充滿電才能發射。' },
   apt120: { name: '120mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '戰車砲塔自己轉向最近的敵人，按住發射鍵時停住。射程約 361 點。' },
   het120: { name: '120mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；砲彈會爆炸，射程約 361 點。按住發射鍵時砲塔停住。' },
   apt140: { name: '140mm 穿甲彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔，威力大。射程約 360 點。按住發射鍵時砲塔停住。' },
   het155: { name: '155mm 高爆彈（T）', type: 'main', ready: true, turret: true, desc: '自動瞄準的戰車砲塔；大範圍爆炸，射程約 360 點。按住發射鍵時砲塔停住。' },
   clusterT: { name: '多彈頭砲', type: 'main', turret: true, desc: '戰車用多彈頭飛彈' },
   godbird: { name: '神鳥飛彈', type: 'main', turret: true, desc: '在空中撒出子彈的飛彈' },
-  waveT: { name: 'T 型波導砲', type: 'main', battery: true, turret: true, desc: '戰車用大威力光束砲' },
+  waveT: { name: 'T 型波導砲', type: 'main', ready: true, battery: true, turret: true, desc: '自動瞄準的戰車用波導砲，要充滿電才能發射。' },
   horn: { name: '喇叭', type: 'special', desc: '喇叭' },
   shield: { name: '護盾', type: 'special', desc: '開啟時讓所有攻擊無效' },
   energyShield: { name: '能量護盾', type: 'special', desc: '吸收光束武器的能量' },

@@ -381,7 +381,7 @@ function updateHUD() {
   const keepFocus = focused && tipByFocus ? tipQuery : '';
   if (bars) bars.innerHTML = healthPanel(state, undefined, ui.tuning);
   // 按住 HUD 時不重繪，否則按下與放開落在不同元素上，開關的 click 不會觸發。
-  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
+  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots, ui.tuning);
   if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
   refreshTip();
 }
