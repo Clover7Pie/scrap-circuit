@@ -6,7 +6,7 @@ import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasT
 import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, canAutoFire, configFrom, defaultTuning, makeRoute, mergeTuning, profileFrom } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
-import { ammoDialog, battleCursorPoint, battleHUD, campaign, cheatPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
+import { ammoDialog, battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
 
 const profile = { name: '車手', car: 'buggy', starter: 'vulcan', slot: 1 };
 const neutralInput = { type: 'input', throttle: 0, turn: 0, fire: 0, press: 0 };
@@ -55,6 +55,13 @@ function fight(session) {
   session.battle.started = 0;
   for (const car of session.battle.cars.filter(car => car.team === 1)) car.attack = 99;
   return session.battle;
+}
+
+// 敵車的車種是隨機的；要用已知裝甲算傷害的測試，把那一台固定成越野車。
+function asBuggy(battle, car) {
+  car.kind = 'buggy';
+  battle.applyCarStats(car);
+  return car;
 }
 
 function frames(session, count) {
@@ -1069,8 +1076,8 @@ const place = (car, x, y, angle, speed = 0) => {
 const angleGap = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 // 練習場：一台玩家車（自動發射關閉，按鍵才開火）和一台不動不打的靶車，其他車都移走；兩台都放在出生點附近的空地。
-function lab(patch, seed = 9) {
-  const session = new Session(profile, 1, seeded(seed), patch);
+function lab(patch, seed = 9, kind = 'buggy') {
+  const session = new Session({ ...profile, car: kind }, 1, seeded(seed), patch);
   for (const item of session.players[0].slots) if (item) item.auto = false;
   const battle = new Battle(session.players, 1, 'test', 0, seeded(seed), patch);
   const own = battle.cars.find(car => car.team === 0);
@@ -1613,7 +1620,11 @@ test('BOSS：一台原作車，血量是一般車的 3 倍，每多一位玩家�
   assert.deepEqual([1, 2, 3, 4].map(size => bossOf(size).length), [1, 1, 1, 1]);
   assert.deepEqual([1, 2, 3, 4].map(size => bossOf(size)[0].maxHp), [3, 4, 5, 6].map(times => 32768 * times));
   assert.ok(bossOf(1).every(car => car.kind === BOSSES[0].id && car.hp === car.maxHp));
-  assert.ok(Object.hasOwn(CARS, BOSSES[0].id));
+  assert.deepEqual(BOSSES.map(boss => boss.id), ['buggy', 'rally', 'roller', 'trike', 'bus']);
+  for (const [index, { id }] of BOSSES.entries()) {
+    const [car] = new Battle(players4().slice(0, 1), 15, 'boss', index, seeded(5)).cars.filter(entry => entry.team === 1);
+    assert.deepEqual([car.kind, car.maxHp, car.hp], [id, 32768 * 3, 32768 * 3]);
+  }
   const picked = new Set();
   for (let seed = 1; seed <= 20; seed++) {
     const session = new Session(profile, 1, seeded(seed));
@@ -1621,7 +1632,7 @@ test('BOSS：一台原作車，血量是一般車的 3 倍，每多一位玩家�
     assert.ok(Number.isInteger(session.boss) && session.boss >= 0 && session.boss < BOSSES.length);
     picked.add(session.boss);
   }
-  assert.deepEqual([...picked], [0]);
+  assert.deepEqual([...picked].sort(), [0, 1, 2, 3, 4]);
 });
 
 test('戰鬥結束後的回血是最大血量的比例，單人、多人都一樣', () => {
@@ -1818,6 +1829,291 @@ test('車庫的車：圖還沒載完先畫方塊車，載完自動重畫成原�
   }
 });
 
+// 5 台輪胎車的原作數值（vehicle_params／vehicle_physics 的預設改造等級、分析報告 9.10 的碰撞區與 9.13 的容量）。
+// 轉向的 amount 是原作最大轉向量（註在每行後面）照越野車的比例 16/36 換算，資料裡沒有實測值。
+const ORIGINAL_CARS = {
+  buggy: {
+    hp: 32768, front: 2, rear: 2, weight: 220, armor: { front: 144, rear: 101 },
+    hit: { size: 230, scale: 208, frontRadius: 5376, rearRadius: 5376, frontOffset: -1536, rearOffset: 1024 },
+    maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6,
+    steer: { amount: 16, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 }, // 36
+    grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 }, refSpeed: 1184, ramPower: 768,
+  },
+  rally: {
+    hp: 32768, front: 3, rear: 3, weight: 230, armor: { front: 259, rear: 156 },
+    hit: { size: 332, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -1024, rearOffset: 3840 },
+    maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11,
+    steer: { amount: 9.8, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 }, // 22
+    grip: { base: 8, lossSpeed: 912, lossStep: 128, wall: 11 }, refSpeed: 1456, ramPower: 800,
+  },
+  roller: {
+    hp: 32768, front: 3, rear: 4, weight: 380, armor: { front: 404, rear: 256 },
+    hit: { size: 440, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -2560, rearOffset: 2816 },
+    maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3,
+    steer: { amount: 4.9, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 }, // 11
+    grip: { base: 7, lossSpeed: 592, lossStep: 128, wall: 11 }, refSpeed: 1344, ramPower: 1088,
+  },
+  trike: {
+    hp: 32768, front: 1, rear: 3, weight: 256, armor: { front: 240, rear: 432 },
+    hit: { size: 256, scale: 208, frontRadius: 4096, rearRadius: 4608, frontOffset: -3584, rearOffset: 3328 },
+    maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6,
+    steer: { amount: 16, low: 64, high: 38, throttle: 192 / 256, reverse: 160 / 256, minSpeed: 16 }, // 36
+    grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 }, refSpeed: 1184, ramPower: 768,
+  },
+  bus: {
+    hp: 32768, front: 4, rear: 3, weight: 488, armor: { front: 464, rear: 416 },
+    hit: { size: 420, scale: 208, frontRadius: 4608, rearRadius: 4608, frontOffset: -2304, rearOffset: 6656 },
+    maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18,
+    steer: { amount: 12.9, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 }, // 29
+    grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 }, refSpeed: 1056, ramPower: 768,
+  },
+};
+
+test('輪胎車數值：5 台車的生命、容量、重量、裝甲、碰撞區、行駛、轉向、抓地與衝撞力都照原作資料', () => {
+  const { cars } = defaultTuning();
+  assert.deepEqual(Object.keys(cars), Object.keys(ORIGINAL_CARS));
+  for (const [id, expected] of Object.entries(ORIGINAL_CARS)) {
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, cars[id][key]])), expected, id);
+  }
+  // 原作的行駛程式沒有「接近極速時加速變弱」，新加的 4 台照程式資料，不另外加這一段。
+  for (const id of ['rally', 'roller', 'trike', 'bus']) assert.deepEqual([cars[id].topTaperRange, cars[id].topTaperFactor], [0, 1], id);
+  assert.deepEqual(Object.values(CARS).map(car => car.name), ['越野車', '拉力車', '壓路機', '三輪機車', '武裝巴士']);
+});
+
+// 壓路機以 speed 從靶車（越野車）後方（facing 0）或正面（facing π）開過去，回傳第一次碰到那一步靶車少掉的血。
+// 滑行減速設 0，速度才會剛好停在要測的門檻上。
+function rollOver(speed, { facing = 0, body } = {}) {
+  const { battle, own, dummy, spawn } = lab({ cars: { roller: { coast: 0, ...(body && { body }) } } }, 9, 'roller');
+  place(dummy, spawn.x + 60, spawn.y, facing);
+  place(own, spawn.x - 20, spawn.y, 0, speed);
+  for (let step = 0; step < 30 && dummy.hp === dummy.maxHp; step++) battle.step();
+  return { lost: dummy.maxHp - dummy.hp, dummy, own, battle };
+}
+
+test('壓路機車身：速度 864 以上用 4224、1536 以上用 4864 打人（扣裝甲），不到 864 只是一般的車撞車', () => {
+  // 不到 864：一般車撞車，衝撞力 1088 × 速度係數 64 × 重量係數 336 ÷ 2 － 越野車後裝甲 101。
+  assert.equal(rollOver(863).lost, 77.5);
+  // 第一段與第二段的邊界；打到後面扣後裝甲 101，不再另外算一般的車撞車。
+  assert.deepEqual([864, 1535, 1536].map(speed => rollOver(speed).lost), [4224 - 101, 4224 - 101, 4864 - 101]);
+  assert.equal(rollOver(864, { facing: Math.PI }).lost, 4224 - 144);
+  // 停頓 12 步、不擊退；挨打的是靶車，開壓路機的自己不受傷。
+  const { dummy, own } = rollOver(1536);
+  assert.equal(dummy.hitStop, 12);
+  assert.deepEqual([dummy.pending.invuln, dummy.pending.knockSteps], [2, 0]);
+  assert.equal(own.hp, own.maxHp);
+  // 兩段的速度與攻擊力都在數值表。
+  assert.equal(rollOver(900, { body: { lowDamage: 2000 } }).lost, 2000 - 101);
+  assert.equal(rollOver(900, { body: { lowSpeed: 1000 } }).lost, 77.5);
+  assert.equal(rollOver(900, { body: { highSpeed: 900 } }).lost, 4864 - 101);
+});
+
+test('壓路機車身：一直貼著的話，每次停頓 12 步、無敵 2 步過後再打一次；隊友照樣打得到', () => {
+  const { battle, own, dummy, spawn } = lab(undefined, 9, 'roller');
+  const hits = [];
+  for (let step = 1; step <= 40; step++) {
+    place(dummy, spawn.x + 40, spawn.y, 0);
+    place(own, spawn.x, spawn.y, 0, 1536);
+    const before = dummy.hp;
+    battle.setInput('host', { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 });
+    battle.step();
+    if (dummy.hp < before) hits.push(step);
+  }
+  assert.deepEqual(hits, [1, 16, 31]);
+
+  const [first] = players4();
+  const team = new Battle([{ ...first, id: 'p0', car: 'roller' }, { ...first, id: 'p1' }], 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  team.started = 0;
+  const [roller, mate] = team.cars.filter(car => car.team === 0);
+  team.cars = [roller, mate, ...team.cars.filter(car => car.team === 1).slice(0, 1)];
+  team.cars[2].attack = 99;
+  place(roller, 388, 444, 0, 1536);
+  place(mate, 428, 444, 0);
+  team.setInput('p0', { throttle: 1, turn: 0, aim: null, fire: 0, press: 0 });
+  team.step();
+  assert.equal(mate.maxHp - mate.hp, 4864 - 101);
+});
+
+const WHEELED = ['buggy', 'rally', 'roller', 'trike', 'bus'];
+
+test('選車：車庫列出 5 台車、不用解鎖，舊設定存的車代號照舊，說明文字裡的裝甲和數值一致', () => {
+  for (const id of WHEELED) {
+    assert.equal(profileFrom({ name: '舊', car: id }).car, id);
+    const session = new Session(profile, 1, seeded(51));
+    session.dispatch('host', { type: 'profile', profile: { ...profile, car: id } });
+    const view = session.view('host');
+    assert.equal(view.self.car, id);
+    assert.equal(view.battle.cars.find(car => car.team === 0).kind, id, '大廳試車場');
+    const html = lobby(view, '', uiFor());
+    const list = html.match(/<div class="car-list">[\s\S]*?<\/div>/)[0];
+    assert.equal(list.match(/data-act="car"/g).length, 5);
+    assert.doesNotMatch(list, /disabled/);
+    assert.ok(html.includes(`<strong>${CARS[id].name}</strong><small>${CARS[id].spec}</small>`), id);
+    const { front, rear } = defaultTuning().cars[id].armor;
+    assert.ok(CARS[id].spec.includes(`前 ${front}、後 ${rear}`), id + ' 說明的裝甲數字');
+    assert.match(html, new RegExp(`<label>後裝甲</label>.*?<output>${rear}</output>`));
+  }
+});
+
+test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與結算畫面都照選的車', () => {
+  const session = new Session({ ...profile, car: 'rally' }, 4, seeded(51));
+  const ids = ['host', 'guest-1', 'guest-2', 'guest-3'];
+  ['roller', 'trike', 'bus'].forEach((car, index) => assert.ok(session.join(ids[index + 1], { ...profile, car, name: '車手-' + index })));
+  ids.forEach(id => session.dispatch(id, { type: 'ready' }));
+  session.step(3.1);
+  for (const player of session.players) {
+    session.dispatch(player.id, { type: 'gift', id: player.options[0] });
+    if (player.pendingGift) session.dispatch(player.id, { type: 'giftItem', group: 0, index: 0 });
+  }
+  assert.equal(session.phase, 'map');
+  const battle = fight(session);
+  const crew = battle.cars.filter(car => car.team === 0);
+  // 重量 ＝ 車體基本重量 ＋ 30mm 火神砲 5；半徑是兩個碰撞圓裡大的那個。
+  assert.deepEqual(crew.map(car => [car.kind, car.hp, car.maxHp, car.weight, car.radius.toFixed(2)]), [
+    ['rally', 32768, 32768, 235, '15.81'], ['roller', 32768, 32768, 385, '20.95'],
+    ['trike', 32768, 32768, 261, '14.63'], ['bus', 32768, 32768, 493, '23.99'],
+  ]);
+  for (const id of ids) {
+    const view = session.view(id);
+    assert.match(healthPanel(view, session.battleFor(id).view().cars.find(car => car.id === id)), /32768 \/ 32768/);
+    assert.match(battleHUD(view, DEFAULT_KEYS.keys.slots), /30mm 火神砲/);
+    assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
+  }
+  for (const [index, id] of WHEELED.entries()) {
+    const run = start();
+    run.boss = index;
+    run.enter(run.route[13][0]); // 第 14 層的據點揭露 BOSS 情報
+    run.enter(run.route[14][0]);
+    for (const car of run.battle.cars.filter(car => car.team === 1)) car.hp = 0;
+    run.battle.started = 0;
+    frames(run, 1);
+    assert.equal(run.outcome, 'win');
+    assert.ok(campaign(run.view('host'), '', uiFor()).includes(`已擊敗${CARS[id].name}（BOSS）。`), id);
+  }
+});
+
+test('敵人車種：每台敵車用戰鬥的亂數從 5 台輪胎車裡挑，同一組種子可重現，靶車固定是越野車', () => {
+  const enemiesOf = (seed, type = 'elite') => new Battle(players4(), 10, type, 0, seeded(seed * 104729), undefined, 'wasteland')
+    .cars.filter(car => car.team === 1);
+  const kinds = seed => enemiesOf(seed).map(car => car.kind);
+  const drawn = Array.from({ length: 20 }, (_, i) => kinds(i + 1));
+  assert.deepEqual(Array.from({ length: 20 }, (_, i) => kinds(i + 1)), drawn, '同種子應重現');
+  assert.deepEqual([...new Set(drawn.flat())].sort(), [...WHEELED].sort());
+  assert.ok(drawn.some(list => new Set(list).size > 1), '同一場的敵車各自挑');
+  // 數值跟著車種走。
+  const { cars } = defaultTuning();
+  for (const car of enemiesOf(1)) {
+    assert.deepEqual([car.maxHp, car.hp, car.armor, car.weight], [32768, 32768, cars[car.kind].armor, cars[car.kind].weight + 5]);
+  }
+  assert.deepEqual(enemiesOf(7, 'test').map(car => car.kind), ['buggy', 'buggy']);
+});
+
+test('車身圖：5 台車各有 32 方向 × 6 色的原作圖，戰場與車庫都依車種畫', async () => {
+  const { SPRITES } = await import('../game/sprites/index.mjs');
+  const { readFile } = await import('node:fs/promises');
+  for (const kind of WHEELED) {
+    const { image, cell, directions, colors, offsets } = SPRITES[kind];
+    assert.ok(image.endsWith(`/${kind}.png`), kind);
+    assert.deepEqual([directions, colors, offsets.length], [32, 6, 32], kind);
+    const bytes = await readFile(new URL(`../game/sprites/${kind}.png`, import.meta.url));
+    assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [cell.width * 32, cell.height * 6], kind);
+  }
+  // 加查詢字串拿一份全新的模組，才不會把假的圖像留在快取裡給別的測試用。
+  const { drawVehicle, drawGarage } = await import('../game/paint.mjs?bykind');
+  const saved = globalThis.Image;
+  const images = [];
+  globalThis.Image = class {
+    constructor() { Object.assign(this, { complete: false, naturalWidth: 0, listeners: [] }); images.push(this); }
+    addEventListener(type, listener) { if (type === 'load') this.listeners.push(listener); }
+    load() { Object.assign(this, { complete: true, naturalWidth: 1 }); for (const listener of this.listeners.splice(0)) listener(); }
+  };
+  try {
+    const drawn = [];
+    const context = new Proxy({}, { get: (_, name) => (...args) => { if (name === 'drawImage') drawn.push(args[0].src.split('/').at(-1)); }, set: () => true });
+    const canvas = { width: 216, height: 150, getContext: () => context };
+    for (const kind of WHEELED) {
+      // 車庫：圖還沒載完時等的是自己這台車的圖，載完自動重畫。
+      drawGarage(canvas, kind, '#ff716b');
+      assert.deepEqual(drawn.splice(0), [], kind + ' 載入前');
+      assert.ok(images.at(-1).src.endsWith(`/${kind}.png`), kind);
+      images.at(-1).load();
+      assert.deepEqual(drawn.splice(0), [kind + '.png']);
+      drawVehicle(context, { x: 10, y: 10, angle: 1, kind, color: '#ff716b', radius: 15, hp: 1 });
+      assert.deepEqual(drawn.splice(0), [kind + '.png']);
+    }
+  } finally {
+    if (saved === undefined) delete globalThis.Image; else globalThis.Image = saved;
+  }
+});
+
+// 解開 8 位元 RGBA 的 PNG，只用來量圖的範圍。
+async function readPng(url) {
+  const { readFile } = await import('node:fs/promises');
+  const { inflateSync } = await import('node:zlib');
+  const bytes = await readFile(url);
+  const width = bytes.readUInt32BE(16);
+  assert.deepEqual([bytes[24], bytes[25], bytes[28]], [8, 6, 0]); // 8 位元 RGBA、不交錯
+  const chunks = [];
+  for (let at = 8; at < bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+    if (bytes.toString('latin1', at + 4, at + 8) === 'IDAT') chunks.push(bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at)));
+  }
+  const raw = inflateSync(Buffer.concat(chunks));
+  const stride = width * 4;
+  const pixels = Buffer.alloc(stride * bytes.readUInt32BE(20));
+  for (let i = 0; i < pixels.length; i++) {
+    const row = Math.floor(i / stride);
+    const x = i % stride;
+    const left = x >= 4 ? pixels[i - 4] : 0;
+    const up = row ? pixels[i - stride] : 0;
+    const corner = row && x >= 4 ? pixels[i - stride - 4] : 0;
+    const [a, b, c] = [left, up, corner].map(value => Math.abs(left + up - corner - value));
+    const paeth = a <= b && a <= c ? left : b <= c ? up : corner;
+    pixels[i] = (raw[row * (stride + 1) + 1 + x] + [0, left, up, (left + up) >> 1, paeth][raw[row * (stride + 1)]]) & 255;
+  }
+  return (x, y) => pixels[y * stride + x * 4 + 3];
+}
+
+test('車身圖照原作大小畫（和碰撞區同一個係數），每個方向的車身都蓋在兩個碰撞圓上', async () => {
+  const { drawVehicle, drawGarage } = await import('../game/paint.mjs?size');
+  const saved = globalThis.Image;
+  globalThis.Image = class { constructor() { Object.assign(this, { complete: true, naturalWidth: 1 }); } addEventListener() {} };
+  try {
+    for (const kind of WHEELED) {
+      const { hit } = defaultTuning().cars[kind];
+      const zoom = hit.size * hit.scale / 65536; // 原作畫車的縮放：車體大小 × 208 ÷ 65536
+      const alpha = await readPng(new URL(`../game/sprites/${kind}.png`, import.meta.url));
+      for (const direction of [0, 4, 8, 16, 24]) {
+        const angle = direction * Math.PI / 16 - Math.PI / 2;
+        let args;
+        const context = new Proxy({}, { get: (_, name) => (...values) => { if (name === 'drawImage') args = values; }, set: () => true });
+        drawVehicle(context, { x: 300, y: 200, angle, kind, color: '#ff716b', radius: 15, hp: 1 });
+        const [, sx, sy, sw, sh, dx, dy, dw, dh] = args;
+        assert.ok(Math.abs(dw - sw * zoom) < 1e-9 && Math.abs(dh - sh * zoom) < 1e-9, `${kind} 的圖大小`);
+        const xs = [];
+        const ys = [];
+        for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) if (alpha(sx + x, sy + y) === 255) { xs.push(x); ys.push(y); }
+        const middle = [dx + (Math.min(...xs) + Math.max(...xs) + 1) / 2 * zoom, dy + (Math.min(...ys) + Math.max(...ys) + 1) / 2 * zoom];
+        // 兩個碰撞圓的中心：位置原始值 × 車體大小 × 208 ÷ 256 ÷ 65536，負值在車頭方向。
+        const ahead = -(hit.frontOffset + hit.rearOffset) / 2 * zoom / 256;
+        const target = [300 + Math.cos(angle) * ahead, 200 + Math.sin(angle) * ahead];
+        assert.ok(Math.hypot(middle[0] - target[0], middle[1] - target[1]) < 1.5, `${kind} 方向 ${direction} 圖偏了 (${middle} 對 ${target})`);
+      }
+      // 車庫裡的車身置中在 216×150 畫布的中心，整台都在畫布內。
+      let args;
+      const context = new Proxy({}, { get: (_, name) => (...values) => { if (name === 'drawImage') args = values; }, set: () => true });
+      drawGarage({ width: 216, height: 150, getContext: () => context }, kind, '#ff716b');
+      const [, sx, sy, sw, sh, dx, dy, dw] = args;
+      const xs = [];
+      const ys = [];
+      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) if (alpha(sx + x, sy + y) === 255) { xs.push(dx + x * dw / sw); ys.push(dy + y * dw / sw); }
+      const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      assert.ok(left >= 0 && right <= 216 && top >= 0 && bottom <= 150, `${kind} 超出車庫畫布`);
+      assert.ok(Math.hypot((left + right) / 2 - 108, (top + bottom) / 2 - 75) < 4, `${kind} 在車庫沒有置中`);
+    }
+  } finally {
+    if (saved === undefined) delete globalThis.Image; else globalThis.Image = saved;
+  }
+});
+
 const equipped = (session, id = 'host') => session.view(id).self.slots.map(item => item?.key ?? null);
 function limitedMap(car, limit = true) {
   const session = new Session({ ...profile, car }, 1, seeded(51));
@@ -1995,7 +2291,7 @@ test('配裝容量的共用判斷：回報超過容量的是前排還是後排�
   const { WEAPONS, equipOverflow, loadTotals } = await import('../game/catalog.mjs');
   const sizes = Object.fromEntries(Object.entries(WEAPONS).map(([key, spec]) => [key, spec.size]));
   assert.deepEqual(sizes, { vulcan: 1 });
-  assert.deepEqual(Object.keys(CARS).map(car => [CARS[car].front, CARS[car].rear]), [[2, 2]]);
+  assert.deepEqual(Object.keys(CARS).map(car => [CARS[car].front, CARS[car].rear]), [[2, 2], [3, 3], [3, 4], [1, 3], [4, 3]]);
   const item = (id, key, level = 1) => ({ id, key, level });
   const slots = [item(1, 'vulcan'), null, null, item(2, 'vulcan'), null, null];
   assert.deepEqual(loadTotals(slots), { front: 1, rear: 1 });
@@ -2336,7 +2632,9 @@ test('數值表：開局傳入自訂數值，武器傷害與車輛血量跟著�
 
 test('數值表：自訂的敵車血量、BOSS 倍率與敵人數量套用到新戰鬥', () => {
   const players = [{ ...new Session(profile).players[0] }];
-  const normal = new Battle(players, 1, 'battle', 0, seeded(1), { cars: { buggy: { hp: 500 } } });
+  // 敵車的車種是隨機的，血量要 5 種車都改。
+  const everyCar = Object.fromEntries(WHEELED.map(id => [id, { hp: 500 }]));
+  const normal = new Battle(players, 1, 'battle', 0, seeded(1), { cars: everyCar });
   assert.ok(normal.cars.filter(car => car.team === 1).every(car => car.maxHp === 500 && car.hp === 500));
   const boss = new Battle(players, 15, 'boss', 0, seeded(1), { cars: { buggy: { hp: 1000 } } });
   assert.equal(boss.cars.find(car => car.team === 1).maxHp, 3000);
@@ -2353,7 +2651,7 @@ test('數值表：執行中替換立即套用，目前血量不超過新上限',
   const battle = fight(session);
   session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
   const car = battle.cars.find(entry => entry.team === 0);
-  const target = battle.cars.find(entry => entry.team === 1);
+  const target = asBuggy(battle, battle.cars.find(entry => entry.team === 1));
   for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 700 });
   const { x, y } = battle.arena.spawn;
   Object.assign(target, { x: x + 143, y, angle: Math.PI, hp: 90000, maxHp: 90000, role: 'dummy', speed: 0 });
@@ -2767,7 +3065,44 @@ function assertParked(battle, label) {
     assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.radius + b.radius, `${label} ${a.id} 與 ${b.id} 重疊`)));
 }
 
+// 最大的車身半徑是武裝巴士的碰撞圓：原始半徑 4608 × (size 420 × scale 208 ÷ 256) ÷ 65536。
+const LARGEST = 4608 * (420 * 208 / 256) / 65536;
+// 一台車實際佔的兩個圓（半徑與位置照原作資料換算；位置的原始值為負表示在車頭方向）。
+function bodyOf(car) {
+  const { hit } = defaultTuning().cars[car.kind];
+  const factor = hit.size * hit.scale / 256 / 65536;
+  return [[hit.frontRadius, hit.frontOffset], [hit.rearRadius, hit.rearOffset]].map(([radius, offset]) =>
+    ({ x: car.x - Math.cos(car.angle) * offset * factor, y: car.y - Math.sin(car.angle) * offset * factor, r: radius * factor }));
+}
+// 車身的兩個圓都不插進擋車格、也不和別台車的碰在一起，否則長車一開場就嵌在牆裡或撞成一團。
+function assertBodiesClear(battle, label) {
+  for (const car of battle.cars) {
+    for (const circle of bodyOf(car)) assert.ok(!battle.blocked(circle.x, circle.y, circle.r), `${label} ${car.id}（${car.kind}）車身插進牆裡`);
+  }
+  battle.cars.forEach((a, i) => battle.cars.slice(i + 1).forEach(b =>
+    assert.ok(!bodyOf(a).some(one => bodyOf(b).some(two => Math.hypot(one.x - two.x, one.y - two.y) < one.r + two.r)), `${label} ${a.id} 與 ${b.id} 車身碰在一起`)));
+}
+
 for (const [id, name] of ORIGINAL_ARENAS) {
+  test(`出生點（${name}）：5 種車各開 1～4 台，不卡牆、車身不插牆也不互碰，隊友在出生點旁邊`, () => {
+    for (const kind of WHEELED) {
+      for (let size = 1; size <= 4; size++) {
+        const players = players4().slice(0, size).map(player => ({ ...player, car: kind }));
+        const battle = new Battle(players, 1, 'battle', 0, seeded(size), undefined, id);
+        const label = size + ' 台 ' + kind;
+        assertParked(battle, label);
+        assertBodiesClear(battle, label);
+        const { spawn } = battle.arena;
+        const [first, ...rest] = battle.cars.filter(car => car.team === 0);
+        assert.deepEqual([first.x, first.y], [spawn.x, spawn.y], label + ' 第一位不在出生點');
+        for (const other of rest) {
+          assert.ok(Math.hypot(other.x - spawn.x, other.y - spawn.y) < 160, label + ' 隊友離出生點太遠');
+          assert.ok(openLine(battle.arena, spawn, other), `${label} 隊友 ${other.id} 隔在牆後`);
+        }
+      }
+    }
+  });
+
   test(`出生點（${name}）：1～4 位玩家都不卡牆、不重疊，第一位在出生點、隊友在旁邊且中間沒有牆`, () => {
     for (let size = 1; size <= 4; size++) {
       const battle = new Battle(players4().slice(0, size), 1, 'battle', 0, seeded(size), undefined, id);
@@ -2823,7 +3158,8 @@ for (const [id, name] of ORIGINAL_ARENAS) {
           const battle = new Battle(players4().slice(0, size), floor, type, seed % BOSSES.length, seeded(seed * 104729), undefined, id);
           const { spawn } = battle.arena;
           assertParked(battle, label);
-          map ??= drivableFrom(battle.arena, Math.max(...battle.cars.map(car => car.radius)));
+          assertBodiesClear(battle, label);
+          map ??= drivableFrom(battle.arena, LARGEST); // 最大的車也要開得到每一台敵車
           const enemies = battle.cars.filter(car => car.team === 1);
           assert.ok(enemies.length >= 1);
           for (const enemy of enemies) {
@@ -2837,6 +3173,20 @@ for (const [id, name] of ORIGINAL_ARENAS) {
     assert.equal(map.reached, map.free, '有開車到不了的空地');
   });
 }
+
+test('試車場裡停在牆邊換成大車：換好的車挪到旁邊的空位，不會卡在牆裡', () => {
+  const session = new Session(profile, 1, seeded(51));
+  const battle = session.battleFor('host');
+  const own = () => battle.cars.find(car => car.id === 'host');
+  const { x, y } = battle.arena.spawn;
+  const wall = eastWall(battle.arena, x, y);
+  place(own(), wall - 16, y, 0);
+  assert.ok(!battle.blocked(own().x, own().y, own().radius), '越野車貼著牆停得下');
+  session.dispatch('host', { type: 'profile', profile: { ...profile, car: 'bus' } });
+  assert.equal(own().kind, 'bus');
+  assert.ok(!battle.blocked(own().x, own().y, own().radius), '巴士卡在牆裡');
+  assert.ok(Math.hypot(own().x - (wall - 16), own().y - y) < 80, '只挪到附近');
+});
 
 test('出生點：同一組種子位置相同，不同種子位置不同', () => {
   const where = seed => new Battle(players4().slice(0, 1), 5, 'battle', 0, seeded(seed), undefined, 'wasteland').cars.filter(car => car.team === 1).map(car => [car.x, car.y].join());
@@ -3045,7 +3395,7 @@ function aimedShot(session) {
   const battle = fight(session);
   session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
   const car = battle.cars.find(entry => entry.team === 0);
-  const target = battle.cars.find(entry => entry.team === 1);
+  const target = asBuggy(battle, battle.cars.find(entry => entry.team === 1));
   for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 700 });
   const { x, y } = battle.arena.spawn;
   Object.assign(target, { x: x + 143, y, angle: Math.PI, hp: 90000, maxHp: 90000, role: 'dummy', speed: 0 });

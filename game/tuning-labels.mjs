@@ -16,6 +16,11 @@ const CAR_FIELDS = {
   'grip.base': '抓地力（每步追車頭幾度）', 'grip.lossSpeed': '開始打滑的速度', 'grip.lossStep': '每超過多少速度抓地少 1 度',
   'grip.wall': '撞牆時行進方向轉回幾度',
   refSpeed: '撞擊與擊退的基準速度', ramPower: '衝撞力',
+  // 車身本身是武器的車（壓路機）才有。
+  'body.lowSpeed': '車身傷人的最低速度', 'body.lowDamage': '車身攻擊力（第一段）',
+  'body.highSpeed': '車身第二段的速度', 'body.highDamage': '車身攻擊力（第二段）',
+  'body.hitStop': '車身命中停頓（步）', 'body.invuln': '車身命中後無敵（步）',
+  'body.knockSteps': '車身擊退持續（步）', 'body.knockForce': '車身擊退力',
 };
 
 // weapons.<武器>.<這裡的鍵>：每把武器共用。
@@ -42,7 +47,7 @@ const OTHER_FIELDS = {
 };
 
 const GROUPS = {
-  cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾',
+  cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
   enemy: '電腦敵車', battle: '戰鬥規則', economy: '補給與回復',
 };
 const NAMED = { cars: CARS, weapons: WEAPONS };

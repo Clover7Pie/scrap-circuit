@@ -1,5 +1,5 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
-import { BOSSES, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, weaponModifiers, weaponStats } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, canAutoFire, clamp, defaultTuning, mergeTuning, pick, weaponModifiers, weaponStats } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -51,7 +51,8 @@ export class Battle {
       const rules = this.tuning.battle;
       const count = 1 + rules.enemyCountFloors.filter(from => floor >= from).length + (type === 'elite' ? rules.enemyCountElite : 0) +
         (players.length - 1) * rules.enemyCountPerExtraPlayer;
-      for (let index = 0; index < count; index++) this.cars.push(this.enemy('buggy', undefined, undefined, 'floor'));
+      // 每台敵車各自從現有的車裡挑一種。
+      for (let index = 0; index < count; index++) this.cars.push(this.enemy(pick(Object.keys(CARS), this.random), undefined, undefined, 'floor'));
     }
   }
 
@@ -111,7 +112,7 @@ export class Battle {
     const geometry = carGeometry(profile.hit);
     const car = this.buildCar({
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
-      ...this.playerSpot(position, Math.max(geometry.front.radius, geometry.rear.radius)),
+      ...this.playerSpot(position, geometry),
       angle: 0, guns, rule: 'player',
       mods: { bonusHp, drive: 1 + count('drive') * .20, drag: curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
     });
@@ -136,7 +137,14 @@ export class Battle {
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);
-      if (changed) Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: car.moveAngle, speed: car.speed });
+      if (changed) {
+        Object.assign(current, { x: car.x, y: car.y, angle: car.angle, moveAngle: car.moveAngle, speed: car.speed });
+        // 換成比較大的車時，原地可能卡在牆裡（卡住就開不動），挪到最近的空位。
+        if (this.blocked(current.x, current.y, current.radius)) {
+          const others = this.cars.filter(entry => entry !== current);
+          [current.x, current.y] = this.openSpot(current.x, current.y, current.radius, current, () => true, others);
+        }
+      }
       current.color = player.color;
       current.name = player.name;
       current.guns.forEach((gun, index) => { if (gun) gun.auto = player.slots[index].auto; });
@@ -147,8 +155,10 @@ export class Battle {
   // rule：floor 一般敵車、boss 血量加倍的 BOSS、fixed 練習用的固定靶（role 是 dummy 不動不打、turret 原地轉向開火）。
   enemy(kind, x, y, rule, role = null, accept = undefined) {
     const geometry = carGeometry(this.tuning.cars[kind].hit);
-    const radius = Math.max(geometry.front.radius, geometry.rear.radius);
-    [x, y] = x === undefined ? this.farSpot(radius) : this.openSpot(x, y, radius, accept);
+    const shape = { geometry, angle: Math.PI };
+    // 隨機出生的敵車用最大的車身半徑找空地：不管玩家開哪台車，都開得到敵車旁邊，不會有敵車生在大車進不去的角落。
+    [x, y] = x === undefined ? this.farSpot(this.largestRadius(), shape)
+      : this.openSpot(x, y, Math.max(geometry.front.radius, geometry.rear.radius), shape, accept);
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
@@ -160,34 +170,46 @@ export class Battle {
     return car;
   }
 
+  largestRadius() {
+    return Math.max(...Object.values(this.tuning.cars).map(({ hit }) => {
+      const { front, rear } = carGeometry(hit);
+      return Math.max(front.radius, rear.radius);
+    }));
+  }
+
   // 玩家在出生點附近並排（車頭朝東，所以排在南北兩側）：第一位在出生點，其他人依序找最近的空位。
-  playerSpot(position, radius) {
+  playerSpot(position, geometry) {
     const { x, y } = this.arena.spawn;
     const [dx, dy] = [[0, 0], [0, -64], [0, 64], [-64, 0]][position % 4];
-    const [px, py] = this.openSpot(x + dx, y + dy, radius);
+    const radius = Math.max(geometry.front.radius, geometry.rear.radius);
+    const [px, py] = this.openSpot(x + dx, y + dy, radius, { geometry, angle: 0 });
     return { x: px, y: py };
   }
 
   // 用戰鬥自己的亂數挑隨機空地：不碰牆、不壓到其他車、離玩家出生點夠遠；多次抽不到才從出生點對面往外找。
-  farSpot(radius) {
+  farSpot(radius, shape) {
     const { spawn, size } = this.arena;
     for (let attempt = 0; attempt < 400; attempt++) {
       const x = this.random() * size;
       const y = this.random() * size;
-      if (Math.hypot(x - spawn.x, y - spawn.y) >= ENEMY_SPAWN_DISTANCE && this.isFree(x, y, radius)) return [x, y];
+      if (Math.hypot(x - spawn.x, y - spawn.y) >= ENEMY_SPAWN_DISTANCE && this.isFree(x, y, radius, shape)) return [x, y];
     }
-    return this.openSpot(size - spawn.x, size - spawn.y, radius);
+    return this.openSpot(size - spawn.x, size - spawn.y, radius, shape);
   }
 
-  // 不碰牆、也不和其他車重疊。
-  isFree(x, y, radius) {
-    return !this.blocked(x, y, radius + 4) &&
-      !this.cars.some(car => car.hp > 0 && !car.removed && Math.hypot(car.x - x, car.y - y) < car.radius + radius + 4);
+  // 不碰牆、也不和其他車重疊。radius 是車的移動半徑；shape（{ geometry, angle }）是出生時實際佔的兩個碰撞圓，
+  // 長車的車尾會超出移動半徑，所以兩個圓也不能插進牆或碰到別台車的圓。
+  isFree(x, y, radius, shape, cars = this.cars) {
+    if (this.blocked(x, y, radius + 4)) return false;
+    const circles = this.circlesOf({ ...shape, x, y });
+    if (circles.some(circle => this.blocked(circle.x, circle.y, circle.r))) return false;
+    return !cars.some(car => car.hp > 0 && !car.removed && (Math.hypot(car.x - x, car.y - y) < car.radius + radius + 4 ||
+      this.circlesOf(car).some(other => circles.some(circle => Math.hypot(circle.x - other.x, circle.y - other.y) < circle.r + other.r))));
   }
 
   // 從指定位置往外一圈圈找，回傳最近一個空位；accept 可以再加限制。
-  openSpot(x, y, radius, accept = () => true) {
-    const free = (px, py) => this.isFree(px, py, radius) && accept(px, py);
+  openSpot(x, y, radius, shape, accept = () => true, cars = this.cars) {
+    const free = (px, py) => this.isFree(px, py, radius, shape, cars) && accept(px, py);
     if (free(x, y)) return [x, y];
     for (let ring = 8; ring <= 480; ring += 8) {
       const steps = Math.max(8, Math.round(ring * TAU / 16));
@@ -508,8 +530,17 @@ export class Battle {
     return true;
   }
 
+  // 車身此刻是不是武器（壓路機高速時）：回傳要打出去的攻擊，不是就回傳 null。
+  bodyAttack(car) {
+    const { body } = this.tuning.cars[car.kind];
+    if (!body || car.speed < body.lowSpeed) return null;
+    const { hitStop, invuln, knockSteps, knockForce } = body;
+    return { damage: car.speed >= body.highSpeed ? body.highDamage : body.lowDamage, hitStop, invuln, knockSteps, knockForce };
+  }
+
   // 車撞車：每一對車在剛接觸的那一步算一次（黏在一起推擠不重複算）。
   // 傷害 ＝ 衝撞力 × 速度係數 ÷ 256 × 重量係數 ÷ 256 ÷ 2 － 對方被撞那一面的裝甲，兩台車都會停頓。
+  // 車身是武器的車（見 bodyAttack）不做一般的衝撞，改在接觸期間每一步打對方一次；對方停頓或無敵時打不到。
   collideCars(alive) {
     const touching = new Set();
     for (let left = 0; left < alive.length; left++) {
@@ -520,8 +551,12 @@ export class Battle {
         const aSide = this.contactSide(a, b);
         if (aSide) {
           const key = a.id + '|' + b.id;
+          const bSide = this.contactSide(b, a) ?? 'front';
+          const [aBody, bBody] = [this.bodyAttack(a), this.bodyAttack(b)];
           touching.add(key);
-          if (!this.contacts.has(key)) this.ram(a, b, aSide, this.contactSide(b, a));
+          if (!this.contacts.has(key)) this.ram(a, b, aSide, bSide);
+          if (aBody) this.strike(b, aBody, bSide, a);
+          if (bBody) this.strike(a, bBody, aSide, b);
         }
         const gap = a.radius + b.radius - distance(a, b);
         if (gap <= 0) continue;
@@ -543,7 +578,8 @@ export class Battle {
       const power = this.tuning.cars[rammer.kind].ramPower * speedFactor / 256 * weightFactor / 256;
       return { damage: power / 2 - victim.armor[side], stop: Math.floor(speedFactor / ramStopDivisor) + 1 };
     };
-    const hits = [[a, b, bSide ?? 'front'], [b, a, aSide]].map(([rammer, victim, side]) => [victim, blow(rammer, victim, side)]);
+    const hits = [[a, b, bSide], [b, a, aSide]].filter(([rammer]) => !this.bodyAttack(rammer))
+      .map(([rammer, victim, side]) => [victim, blow(rammer, victim, side)]);
     // 先判斷兩邊能不能受傷再一起扣，才不會因為誰先算而互相影響。
     const hurt = hits.map(([victim, { damage }]) => !this.immune(victim) && damage > 0);
     const down = hits.map(([victim, { damage }], index) => hurt[index] && this.damage(victim, damage));

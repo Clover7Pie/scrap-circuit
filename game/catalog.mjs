@@ -25,6 +25,50 @@ const TUNING = {
       grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
       refSpeed: 1184, ramPower: 768,
     },
+    // 另外 4 台輪胎車，換算方式同越野車。下面幾項原作資料裡沒有，是推測值：
+    //   steer.amount：越野車用的是實測反推值 16（原作最大 36）；其他車沒有可用的實測，一律用原作最大轉向量 × 16 ÷ 36
+    //     （拉力車 22→9.8、壓路機 11→4.9、三輪機車 36→16、武裝巴士 29→12.9），讓 5 台車的轉向快慢比例照原作。
+    //   steer.minSpeed 16、grip.wall 11：只實測過越野車，4 台車沿用。
+    //   topTaperRange 0、topTaperFactor 1（不減弱）：原作行駛程式沒有「接近極速時加速變弱」，照程式資料；越野車的那一段是實測軌跡來的。
+    rally: {
+      hp: 32768, front: 3, rear: 3, weight: 230,
+      armor: { front: 259, rear: 156 },
+      hit: { size: 332, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -1024, rearOffset: 3840 },
+      maxSpeed: 1456, reverseSpeed: 1152, accel: 21, reverseAccel: 81, brake: 72, coast: 11, topTaperRange: 0, topTaperFactor: 1,
+      steer: { amount: 9.8, low: 68, high: 54, throttle: 204 / 256, reverse: 188 / 256, minSpeed: 16 },
+      grip: { base: 8, lossSpeed: 912, lossStep: 128, wall: 11 },
+      refSpeed: 1456, ramPower: 800,
+    },
+    roller: {
+      hp: 32768, front: 3, rear: 4, weight: 380,
+      armor: { front: 404, rear: 256 },
+      hit: { size: 440, scale: 208, frontRadius: 3840, rearRadius: 3840, frontOffset: -2560, rearOffset: 2816 },
+      maxSpeed: 1536, reverseSpeed: 544, accel: 7, reverseAccel: 52, brake: 11, coast: 3, topTaperRange: 0, topTaperFactor: 1,
+      steer: { amount: 4.9, low: 85, high: 76, throttle: 247 / 256, reverse: 218 / 256, minSpeed: 16 },
+      grip: { base: 7, lossSpeed: 592, lossStep: 128, wall: 11 },
+      refSpeed: 1344, ramPower: 1088,
+      // 高速時車身本身就是武器（分析報告 9.24、攻擊資料 0x0606E050／0x0606E05C）：速度 lowSpeed 以上用 lowDamage、
+      // highSpeed 以上用 highDamage 打碰到的車，這段時間不算一般的車撞車。hitStop 停頓、invuln 無敵（步）、不擊退。
+      body: { lowSpeed: 864, lowDamage: 4224, highSpeed: 1536, highDamage: 4864, hitStop: 12, invuln: 2, knockSteps: 0, knockForce: 0 },
+    },
+    trike: {
+      hp: 32768, front: 1, rear: 3, weight: 256,
+      armor: { front: 240, rear: 432 },
+      hit: { size: 256, scale: 208, frontRadius: 4096, rearRadius: 4608, frontOffset: -3584, rearOffset: 3328 },
+      maxSpeed: 1184, reverseSpeed: 896, accel: 23, reverseAccel: 72, brake: 23, coast: 6, topTaperRange: 0, topTaperFactor: 1,
+      steer: { amount: 16, low: 64, high: 38, throttle: .75, reverse: .625, minSpeed: 16 },
+      grip: { base: 8, lossSpeed: 512, lossStep: 128, wall: 11 },
+      refSpeed: 1184, ramPower: 768,
+    },
+    bus: {
+      hp: 32768, front: 4, rear: 3, weight: 488,
+      armor: { front: 464, rear: 416 },
+      hit: { size: 420, scale: 208, frontRadius: 4608, rearRadius: 4608, frontOffset: -2304, rearOffset: 6656 },
+      maxSpeed: 1120, reverseSpeed: 832, accel: 62, reverseAccel: 80, brake: 148, coast: 18, topTaperRange: 0, topTaperFactor: 1,
+      steer: { amount: 12.9, low: 87, high: 85, throttle: 241 / 256, reverse: 222 / 256, minSpeed: 16 },
+      grip: { base: 9, lossSpeed: 992, lossStep: 128, wall: 11 },
+      refSpeed: 1056, ramPower: 768,
+    },
   },
   weapons: {
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
@@ -85,6 +129,10 @@ export function mergeTuning(base, patch) {
 
 const CAR_INFO = {
   buggy: { name: '越野車', role: '輪胎車', spec: '數值平均的輪胎車，會甩尾；裝甲薄，前 144、後 101。', color: '#e0524a' },
+  rally: { name: '拉力車', role: '輪胎車', spec: '跑得快、煞得住的輪胎車；裝甲偏薄，前 259、後 156。', color: '#d8d8e0' },
+  roller: { name: '壓路機', role: '輪胎車', spec: '起步慢，高速時車身會傷人（含隊友）；裝甲前 404、後 256。', color: '#5f8f3a' },
+  trike: { name: '三輪機車', role: '輪胎車', spec: '後裝甲厚的輪胎車，前排容量只有 1；裝甲前 240、後 432。', color: '#3fae6a' },
+  bus: { name: '武裝巴士', role: '輪胎車', spec: '又大又重，起步與煞車都猛；裝甲最厚，前 464、後 416。', color: '#e8503a' },
 };
 
 const WEAPON_INFO = {

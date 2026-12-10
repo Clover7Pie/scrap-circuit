@@ -1,4 +1,4 @@
-"""Generate the original-art sprites the game uses (the buggy in 32 directions x 6 colours, and the 30mm bullet).
+"""Generate the original-art sprites the game uses (the five wheeled cars in 32 directions x 6 colours, and the 30mm bullet).
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
@@ -12,9 +12,14 @@ Build-time only; the game never needs this at runtime. Usage (run with `python -
                   the background is keyed out and the picture halved back to its real size
 
 Outputs, all in <out> (the one folder to replace when swapping art):
-  buggy.png   one sheet, 32 columns (directions: 0 = nose up, clockwise, 11.25 degrees each) x 6 rows (original palettes 0-5)
+  <car>.png   one sheet per car (buggy, rally, roller, trike, bus), 32 columns (directions: 0 = nose up, clockwise,
+              11.25 degrees each) x 6 rows (original palettes 0-5)
   vulcan.png  the 30mm bullet
-  index.mjs   sheet sizes and each direction's drawing offset (relative to the car position); the game reads only this
+  index.mjs   sheet sizes and each direction's drawing offset; the game reads only this
+
+Offsets are in sprite pixels and centre the opaque part of every direction on the origin. The original's own anchoring
+drifts away from the car position when facing east, south or west, so it is not used; the game scales the picture by the
+car's size (the same factor as its hit circles) and centres it on them (game/paint.mjs).
 """
 import argparse
 import json
@@ -24,7 +29,14 @@ import sys
 from PIL import Image
 
 BULLET_BACKGROUND = (86, 110, 80)
-VEHICLE_ID = 2  # BUGGY
+# 遊戲裡的車代號 -> 原作的載具編號（BUGGY、RALLY、ROAD ROLLER、TRIKE、ARMED BUS）。
+VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10}
+
+
+def centred(image):
+    """Offset that puts the middle of the opaque pixels (shadows are half transparent) on the origin."""
+    left, top, right, bottom = image.getchannel('A').point(lambda a: 255 if a == 255 else 0).getbbox()
+    return [-(left + right) / 2, -(top + bottom) / 2]
 
 
 def main():
@@ -41,19 +53,33 @@ def main():
 
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    car = Vehicle(pathlib.Path(args.exe).read_bytes(), pathlib.Path(args.ply).read_bytes(), VEHICLE_ID)
+    exe, ply = pathlib.Path(args.exe).read_bytes(), pathlib.Path(args.ply).read_bytes()
 
-    frames = [[car.image(direction, color) for direction in range(32)] for color in range(6)]
-    # The drawing offset must not depend on the colour; check it so one table serves every row.
-    offsets = [[(left, top) for _, left, top in row] for row in frames]
-    assert all(row == offsets[0] for row in offsets), 'offsets differ between colours'
-    cell_w = max(image.width for row in frames for image, _, _ in row)
-    cell_h = max(image.height for row in frames for image, _, _ in row)
-    sheet = Image.new('RGBA', (cell_w * 32, cell_h * 6), (0, 0, 0, 0))
-    for row_index, row in enumerate(frames):
-        for direction, (image, _, _) in enumerate(row):
-            sheet.alpha_composite(image, (direction * cell_w, row_index * cell_h))
-    sheet.save(out / 'buggy.png', optimize=True)
+    entries = []
+    for name, vehicle_id in VEHICLES.items():
+        car = Vehicle(exe, ply, vehicle_id)
+        # 姿勢 0 的 32 張（車的平常姿勢），每種配色各一排。
+        frames = [[car.image(direction, color)[0] for direction in range(32)] for color in range(6)]
+        # The drawing offset must not depend on the colour; check it so one table serves every row.
+        offsets = [[centred(image) for image in row] for row in frames]
+        assert all(row == offsets[0] for row in offsets), f'{name}: offsets differ between colours'
+        cell_w = max(image.width for row in frames for image in row)
+        cell_h = max(image.height for row in frames for image in row)
+        sheet = Image.new('RGBA', (cell_w * 32, cell_h * 6), (0, 0, 0, 0))
+        for row_index, row in enumerate(frames):
+            for direction, image in enumerate(row):
+                sheet.alpha_composite(image, (direction * cell_w, row_index * cell_h))
+        sheet.save(out / f'{name}.png', optimize=True)
+        entries += [
+            f'  {name}: {{',
+            f"    image: new URL('./{name}.png', import.meta.url).href,",
+            f'    cell: {{ width: {cell_w}, height: {cell_h} }},',
+            '    directions: 32,',
+            '    colors: 6,',
+            f'    offsets: {json.dumps(offsets[0])},',
+            '  },',
+        ]
+        print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
 
     bullet = Image.open(args.bullet).convert('RGBA')
     pixels = bullet.load()
@@ -66,16 +92,10 @@ def main():
     bullet.save(out / 'vulcan.png', optimize=True)
 
     lines = [
-        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：越野車 32 方向 x 6 種配色，與 30mm 火神砲的子彈。',
-        '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。offsets 是每個方向的圖左上角相對車子位置的位移。',
+        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：5 台輪胎車各 32 方向 x 6 種配色，與 30mm 火神砲的子彈。',
+        '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。offsets 讓每個方向的圖置中（單位是圖的像素）。',
         'export const SPRITES = {',
-        '  buggy: {',
-        "    image: new URL('./buggy.png', import.meta.url).href,",
-        f'    cell: {{ width: {cell_w}, height: {cell_h} }},',
-        '    directions: 32,',
-        '    colors: 6,',
-        f'    offsets: {json.dumps([list(pair) for pair in offsets[0]])},',
-        '  },',
+        *entries,
         '  vulcan: {',
         "    image: new URL('./vulcan.png', import.meta.url).href,",
         f'    width: {bullet.width},',
@@ -85,7 +105,7 @@ def main():
         '',
     ]
     (out / 'index.mjs').write_text('\n'.join(lines), encoding='utf-8')
-    print('buggy sheet', sheet.size, 'cell', (cell_w, cell_h), 'bullet', bullet.size)
+    print('bullet', bullet.size)
 
 
 if __name__ == '__main__':
