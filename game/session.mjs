@@ -19,6 +19,7 @@ export class Session {
   constructor(profile, capacity = 1, random = Math.random, tuning = undefined) {
     this.random = random;
     this.tuning = mergeTuning(defaultTuning(), tuning);
+    this.tuningVersion = 0; // 每次 setTuning 遞增；連線層據此判斷要不要再把數值表送給隊員
     this.capacity = capacity;
     this.phase = 'lobby';
     this.players = [];
@@ -41,6 +42,7 @@ export class Session {
   // 部分或整份替換數值表：場上的車立即套用，目前血量與彈藥不超過新上限，帶進下一場的血量也一併夾住。
   setTuning(patch) {
     this.tuning = mergeTuning(this.tuning, patch);
+    this.tuningVersion++;
     for (const battle of [this.lobbyBattle, this.mapBattle, this.battle]) battle?.setTuning(this.tuning);
     for (const player of this.players) {
       player.hp = Math.min(player.hp, this.maxHp(player));
@@ -491,6 +493,15 @@ export class Session {
         if (this.active.every(entry => this.exitVotes[entry.id] === true)) this.dropDisconnected();
         else if (this.active.every(entry => this.exitVotes[entry.id] === 'open')) this.openSeats();
         else this.touch();
+      }
+      return;
+    }
+    if (message.type === 'tuning') {
+      // 金手指：只有房主能改。送來的是和預設值的差異，整份替換（這次沒有的欄位回到預設值）；格式不對就忽略。
+      const patch = message.tuning;
+      if (id === 'host' && patch !== null && typeof patch === 'object' && !Array.isArray(patch)) {
+        const next = mergeTuning(defaultTuning(), patch);
+        if (JSON.stringify(next) !== JSON.stringify(this.tuning)) this.setTuning(next);
       }
       return;
     }

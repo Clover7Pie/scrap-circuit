@@ -888,7 +888,7 @@ test('每個程式檔都帶版本號載入，避免混用快取裡的舊檔', as
   const { readFile, readdir } = await import('node:fs/promises');
   const html = await readFile(new URL('../game/index.html', import.meta.url), 'utf8');
   const listed = JSON.parse(html.match(/const files = (\[[^\]]*\])/)[1].replaceAll("'", '"'));
-  const modules = (await readdir(new URL('../game/', import.meta.url))).filter(name => name.endsWith('.mjs') && name !== 'clock.mjs');
+  const modules = (await readdir(new URL('../game/', import.meta.url))).filter(name => name.endsWith('.mjs') && !['clock.mjs', 'tuning-page.mjs'].includes(name));
   const arenas = (await readdir(new URL('../game/arenas/', import.meta.url))).filter(name => name.endsWith('.mjs'));
   const sprites = (await readdir(new URL('../game/sprites/', import.meta.url))).filter(name => name.endsWith('.mjs'));
   assert.deepEqual([...listed].sort(), [
@@ -2784,4 +2784,351 @@ test('鏡頭設定：只影響自己的畫面，不進入遊戲狀態，兩位�
   assert.equal(hostView.scale, 1);
   assert.ok(guestView.scale < 1);
   assert.ok(!JSON.stringify(host).includes('whole'));
+});
+
+// ---- 金手指：調整數值的網頁與套用 ----
+
+// 戰鬥中把一台固定靶擺在正前方，回傳「打一發會扣多少血」的函式。
+function aimedShot(session) {
+  const battle = fight(session);
+  session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
+  const car = battle.cars.find(entry => entry.team === 0);
+  const target = battle.cars.find(entry => entry.team === 1);
+  for (const other of battle.cars.filter(entry => entry.team === 1 && entry !== target)) Object.assign(other, { x: 800, y: 700 });
+  const { x, y } = battle.arena.spawn;
+  Object.assign(target, { x: x + 143, y, angle: Math.PI, hp: 90000, maxHp: 90000, role: 'dummy', speed: 0 });
+  Object.assign(car, { x, y, angle: 0, speed: 0 });
+  return () => {
+    const before = session.view('host').battle.cars.find(entry => entry.id === target.id).hp;
+    session.dispatch('host', { ...neutralInput, press: 1 << 1 });
+    frames(session, 20);
+    return before - session.view('host').battle.cars.find(entry => entry.id === target.id).hp;
+  };
+}
+
+test('金手指：房主送出調整後，進行中的戰鬥立即套用', () => {
+  const session = start();
+  const shoot = aimedShot(session);
+  assert.equal(shoot(), 896 - 144);
+  session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2000 } } } });
+  assert.equal(shoot(), 2000 - 144);
+  assert.equal(session.tuning.weapons.vulcan.damage, 2000);
+
+  session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2000 } }, cars: { buggy: { hp: 20000 } } } });
+  assert.equal(ownCar(session).maxHp, 20000);
+  assert.equal(ownCar(session).hp, 20000);
+});
+
+test('金手指：隊員送來的調整被忽略，數值不變', () => {
+  const session = start(2);
+  const before = JSON.stringify(session.tuning);
+  session.dispatch('guest-1', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 1 } }, cars: { buggy: { hp: 1 } } } });
+  assert.equal(JSON.stringify(session.tuning), before);
+  fight(session);
+  assert.equal(ownCar(session).maxHp, 32768);
+  // 房主自己送的仍然有效。
+  session.dispatch('host', { type: 'tuning', tuning: { cars: { buggy: { hp: 1000 } } } });
+  assert.equal(session.tuning.cars.buggy.hp, 1000);
+  assert.equal(ownCar(session).maxHp, 1000);
+});
+
+test('金手指：每次送的差異整份替換，這次沒有的欄位回到預設值', () => {
+  const session = start();
+  const shoot = aimedShot(session);
+  session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2000, cooldown: 30 } }, battle: { startDelay: 5 } } });
+  assert.equal(shoot(), 2000 - 144);
+  assert.equal(session.tuning.weapons.vulcan.cooldown, 30);
+  session.dispatch('host', { type: 'tuning', tuning: { battle: { startDelay: 5 } } });
+  assert.equal(session.tuning.weapons.vulcan.damage, 896);
+  assert.equal(session.tuning.weapons.vulcan.cooldown, 14);
+  assert.equal(session.tuning.battle.startDelay, 5);
+  frames(session, 40); // 等上一發的冷卻跑完
+  assert.equal(shoot(), 896 - 144);
+  session.dispatch('host', { type: 'tuning', tuning: {} });
+  assert.deepEqual(session.tuning, defaultTuning());
+});
+
+test('金手指：格式不對的調整被忽略，不會弄壞數值表', () => {
+  const session = start();
+  for (const tuning of [undefined, null, 'x', 5, [1, 2]]) session.dispatch('host', { type: 'tuning', tuning });
+  assert.deepEqual(session.tuning, defaultTuning());
+  session.dispatch('host', { type: 'tuning', tuning: { cars: { buggy: { hp: 'many', weight: Infinity } }, nonsense: { a: 1 } } });
+  assert.equal(session.tuning.cars.buggy.hp, 32768);
+  assert.equal(session.tuning.cars.buggy.weight, 220);
+});
+
+test('金手指：整份調整表不會放進每次送出的畫面資料', () => {
+  const session = start();
+  session.dispatch('host', { type: 'tuning', tuning: { economy: { campRepairFraction: .3737 } } });
+  assert.equal(session.tuning.economy.campRepairFraction, .3737);
+  assert.ok(!JSON.stringify(session.view('host')).includes('3737'));
+  assert.ok(!('tuning' in session.view('host')));
+});
+
+test('金手指：開局傳入的差異也是整份生效，戰鬥一開始就用調過的值', () => {
+  const session = start(1, { weapons: { vulcan: { damage: 1500 } } });
+  const shoot = aimedShot(session);
+  assert.equal(shoot(), 1500 - 144);
+});
+
+test('金手指：隊員收到房主生效的數值表，數值變動時才再送一次', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7), { weapons: { vulcan: { damage: 1500 } } });
+  const host = track(await HostRoom.open('TUNE01', session));
+  const received = [];
+  const guest = track(await GuestRoom.open('TUNE01', profile, { ...quiet, tuning: table => received.push(table) }));
+  const wait = () => new Promise(resolve => setTimeout(resolve, 20));
+  await wait();
+  assert.equal(received.length, 1);
+  assert.equal(received[0].weapons.vulcan.damage, 1500);
+  assert.deepEqual(received[0], session.tuning);
+
+  host.sendViews();
+  host.sendViews();
+  await wait();
+  assert.equal(received.length, 1, '數值沒變就不重送');
+
+  session.dispatch('host', { type: 'tuning', tuning: { weapons: { vulcan: { damage: 2200 } } } });
+  host.sendViews();
+  host.sendViews();
+  await wait();
+  assert.equal(received.length, 2);
+  assert.equal(received[1].weapons.vulcan.damage, 2200);
+  assert.equal(received[1].cars.buggy.hp, 32768, '送的是整份生效數值表');
+  assert.ok(guest);
+}));
+
+test('金手指：隊員重連後也會再收到一次數值表', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('TUNE02', session));
+  session.dispatch('host', { type: 'tuning', tuning: { cars: { buggy: { hp: 4321 } } } });
+  const received = [];
+  track(await GuestRoom.open('TUNE02', profile, { ...quiet, tuning: table => received.push(table) }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(received.at(-1).cars.buggy.hp, 4321);
+  assert.ok(host);
+}));
+
+test('金手指：沒有提供 tuning 回呼的舊呼叫方式也不會出錯', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(7));
+  const host = track(await HostRoom.open('TUNE03', session));
+  track(await GuestRoom.open('TUNE03', profile, quiet));
+  host.sendViews();
+  await new Promise(resolve => setTimeout(resolve, 20));
+}));
+
+// ---- 金手指網頁用的純資料函式 ----
+
+const tuningData = () => import('../game/tuning-data.mjs');
+const leavesOf = (value, path = []) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  ? Object.entries(value).flatMap(([key, child]) => leavesOf(child, [...path, key])) : [[path.join('.'), value]];
+
+test('金手指資料：攤平後涵蓋數值表的每一個葉節點，包含巢狀與陣列', async () => {
+  const { tuningFields } = await tuningData();
+  const defaults = defaultTuning();
+  const fields = tuningFields(defaults);
+  const expected = leavesOf(defaults);
+  assert.deepEqual(fields.map(field => field.id), expected.map(([id]) => id));
+  assert.ok(fields.some(field => field.id === 'cars.buggy.armor.front'));
+  for (const [id, value] of expected) assert.deepEqual(fields.find(field => field.id === id).value, value, id);
+  const kind = id => fields.find(field => field.id === id).type;
+  assert.equal(kind('cars.buggy.armor.front'), 'number');
+  assert.equal(kind('battle.enemyCountFloors'), 'numbers');
+  assert.equal(kind('weapons.vulcan.color'), 'text');
+  assert.equal(kind('weapons.vulcan.mode'), 'text');
+  assert.deepEqual(fields.find(field => field.id === 'cars.buggy.armor.front').path, ['cars', 'buggy', 'armor', 'front']);
+});
+
+test('金手指資料：數值表多一個欄位就自動出現在清單，布林也支援', async () => {
+  const { tuningFields } = await tuningData();
+  const table = defaultTuning();
+  table.cars.buggy.armor.side = 80;
+  table.extras = { flag: true, list: [1, 2, 3], nested: { deep: { name: 'x' } } };
+  const fields = tuningFields(table);
+  assert.equal(fields.find(field => field.id === 'cars.buggy.armor.side').value, 80);
+  assert.equal(fields.find(field => field.id === 'extras.flag').type, 'boolean');
+  assert.equal(fields.find(field => field.id === 'extras.list').type, 'numbers');
+  assert.deepEqual(fields.find(field => field.id === 'extras.nested.deep.name').path, ['extras', 'nested', 'deep', 'name']);
+  assert.equal(fields.length, leavesOf(table).length);
+});
+
+test('金手指資料：差異只含改過的值，改回預設值就消失，套回去得到相同的生效表', async () => {
+  const { diffTuning, effectiveTuning, withFieldValue } = await tuningData();
+  const defaults = defaultTuning();
+  assert.deepEqual(diffTuning(defaults, defaults), {});
+
+  let diff = withFieldValue({}, defaults, ['cars', 'buggy', 'armor', 'front'], 200);
+  diff = withFieldValue(diff, defaults, ['battle', 'enemyCountFloors'], [3, 6, 9]);
+  diff = withFieldValue(diff, defaults, ['weapons', 'vulcan', 'color'], '#fff');
+  assert.deepEqual(diff, { cars: { buggy: { armor: { front: 200 } } }, battle: { enemyCountFloors: [3, 6, 9] }, weapons: { vulcan: { color: '#fff' } } });
+
+  const effective = effectiveTuning(diff);
+  assert.equal(effective.cars.buggy.armor.front, 200);
+  assert.equal(effective.cars.buggy.armor.rear, 101);
+  assert.deepEqual(effective.battle.enemyCountFloors, [3, 6, 9]);
+  assert.deepEqual(diffTuning(defaults, effective), diff);
+  assert.deepEqual(effectiveTuning(diffTuning(defaults, effective)), effective);
+
+  // 改回預設值：欄位從差異中消失，空的上層也一併拿掉；原本的差異物件不被改動。
+  const before = structuredClone(diff);
+  const reverted = withFieldValue(diff, defaults, ['cars', 'buggy', 'armor', 'front'], 144);
+  assert.deepEqual(diff, before);
+  assert.deepEqual(reverted, { battle: { enemyCountFloors: [3, 6, 9] }, weapons: { vulcan: { color: '#fff' } } });
+  assert.deepEqual(withFieldValue(reverted, defaults, ['battle', 'enemyCountFloors'], [5, 10]).battle, undefined);
+});
+
+test('金手指資料：預設值之後改了，沒被調過的欄位跟著新預設，被調過的維持', async () => {
+  const { diffTuning, effectiveTuning } = await tuningData();
+  const oldDefaults = defaultTuning();
+  const adjusted = mergeTuning(oldDefaults, { weapons: { vulcan: { damage: 1000 } } });
+  const diff = diffTuning(oldDefaults, adjusted);
+  assert.deepEqual(diff, { weapons: { vulcan: { damage: 1000 } } });
+  const newDefaults = defaultTuning();
+  newDefaults.weapons.vulcan.cooldown = 20;
+  const effective = effectiveTuning(diff, newDefaults);
+  assert.equal(effective.weapons.vulcan.cooldown, 20);
+  assert.equal(effective.weapons.vulcan.damage, 1000);
+});
+
+test('金手指資料：匯出內容是完整的生效數值表', async () => {
+  const { exportTuning } = await tuningData();
+  const diff = { cars: { buggy: { hp: 777 } } };
+  const exported = JSON.parse(exportTuning(diff));
+  assert.deepEqual(exported, mergeTuning(defaultTuning(), diff));
+  assert.deepEqual(leavesOf(exported).map(([id]) => id), leavesOf(defaultTuning()).map(([id]) => id));
+  assert.equal(exported.cars.buggy.hp, 777);
+  assert.equal(exported.cars.buggy.maxSpeed, 1184);
+  assert.deepEqual(JSON.parse(exportTuning({})), defaultTuning());
+});
+
+test('金手指資料：存取 localStorage 只存差異，壞資料與讀寫失敗都回到預設', async () => {
+  const { TUNING_STORE_KEY, loadTuningDiff, saveTuningDiff } = await tuningData();
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value), removeItem: key => memory.delete(key) };
+  assert.deepEqual(loadTuningDiff(storage), {});
+  saveTuningDiff(storage, { cars: { buggy: { hp: 500 } } });
+  assert.deepEqual(JSON.parse(memory.get(TUNING_STORE_KEY)), { cars: { buggy: { hp: 500 } } });
+  assert.deepEqual(loadTuningDiff(storage), { cars: { buggy: { hp: 500 } } });
+  saveTuningDiff(storage, {});
+  assert.equal(memory.has(TUNING_STORE_KEY), false);
+
+  memory.set(TUNING_STORE_KEY, '{壞掉');
+  assert.deepEqual(loadTuningDiff(storage), {});
+  // 讀回來時，已經等於預設值、型別不對或已不存在的欄位都被濾掉。
+  memory.set(TUNING_STORE_KEY, JSON.stringify({ cars: { buggy: { hp: 32768, weight: 'x', gone: 1 } }, weapons: { vulcan: { damage: 5 } }, junk: 1 }));
+  assert.deepEqual(loadTuningDiff(storage), { weapons: { vulcan: { damage: 5 } } });
+  assert.deepEqual(loadTuningDiff({ getItem() { throw new Error('停用'); } }), {});
+  assert.doesNotThrow(() => saveTuningDiff({ setItem() { throw new Error('停用'); }, removeItem() { throw new Error('停用'); } }, { a: 1 }));
+  assert.deepEqual(loadTuningDiff(null), {});
+});
+
+test('金手指資料：欄位文字轉成值，無效輸入標示為無效', async () => {
+  const { parseFieldText } = await tuningData();
+  assert.deepEqual(parseFieldText('number', ' 12.5 '), { ok: true, value: 12.5 });
+  assert.deepEqual(parseFieldText('number', '-3'), { ok: true, value: -3 });
+  for (const text of ['', '  ', 'abc', '1,2', 'Infinity', 'NaN']) assert.equal(parseFieldText('number', text).ok, false, text);
+  assert.deepEqual(parseFieldText('numbers', '5, 10'), { ok: true, value: [5, 10] });
+  assert.deepEqual(parseFieldText('numbers', '5，10 15'), { ok: true, value: [5, 10, 15] });
+  assert.deepEqual(parseFieldText('numbers', ''), { ok: true, value: [] });
+  assert.equal(parseFieldText('numbers', '5, x').ok, false);
+  assert.deepEqual(parseFieldText('text', '#fff'), { ok: true, value: '#fff' });
+  assert.equal(parseFieldText('text', '').ok, false);
+});
+
+test('金手指畫面：表單包含每個欄位，改過的欄位有標示並顯示預設值', async () => {
+  const { tuningFields, tuningFormHtml } = await tuningData();
+  const defaults = defaultTuning();
+  const plain = tuningFormHtml({}, defaults);
+  for (const field of tuningFields(defaults)) assert.ok(plain.includes(`data-path="${field.id}"`), field.id);
+  assert.doesNotMatch(plain, /tuning-field changed/);
+  assert.match(plain, /cars › buggy › armor/);
+  assert.match(plain, /<input[^>]*data-path="cars\.buggy\.armor\.front"[^>]*type="number"[^>]*value="144"|<input[^>]*type="number"[^>]*data-path="cars\.buggy\.armor\.front"[^>]*value="144"/);
+  assert.match(plain, /data-path="battle\.enemyCountFloors"[^>]*value="5, 10"/);
+
+  const changed = tuningFormHtml({ cars: { buggy: { armor: { front: 200 } } }, battle: { enemyCountFloors: [3, 6] } }, defaults);
+  assert.equal(changed.match(/tuning-field changed/g).length, 2);
+  const row = changed.match(/<div class="tuning-field changed"[^>]*data-path="cars\.buggy\.armor\.front"[\s\S]*?<\/div>/)[0];
+  assert.match(row, /value="200"/);
+  assert.match(row, /預設 144/);
+  assert.match(row, /data-act="reset-field"/);
+
+  const table = defaultTuning();
+  table.extras = { flag: true };
+  assert.match(tuningFormHtml({}, table), /<input[^>]*type="checkbox"[^>]*checked|<input[^>]*checked[^>]*type="checkbox"/);
+  assert.match(tuningFormHtml({}, table), /data-path="extras\.flag"/);
+});
+
+test('金手指畫面：欄位名稱與預設值裡的特殊字元會被跳脫', async () => {
+  const { tuningFormHtml } = await tuningData();
+  const table = defaultTuning();
+  table.weapons.vulcan.color = '"><script>';
+  const html = tuningFormHtml({}, table);
+  assert.ok(!html.includes('"><script>'));
+  assert.match(html, /&quot;&gt;&lt;script&gt;/);
+});
+
+test('金手指：隊員的畫面顯示房主生效的數值（武器提示、彈藥對話框、配裝容量）', () => {
+  const session = start();
+  const player = session.players[0];
+  const spare = session.item('vulcan');
+  spare.ammo = 50;
+  spare.auto = false;
+  player.bag.push(spare);
+  player.ammo = 12;
+  const adjusted = mergeTuning(defaultTuning(), { weapons: { vulcan: { damage: 1500, cooldown: 30, ammo: 250 } }, cars: { buggy: { front: 3, rear: 4, hp: 60000 } } });
+  const view = session.view('host');
+  const tip = (tuning, dataset = { tooltip: 'weapon', item: String(spare.id) }) => itemTooltip(view, { dataset }, tuning);
+
+  assert.match(tip(undefined), /<dd>896<\/dd>/);
+  const html = tip(adjusted);
+  assert.match(html, /<dt>攻擊力<\/dt><dd>1,500<\/dd>/);
+  assert.match(html, /<dt>冷卻時間<\/dt><dd>0\.5 秒<\/dd>/);
+  assert.match(html, /<dd>50 \/ 250 發<\/dd>/);
+  assert.match(tip(adjusted, { tooltip: 'weapon-offer', weapon: 'vulcan' }), /250 \/ 250 發/);
+
+  assert.match(ammoDialog(view, adjusted), /50\/250 ＋12/);
+  assert.match(ammoDialog(view), /50\/100 ＋12/);
+
+  const ui = { ...uiFor(), tuning: adjusted };
+  const lobbyHtml = lobby(session.view('host'), '', ui);
+  assert.match(lobbyHtml, /<output>60000<\/output>/);
+  assert.match(campaign(view, '', ui), /背包|武器裝備區/);
+});
+
+test('金手指：補給包發數與維修比例的文字用生效數值', () => {
+  const session = start();
+  const adjusted = mergeTuning(defaultTuning(), { economy: { ammoPackRounds: 9, ammoRewardPacks: 4, campRepairFraction: .5 } });
+  session.enter(session.route.flat().find(node => node.type === 'camp'));
+  assert.equal(session.view('host').phase, 'camp');
+  const html = campaign(session.view('host'), '', { ...uiFor(), tuning: adjusted });
+  assert.match(html, /另獲得 4 包通用彈藥/);
+  assert.match(html, /恢復 50% 最大生命/);
+  assert.match(campaign(session.view('host'), '', uiFor()), /另獲得 2 包通用彈藥/);
+});
+
+test('金手指：作弊背包有「金手指」按鈕，武器佔格用生效數值', () => {
+  const session = start();
+  const view = session.view('host');
+  assert.match(cheatPanel(view, { ...uiFor(), cheatLevels: {}, cheatPick: null }), /data-act="cheat-tuning"/);
+  const adjusted = mergeTuning(defaultTuning(), { weapons: { vulcan: { size: 2 } } });
+  assert.match(cheatPanel(view, { ...uiFor(), cheatLevels: {}, cheatPick: null, tuning: adjusted }), /佔 2 格/);
+});
+
+test('金手指：網頁與遊戲的程式檔清單都完整，網頁會依網址的版本號載入', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = name => readFile(new URL('../game/' + name, import.meta.url), 'utf8');
+  const index = await read('index.html');
+  const page = await read('tuning.html');
+  const listOf = html => JSON.parse(html.match(/const files = (\[[^\]]*\])/)[1].replaceAll("'", '"'));
+  assert.ok(listOf(index).includes('tuning-data'));
+  const needed = new Set();
+  const visit = async name => {
+    const source = await read(name + '.mjs');
+    for (const [, dep] of source.matchAll(/from '\.\/([\w/-]+)\.mjs'/g)) if (!needed.has(dep)) { needed.add(dep); await visit(dep); }
+  };
+  await visit('tuning-page');
+  needed.add('tuning-page');
+  assert.deepEqual([...listOf(page)].sort(), [...needed].sort());
+  assert.match(page, /URLSearchParams/);
+  assert.match(page, /\?v=/);
+  assert.ok(!page.includes('src="./tuning-page.mjs"'));
 });

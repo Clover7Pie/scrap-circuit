@@ -1,10 +1,11 @@
-﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, equipOverflow, placeOverflow, profileFrom, validKey } from './catalog.mjs';
+﻿import { CARS, DEFAULT_KEYS, DEFAULT_MESSAGES, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, equipOverflow, mergeTuning, placeOverflow, profileFrom, validKey } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
 import { createMusic } from './music.mjs';
+import { TUNING_CHANNEL, cleanDiff, loadTuningDiff } from './tuning-data.mjs';
 import { $, ammoDialog, battleHUD, campaign, cheatPanel, cursorBoard, escape, healthPanel, inviteCode, itemTooltip, lobby, nodePoint, quickDirection, quickWheel, renderCursors, renderRoute, settings, tapCounter } from './ui.mjs';
 
 const STORE = 'scrap.tower.profile.v1';
@@ -18,7 +19,7 @@ let tipByFocus = false;
 let pointerAt = { x: -1, y: -1 };
 
 function showTip(target, byFocus = false) {
-  const html = itemTooltip(state, target);
+  const html = itemTooltip(state, target, ui.tuning);
   if (!html) return hideTip();
   tipQuery = ['tooltip', 'item', 'key', 'weapon']
     .filter(name => target.dataset[name] !== undefined)
@@ -66,11 +67,17 @@ const { config, profile } = readSettings();
 const music = createMusic($('#bgm'), config.bgmVolume);
 window.addEventListener('click', music.resume, true);
 window.addEventListener('keydown', music.resume, true);
+// 目前生效的數值表：單人與房主取自己的 session，隊員取房主送來的（還沒收到前用預設值）。畫面上的數字與送出前的檢查都讀這份。
+let guestTuning = defaultTuning();
 const ui = { config, roomSize: 2, inviteEntry: '', connecting: false, selected: null, ammoOpen: false, eraser: false, chatDraft: '',
-  cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null };
+  cheatShown: false, cheatOpen: false, cheatLevels: {}, cheatPick: null,
+  get tuning() { return session ? session.tuning : guestTuning; } };
+// 金手指網頁存在 localStorage 的調整（只含和預設值不同的部分）；每次開新的一局都重新讀，所以重開遊戲後沿用調過的值。
+const savedTuning = () => loadTuningDiff(localStorage);
+const newSession = (capacity = 1) => new Session(profile, capacity, Math.random, savedTuning());
 let cheatHtml = '';
 let ammoShown = '';
-let session = new Session(profile);
+let session = newSession();
 let state = session.view('host');
 let host = null;
 let guest = null;
@@ -124,14 +131,14 @@ function notify(message) {
 }
 
 function equip(id, slot) {
-  const over = state.loadLimit && equipOverflow(state.self.car, state.self.slots, state.self.bag, id, slot);
+  const over = state.loadLimit && equipOverflow(state.self.car, state.self.slots, state.self.bag, id, slot, ui.tuning);
   if (over) return notify(over === 'front' ? '前排容量不足' : '後排容量不足');
   send({ type: 'equip', id, slot });
 }
 
 // 回傳 false 代表被容量限制擋下（沒有送出）。
 function cheatEquip(key, slot) {
-  const over = state.loadLimit && placeOverflow(state.self.car, state.self.slots, key, slot);
+  const over = state.loadLimit && placeOverflow(state.self.car, state.self.slots, key, slot, ui.tuning);
   if (over) {
     notify(over === 'front' ? '前排容量不足' : '後排容量不足');
     return false;
@@ -141,6 +148,22 @@ function cheatEquip(key, slot) {
 }
 
 // 作弊背包只在大廳與地圖階段出現，且要先連點版本號 5 下解鎖。
+// 金手指：另開一個網頁調整數值（網址帶版本號，和遊戲的程式檔一樣不混用快取）。同一個名稱的視窗會重複使用。
+function openTuningPage() {
+  const version = $('#game-version').textContent.trim();
+  if (!window.open('./tuning.html?v=' + encodeURIComponent(version), 'scrap-tuning')) notify('瀏覽器擋住了新視窗，請允許這個網站開啟彈出視窗。');
+}
+
+// 金手指網頁用 BroadcastChannel 傳來「和預設值的差異」；只有單人與房主（有本機 session）才套用，隊員不理會。
+const tuningChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(TUNING_CHANNEL);
+tuningChannel?.addEventListener('message', event => {
+  const message = event.data;
+  if (message?.type === 'tuning') {
+    if (session) send({ type: 'tuning', tuning: cleanDiff(message.diff) });
+  } else if (message?.type !== 'ping') return;
+  tuningChannel.postMessage({ type: 'status', applied: Boolean(session), role: !session ? 'guest' : room ? 'host' : 'solo' });
+});
+
 function renderCheat() {
   const available = ui.cheatShown && (state.phase === 'lobby' || state.phase === 'map');
   const box = $('#cheat-panel');
@@ -218,7 +241,8 @@ function leave(message = '') {
   if ($('#chat-input')) $('#chat-input').value = '';
   mapOffset = null;
   mapFloor = 0;
-  session = new Session(profile);
+  session = newSession();
+  guestTuning = defaultTuning();
   lastMessage = 0;
   displayFrame(true);
   if (message) notify(message);
@@ -311,7 +335,7 @@ function render(force = false) {
 
 // 通用彈藥補給對話框：地圖階段、還有彈藥、還有可補的武器時才開；補完一把後保持開著，沒得補就自動關。
 function renderAmmo() {
-  const html = ui.ammoOpen && state.phase === 'map' ? ammoDialog(state) : '';
+  const html = ui.ammoOpen && state.phase === 'map' ? ammoDialog(state, ui.tuning) : '';
   if (!html) {
     ui.ammoOpen = false;
     if (ammoBox.open) ammoBox.close();
@@ -374,7 +398,7 @@ function updateHUD() {
   const arms = $('#battle-hud');
   const focused = [bars, arms].some(area => area?.contains(document.activeElement));
   const keepFocus = focused && tipByFocus ? tipQuery : '';
-  if (bars) bars.innerHTML = healthPanel(state);
+  if (bars) bars.innerHTML = healthPanel(state, undefined, ui.tuning);
   // 按住 HUD 時不重繪，否則按下與放開落在不同元素上，開關的 click 不會觸發。
   if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots);
   if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
@@ -412,7 +436,7 @@ async function createRoom() {
   ui.connecting = true;
   render(true);
   try {
-    const owned = new Session(profile, ui.roomSize);
+    const owned = newSession(ui.roomSize);
     owned.dispatch('host', { type: 'loadLimit', on: session.loadLimit === true });
     const link = await HostRoom.open(code, owned);
     if (attempt !== flow) { link.close(); return; }
@@ -445,6 +469,11 @@ async function joinRoom(code) {
         waitingLink = value;
         if (value) sharedCursor = '';
         renderPause();
+      },
+      tuning(table) {
+        if (attempt !== flow) return;
+        guestTuning = mergeTuning(defaultTuning(), table);
+        if (room) { updateHUD(); render(true); }
       },
       ended(text) { if (attempt === flow) leave(text); },
     });
@@ -586,7 +615,7 @@ function actions(button) {
       ui.ammoOpen = false;
       return render(true);
     case 'ammo-open':
-      if (!ammoDialog(state)) return notify('目前沒有可補給的武器。');
+      if (!ammoDialog(state, ui.tuning)) return notify('目前沒有可補給的武器。');
       ui.ammoOpen = true;
       ui.selected = null;
       return render(true);
@@ -607,6 +636,7 @@ function actions(button) {
       ui.ammoOpen = false;
       return send({ type: 'unequip', slot: Number(button.dataset.index) });
     case 'cheat-close': ui.cheatOpen = false; return render(true);
+    case 'cheat-tuning': return openTuningPage();
     case 'cheat-weapon': {
       const same = ui.cheatPick?.type === 'weapon' && ui.cheatPick.key === button.dataset.key;
       ui.cheatPick = same ? null : { type: 'weapon', key: button.dataset.key };

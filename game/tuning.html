@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151717">
+  <title>金手指 · 廢鐵戰鬥車</title>
+  <link rel="stylesheet" href="./style.css">
+  <style>
+    .tuning-page { max-width: 62rem; margin: 0 auto; padding: 1rem 1.2rem 4rem; }
+    .tuning-bar { position: sticky; top: 0; z-index: 2; background: var(--base); padding: .7rem 0; border-bottom: 1px solid var(--line); }
+    .tuning-bar h1 { font-size: 1.3rem; margin-bottom: .45rem; }
+    .tuning-bar .button-row { flex-wrap: wrap; margin-top: .5rem; }
+    .tuning-bar input[type=search] { flex: 1 1 14rem; }
+    .tuning-status { margin: .3rem 0 0; font-size: .85rem; color: var(--mute); }
+    .tuning-status.ok { color: var(--green); }
+    .tuning-status.warn { color: var(--rust); }
+    .tuning-group { margin-top: 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: .3rem .8rem .7rem; }
+    .tuning-group h2 { font-family: var(--mono); font-size: .88rem; padding: .55rem 0; color: var(--green); }
+    .tuning-field { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(8rem, 14rem) 1fr auto; gap: .6rem; align-items: center; padding: .22rem .4rem; border-left: 3px solid transparent; }
+    .tuning-field label { font-family: var(--mono); font-size: .82rem; overflow-wrap: anywhere; }
+    .tuning-field input[type=checkbox] { justify-self: start; width: 1.2rem; height: 1.2rem; }
+    .tuning-default { color: var(--mute); font-size: .76rem; font-family: var(--mono); overflow-wrap: anywhere; }
+    .tuning-field.changed { border-left-color: var(--rust); background: #2a241d; }
+    .tuning-field.changed label::after { content: " ●已修改"; color: var(--rust); font-size: .72rem; }
+    .tuning-field.invalid input { border-color: #e5604a; background: #3a1f1b; }
+    .tuning-field.invalid .tuning-default::after { content: "　輸入無效，未送出"; color: #ff9a85; }
+    .tuning-field[hidden], .tuning-group[hidden] { display: none; }
+    @media (max-width: 640px) { .tuning-field { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <main id="tuning-app" class="tuning-page"></main>
+  <script>
+    // 和遊戲一樣：程式檔的網址帶上版本號（遊戲開啟這頁時網址會有 ?v=版本號），換版本時不會混用快取裡的舊檔。
+    (() => {
+      const raw = new URLSearchParams(location.search).get('v') || '';
+      const version = /^[\w.-]{1,24}$/.test(raw) ? raw : '';
+      const suffix = version ? `?v=${version}` : '';
+      const files = ['catalog', 'tuning-data', 'tuning-page'];
+      const map = document.createElement('script');
+      map.type = 'importmap';
+      map.textContent = JSON.stringify({ imports: Object.fromEntries(files.map(name => [`./${name}.mjs`, `./${name}.mjs${suffix}`])) });
+      const app = document.createElement('script');
+      app.type = 'module';
+      app.src = `./tuning-page.mjs${suffix}`;
+      document.currentScript.after(map, app);
+      window.gameVersion = version;
+    })();
+  </script>
+</body>
+</html>

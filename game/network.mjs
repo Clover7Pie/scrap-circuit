@@ -138,8 +138,9 @@ export class HostRoom {
         for (const [oldToken, oldSeat] of this.seats) if (oldSeat === seat) this.seats.delete(oldToken);
         this.seats.set(token, seat);
         clearTimeout(helloDeadline);
-        this.connections.set(id, { connection, last: Date.now() });
+        this.connections.set(id, { connection, last: Date.now(), tuningVersion: this.session.tuningVersion });
         connection.send({ type: 'welcome', id, view: this.session.view(id) });
+        connection.send({ type: 'tuning', tuning: this.session.tuning });
         return;
       }
       const link = this.connections.get(id);
@@ -162,7 +163,13 @@ export class HostRoom {
       if (!this.session.players.some(player => player.id === id)) this.seats.delete(token);
     }
     for (const [id, link] of this.connections) {
-      if (link.connection.open && link.connection.bufferSize === 0) link.connection.send({ type: 'state', view: this.session.view(id) });
+      if (!link.connection.open || link.connection.bufferSize !== 0) continue;
+      // 數值表不放進每次的畫面資料，只在版本變動時另外送一次。
+      if (link.tuningVersion !== this.session.tuningVersion) {
+        link.tuningVersion = this.session.tuningVersion;
+        link.connection.send({ type: 'tuning', tuning: this.session.tuning });
+      }
+      link.connection.send({ type: 'state', view: this.session.view(id) });
     }
   }
 
@@ -245,6 +252,8 @@ export class GuestRoom {
           resolve();
         } else if (ready && this.connection === connection && data.type === 'state') {
           this.callbacks.state(data.view);
+        } else if (ready && this.connection === connection && data.type === 'tuning') {
+          this.callbacks.tuning?.(data.tuning);
         } else if (data.type === 'hostLeft') {
           this.close();
           this.callbacks.ended('房主已退出房間。');
