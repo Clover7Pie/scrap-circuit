@@ -1,5 +1,5 @@
 ﻿import { arenaById } from './arena.mjs';
-import { battleCamera, controlled, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
+import { battleCamera, controlled, DEFAULT_CAMERA, pilotOf, worldToCanvas } from './camera.mjs';
 import { CARS, COLORS, WEAPONS, clamp, deviceOn } from './catalog.mjs';
 import { SPRITES } from './sprites/index.mjs';
 
@@ -204,11 +204,12 @@ function drawBackground(context, arena) {
 
 // 跟車時，畫面外的隊友在畫面邊緣用箭頭標出方向。
 function drawTeammateArrows(context, battle, self, view, canvas) {
-  for (const player of battle.cars) {
-    if (player.team !== 0 || player.id === self) continue;
-    // 隊友下車了就指向步行中的他。
-    const car = controlled(battle, player.id);
-    if (car.hp <= 0 && !car.foot) continue;
+  // 隊友在步行就指向他本人，在車上就指向他開的那台。
+  const mates = [...(battle.drivers ?? []).filter(driver => driver.team === 0).map(driver => driver.owner),
+    ...battle.cars.filter(car => car.team === 0).map(pilotOf).filter(id => id !== null)];
+  for (const id of new Set(mates)) {
+    const car = controlled(battle, id);
+    if (id === self || !car || car.hp <= 0 && !car.foot) continue;
     const point = worldToCanvas(view, car);
     if (point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height) continue;
     const dx = point.x - canvas.width / 2;
@@ -421,6 +422,17 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
       rectangle(context, driver.x - 12, y, 24 * (down ? driver.revive : driver.hp / driver.maxHp), 3, down ? '#dcf6a3' : driver.color);
     }
     if (down) context.fillText('等待救援', driver.x, driver.y + driver.radius + 28);
+    const fixing = driver.repairing && battle.cars.find(car => car.id === driver.repairing);
+    if (fixing) {
+      // 人和車之間跳火花。
+      const spark = Math.floor(battle.time * 12) % 3;
+      for (let dot = 0; dot < 3; dot++) {
+        const share = (dot + 1 + spark / 3) / 4.5;
+        circle(context, driver.x + (fixing.x - driver.x) * share, driver.y + (fixing.y - driver.y) * share + (dot % 2 ? 3 : -3), dot === spark ? 2.5 : 1.5, '#ffe27a');
+      }
+      context.fillStyle = '#ffe27a';
+      context.fillText('維修中', driver.x, driver.y + driver.radius + 28);
+    }
   }
   for (const shot of battle.shots) drawShot(context, shot);
   for (const item of hazards) if (ABOVE_CARS.includes(item.form)) drawHazard(context, item, battle.time);

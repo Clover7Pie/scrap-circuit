@@ -23,9 +23,12 @@ export function cameraView(mode, worldSize, canvas, focus = null) {
 export const worldToCanvas = (view, point) => ({ x: point.x * view.scale + view.x, y: point.y * view.scale + view.y });
 export const canvasToWorld = (view, point) => ({ x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale });
 
-// 這位玩家現在操作的東西：下車了是步行的駕駛，否則是車；沒上場是 undefined。
+// 這位玩家現在操作的東西：下車了是步行的駕駛，否則是他正在開的車（可能是別人的）；沒上場是 undefined。
 export const controlled = (battle, id) => battle.drivers?.find(driver => driver.owner === id) ??
-  battle.cars.find(car => car.id === id && car.team === 0);
+  battle.cars.find(car => car.team === 0 && pilotOf(car) === id);
+
+// 這台車現在是誰在開；沒人是 null。
+export const pilotOf = car => car.empty ? null : car.pilot ?? car.id;
 
 // 跟車的焦點：自己的車或步行中的自己；沒上場（旁觀）時改看第一台還活著的隊友，再沒有就看場地出生點。
 export function cameraFocus(battle, selfId) {

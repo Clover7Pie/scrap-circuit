@@ -436,6 +436,8 @@ const TUNING = {
     driverHp: 4480, driverSpeed: 512, driverRadius: 8, boardReach: 12, ejectSteps: 54,
     // 比走路快的車撞到步行的駕駛扣這麼多（本作補的：撞 4 次倒下）。
     runOverDamage: 1120,
+    // 戰鬥中按住維修鍵，把一台車從 0 修到滿要幾秒。
+    fieldRepairSeconds: 10,
     wallSlowdown: .83, ramStopDivisor: 32,
     // 被火燒的車每步扣的血量（不看裝甲）。
     burnDamage: 32,
@@ -463,6 +465,8 @@ const TUNING = {
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
     // 在大地圖把駕駛治滿的價錢；只缺一部分就按比例收。
     healPrice: 2000,
+    // 戰鬥中修車：每 10% 血量的價錢，修多少扣多少。
+    fieldRepairPrice: 700,
   },
 };
 
@@ -818,13 +822,13 @@ export const SLOTS = ['槽 1', '槽 2', '槽 3', '槽 4', '槽 5', '槽 6'];
 // rotateLeft／rotateRight 只有全方向車在鍵盤模式用（轉車頭）。
 export const DEFAULT_KEYS = {
   keys: {
-    forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR',
+    forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR', repair: 'KeyT',
     slots: ['Numpad4', 'Numpad5', 'Numpad6', 'Numpad1', 'Numpad2', 'Numpad3'],
   },
-  mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'], board: 'KeyR' },
+  mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'], board: 'KeyR', repair: 'KeyT' },
 };
 // 後來才加的操作，舊設定裡沒有。
-const ADDED_ACTIONS = ['rotateLeft', 'rotateRight', 'board'];
+const ADDED_ACTIONS = ['rotateLeft', 'rotateRight', 'board', 'repair'];
 // 舊設定已經用掉預設鍵時，依序改用這些還沒用到的鍵。
 const SPARE_KEYS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyR', 'KeyT', 'KeyG', 'KeyB', 'KeyY', 'KeyH', 'KeyN'];
 export const DEFAULT_MESSAGES = ['幫我！', 'GO！', '做得好！', '安安'];
@@ -848,7 +852,7 @@ export function configFrom(stored = {}) {
   for (const action of ['forward', 'left', 'reverse', 'right', ...ADDED_ACTIONS]) {
     if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
   }
-  if (validKey(stored.keys?.mouse?.board)) config.keys.mouse.board = stored.keys.mouse.board;
+  for (const action of ['board', 'repair']) if (validKey(stored.keys?.mouse?.[action])) config.keys.mouse[action] = stored.keys.mouse[action];
   // 舊設定沒有轉車頭、下車的鍵：用預設鍵，被別的動作佔用時換一個沒用到的，原本設定的按鍵不動。
   for (const mode of ['keys', 'mouse']) {
     const bound = config.keys[mode];

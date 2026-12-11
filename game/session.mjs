@@ -8,7 +8,7 @@ import {
 
 const CHOICE_PHASES = ['traveler', 'shop', 'reward', 'treasure'];
 const BATTLE_NODES = ['normal', 'elite', 'boss'];
-const neutral = () => ({ throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 });
+const neutral = () => ({ throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0, repair: false });
 const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
@@ -183,12 +183,12 @@ export class Session {
   setAutoFire(player, id, on) {
     if (typeof on !== 'boolean') return;
     const owned = [...player.slots, ...player.bag].find(item => item?.id === id);
-    if (!canAutoFire(owned, this.tuning)) return;
-    owned.auto = on;
-    if (this.phaseFor(player) === 'battle') {
-      const gun = this.battle.cars.find(car => car.id === player.id)?.guns.find(entry => entry?.id === id);
-      if (gun) gun.auto = on;
-    }
+    // 戰鬥中正開著的車可能不是自己的：車上那件的開關只管這一場。
+    const gun = this.phaseFor(player) === 'battle' ? this.battle.cars.find(car => car.pilot === player.id)?.guns.find(entry => entry?.id === id) : null;
+    const mine = canAutoFire(owned, this.tuning);
+    if (!mine && !canAutoFire(gun, this.tuning)) return;
+    if (mine) owned.auto = on;
+    if (gun) gun.auto = on;
     this.touch();
   }
 
@@ -279,6 +279,7 @@ export class Session {
       this.refillPractice(this.lobbyBattle, dt);
     } else if (this.phase === 'battle' && !this.paused && !locallyPaused) {
       this.battle.step(dt);
+      this.settleRepairs();
       if (this.battle.result) this.finishBattle();
     }
     if (this.mapBattle && !this.paused) {
@@ -296,6 +297,14 @@ export class Session {
     }
   }
 
+  // 戰鬥中修車花的錢扣回玩家身上。
+  settleRepairs() {
+    for (const player of this.active) {
+      const car = this.battle.cars.find(entry => entry.id === player.id);
+      if (car) player.money = Math.floor(car.wallet + 1e-6);
+    }
+  }
+
   finishBattle() {
     if (this.battle.result === 'loss' || this.current.type === 'boss') {
       this.phase = 'end';
@@ -308,7 +317,7 @@ export class Session {
       this.notice = `打贏了，每人拿到 ${money.toLocaleString('zh-TW')} 元。`;
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
-        // 血量就是打完時剩多少，不自動回復；沒上場的廢車照舊。彈藥每場開始時補滿，不用帶回來。
+        // 血量就是自己那台車打完時剩多少，不自動回復（開走別人的車只算當場）。彈藥每場開始時補滿，不用帶回來。
         if (car) {
           const regen = LEGACY_GROWTH && car.hp > 0 && player.gear.includes('coil') ? 8 : 0;
           player.hp = Math.min(car.maxHp, Math.max(0, car.hp) + regen);
@@ -456,7 +465,7 @@ export class Session {
     else this.touch();
   }
 
-  // 隊上沒有一台能上場的車、但還有人付得起最少的一次修理：先修再開戰，免得一進場就輸。
+  // 隊上沒有一台能開的車、但還有人付得起最少的一次修理：先修再開戰，免得所有人只能從步行開始。
   mustRepairFirst(node) {
     return BATTLE_NODES.includes(node.type) && this.active.every(player => player.hp <= 0) &&
       this.active.some(target => this.active.some(player => this.repairOptions(target)[0]?.cost <= player.money));
@@ -582,7 +591,7 @@ export class Session {
         aim: Number.isFinite(message.aim) ? safeNumber(message.aim, -Math.PI, Math.PI) : null,
         rotate: Number.isFinite(message.rotate) ? Math.sign(safeNumber(message.rotate, -1, 1)) : null,
         fire: Number.isInteger(message.fire) ? message.fire & 63 : 0, press: Number.isInteger(message.press) ? message.press & 63 : 0,
-        board: message.board === true,
+        board: message.board === true, repair: message.repair === true,
       });
       return;
     }

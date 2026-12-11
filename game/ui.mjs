@@ -4,7 +4,7 @@
   usableWeapon, weaponModifiers, weaponStats, carSpec, upgradeCost, upgradeSlots,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
-import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
+import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, pilotOf, worldToCanvas } from './camera.mjs';
 import { icon } from './icons.mjs';
 
 // 畫面上的數字讀「目前生效的數值表」（金手指可能調過；隊員用房主送來的）。沒傳的話用預設值。
@@ -147,7 +147,7 @@ export function lobby(state, room, ui) {
 function controlHint(config, car) {
   const mode = config.mode;
   const keys = config.keys[mode];
-  const board = `　下車／上車 <kbd>${keyLabel(keys.board)}</kbd>`;
+  const board = `　下車／上車 <kbd>${keyLabel(keys.board)}</kbd>　步行時按住 <kbd>${keyLabel(keys.repair)}</kbd> 修車`;
   if (mode !== 'keys') return `游標轉向　左鍵前進　右鍵倒車　鍵盤發射武器${board}`;
   const move = `移動 <kbd>${keyLabel(keys.forward)} ${keyLabel(keys.left)} ${keyLabel(keys.reverse)} ${keyLabel(keys.right)}</kbd>`;
   const turn = CARS[car]?.move === 'omni' ? `（畫面方向）　車頭 <kbd>${keyLabel(keys.rotateLeft)} ${keyLabel(keys.rotateRight)}</kbd>` : '';
@@ -264,7 +264,7 @@ function garage(state, tuning) {
     return `<div class="repair-row">${hpCard(player.name, player.color, player.hp, player.maxHp, player.hp <= 0 ? '廢車' : '')}
       ${options ? `<div class="repair-options">${options}</div>` : ''}${healRow(state, player, locked, tuning)}</div>`;
   }).join('');
-  const wreck = self.hp <= 0 ? '<p class="hint">你的車是廢車，不修的話下一場無法上場。</p>' : '';
+  const wreck = self.hp <= 0 ? '<p class="hint">你的車是廢車，不修的話下一場只能從步行開始。</p>' : '';
   return panel('錢包與修車', `<div class="panel-body">${rows}<p class="hint">一次修越多越便宜。</p>${wreck}</div>`, 'garage-panel', `<span>${money(self.money)}</span>`);
 }
 
@@ -309,21 +309,26 @@ function weaponTip(type, id) {
 
 export function healthPanel(state, own, tuning = DEFAULTS) {
   if (state.phase !== 'battle') return hpCard(state.self.name, state.self.color, own?.hp ?? state.self.hp, own?.maxHp ?? tuning.cars[state.self.car].hp + state.self.bonusHp, '');
-  const cars = state.battle?.cars.filter(car => car.team === 0) ?? [];
-  // 廢車沒上場，血量條仍列出來。
-  const sidelined = state.players.filter(player => player.connected && player.hp <= 0 && !cars.some(car => car.id === player.id));
-  return cars.map(car => hpCard(car.name, car.color, car.hp, car.maxHp, car.hp === 0 ? '廢車' : '') + driverCard(state, car, tuning)).join('') +
-    sidelined.map(player => hpCard(player.name, player.color, 0, player.maxHp, '廢車')).join('');
+  const cars = state.battle?.cars ?? [];
+  // 每位玩家：自己那台車、正開著的別人的車，和駕駛。
+  return state.players.filter(player => player.connected).map(player => {
+    const home = cars.find(car => car.id === player.id);
+    if (!home) return hpCard(player.name, player.color, player.hp, player.maxHp, player.hp <= 0 ? '廢車' : '');
+    const driving = cars.find(car => car !== home && pilotOf(car) === player.id);
+    return hpCard(player.name, player.color, home.hp, home.maxHp, home.hp <= 0 ? '廢車' : '') +
+      (driving ? hpCard(`${player.name}（開著${CARS[driving.kind].name}）`, player.color, driving.hp, driving.maxHp, '') : '') +
+      driverCard(state, player, driving ?? home, tuning);
+  }).join('');
 }
-// 駕駛的血量：下車了、或受過傷才列出來。
-function driverCard(state, car, tuning) {
-  const driver = state.battle.drivers?.find(entry => entry.owner === car.id);
+// 駕駛的血量：下車了、或受過傷才列出來。car 是他沒下車時坐著的那台。
+function driverCard(state, player, car, tuning) {
+  const driver = state.battle.drivers?.find(entry => entry.owner === player.id);
   const maxHp = tuning.battle.driverHp;
   const hp = driver ? driver.hp : car.driverHp ?? maxHp;
   if (!driver && hp >= maxHp) return '';
   const numbers = `${Math.ceil(hp)} / ${maxHp}`;
   const status = !driver ? numbers : hp > 0 ? `步行　${numbers}` : `倒地　救援 ${Math.floor(driver.revive * 100)}%`;
-  return hpCard(`${car.name}（駕駛）`, car.color, hp, maxHp, status);
+  return hpCard(`${player.name}（駕駛）`, player.color, hp, maxHp, status);
 }
 function hpCard(name, color, hp, maxHp, status) {
   return `<div class="crew-hp"><div class="subgrid"><strong style="color:${color}">${escape(name)}</strong><small>${status || Math.ceil(hp) + ' / ' + maxHp}</small></div>
@@ -433,14 +438,16 @@ function battleScreen(state, config) {
 // 用電池的裝備每次發射或每一步耗多少電；不用電的是 undefined。
 const powerCost = (key, tuning) => tuning.weapons[key].cost ?? tuning.weapons[key].drain;
 
-export function battleHUD(state, keys, tuning = DEFAULTS, boardKey = 'KeyR') {
-  const own = state.battle?.cars.find(car => car.id === state.self.id);
-  if (!own) return state.self.hp <= 0 ? '<p class="hint">你的車是廢車，這場無法上場。打贏後可在大地圖修理。</p>' : '';
-  const driver = state.battle.drivers?.find(entry => entry.owner === own.id);
+export function battleHUD(state, keys, tuning = DEFAULTS, boardKey = 'KeyR', repairKey = 'KeyT') {
+  const driver = state.battle?.drivers?.find(entry => entry.owner === state.self.id);
   if (driver) {
-    const board = own.hp > 0 ? `貼著自己的車按 <kbd>${keyLabel(boardKey)}</kbd> 上車。` : '你的車已經是廢車。';
-    return `<p class="hint">${driver.hp > 0 ? `步行中，武器要回到車上才能用。${board}` : '駕駛倒地了，等隊友下車走過來救援。'}</p>`;
+    if (driver.hp <= 0) return '<p class="hint">駕駛倒地了，等隊友下車走過來救援。</p>';
+    const fixing = driver.repairing && state.battle.cars.find(car => car.id === driver.repairing);
+    const doing = fixing ? `維修中：車身 ${Math.floor(fixing.hp / fixing.maxHp * 100)}%` : '步行中，武器要上車才能用';
+    return `<p class="hint">${doing}。貼著沒人的車按 <kbd>${keyLabel(boardKey)}</kbd> 上車；貼著車按住 <kbd>${keyLabel(repairKey)}</kbd> 修車（每 10% ${money(tuning.economy.fieldRepairPrice)}）。錢包 ${money(state.self.money)}</p>`;
   }
+  const own = state.battle?.cars.find(car => pilotOf(car) === state.self.id);
+  if (!own) return '';
   const status = gun => {
     if (!WEAPONS[gun.key].ready) return '不可用';
     if (!usableWeapon(gun)) return deviceStatus(gun, tuning.weapons[gun.key], own.battery);
@@ -533,7 +540,7 @@ export function itemTooltip(state, target, tuning = DEFAULTS) {
   const id = Number(item);
   let selected;
   if (tooltip === 'battle-weapon') {
-    selected = state.battle?.cars.find(car => car.id === state.self.id)?.guns.find(gun => gun?.id === id);
+    selected = state.battle?.cars.find(car => pilotOf(car) === state.self.id)?.guns.find(gun => gun?.id === id);
   } else if (tooltip === 'weapon-offer' && Object.hasOwn(WEAPONS, weapon)) {
     selected = { key: weapon, level: 1, ammo: tuning.weapons[weapon].ammo ?? null };
   } else {
@@ -650,7 +657,7 @@ export function renderCursors(state, view = null) {
 }
 
 const moveActions = [['forward', '前進'], ['left', '左轉'], ['reverse', '倒車'], ['right', '右轉'], ['rotateLeft', '車頭左轉'], ['rotateRight', '車頭右轉']];
-const boardAction = ['board', '下車／上車'];
+const footActions = [['board', '下車／上車'], ['repair', '修車（步行時按住）']];
 export function settings(config, binding, activeRun) {
   const keys = config.keys[config.mode];
   const bind = ([key, label], index = null) => {
@@ -666,7 +673,7 @@ export function settings(config, binding, activeRun) {
     ${btn('mode', '滑鼠操作', config.mode === 'mouse' ? 'active' : '', 'data-key="mouse"')}${btn('reset-keys', '還原預設按鍵', 'ghost')}</div>
     <h3>戰場鏡頭</h3>
     <div class="button-row" role="group" aria-label="戰場鏡頭">${CAMERA_MODES.map(mode => btn('camera', CAMERA_LABELS[mode], config.camera === mode ? 'active' : '', `data-key="${mode}" aria-pressed="${config.camera === mode}"`)).join('')}</div>
-    <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}${bind(boardAction)}
+    <div class="binding-grid">${config.mode === 'keys' ? moveActions.map(action => bind(action)).join('') : ''}${footActions.map(action => bind(action)).join('')}
     ${SLOTS.map((label, index) => bind([null, label + ' 按鍵'], index)).join('')}</div>
     ${config.mode === 'keys' ? '<p class="hint">全方向車（M CANNON、T KREIS）的前進、倒車、左轉、右轉改成往畫面的上、下、左、右移動，車頭用「車頭左轉／右轉」轉。其他車用不到車頭轉向鍵。</p>' : ''}
     <h3>快捷訊息</h3>

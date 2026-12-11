@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
-import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
+import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, controlled, worldToCanvas } from '../game/camera.mjs';
 import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom, targetable } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
@@ -4006,7 +4006,7 @@ test('按鍵設定：轉車頭預設 Q／E、不和其他按鍵衝突；舊的�
   unique(DEFAULT_KEYS.keys);
   const old = { forward: 'KeyI', left: 'KeyJ', reverse: 'KeyK', right: 'KeyL', slots: DEFAULT_KEYS.keys.slots };
   const loaded = configFrom({ keys: { keys: old } }).keys.keys;
-  assert.deepEqual(loaded, { ...old, rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR' });
+  assert.deepEqual(loaded, { ...old, rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR', repair: 'KeyT' });
   assert.equal(configFrom({ keys: { mouse: { slots: ['KeyR'] } } }).keys.mouse.board, 'KeyZ', 'R 已經拿去發射武器');
   // 舊設定已經把 Q、E 拿去做別的事：轉車頭改用沒被用到的鍵，原本的按鍵不動。
   const taken = { forward: 'KeyE', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', slots: ['KeyQ', 'KeyZ', 'KeyX', 'Numpad1', 'Numpad2', 'Numpad3'] };
@@ -6468,23 +6468,176 @@ test('修車：可以修隊友的車，修的人付錢；只有看著大地圖�
   assert.equal(session.view('guest-1').self.hp, Math.ceil(32768 * .6));
 });
 
-test('廢車下一場上不了場：不出現在戰場、畫面有說明，打贏照樣拿錢，修好就能再上場', () => {
+test('沒修的廢車放在出生點，人站在旁邊；殘骸不消失，打贏照樣拿錢', () => {
   const session = start(2);
   const [host, guest] = session.players;
   guest.hp = 0;
   fight(session);
-  assert.deepEqual(session.battle.cars.filter(car => car.team === 0).map(car => car.id), ['host']);
+  const { battle } = session;
+  const wreck = battle.cars.find(car => car.id === 'guest-1');
+  const driver = battle.driverOf('guest-1');
+  assert.deepEqual([wreck.hp, wreck.empty, driver.team, driver.air], [0, true, 0, 0]);
+  assert.ok(battle.beside(driver, wreck), '站在自己的車旁邊');
   session.step(1 / 60);
   assert.equal(session.phase, 'battle', '還有人在打就不算輸');
   const view = session.view('guest-1');
-  assert.match(battleHUD(view, DEFAULT_KEYS.keys.slots), /廢車/);
+  assert.ok(view.battle.cars.some(car => car.id === 'guest-1'), '殘骸留在場上');
+  assert.match(battleHUD(view, DEFAULT_KEYS.keys.slots), /按住 <kbd>T<\/kbd> 修車（每 10% 700 元）/);
   assert.match(healthPanel(view), /廢車/);
   assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
   winBattle(session);
   assert.deepEqual([guest.hp, guest.money, host.money], [0, 3000, 3000]);
-  session.dispatch('guest-1', { type: 'repair', target: 'guest-1', steps: 1 });
+});
+
+// 單人下車站在自己的車旁邊；場上有一台不動不打的敵車。
+function onFoot(patch) {
+  const { battle, own } = alone('buggy', patch);
+  battle.type = 'battle';
+  const foe = dummyFoe(battle);
+  hopKey(battle, own);
+  battle.step();
+  return { battle, own, foe, driver: battle.driverOf(own.id) };
+}
+const holdRepair = (battle, id, on = true) => battle.setInput(id, { ...pad(0, 0), repair: on });
+
+test('戰鬥中修車：按住才修、每 10% 血量 700 元、滿車 10 秒，錢用完就停', () => {
+  const { battle, own, driver } = onFoot();
+  Object.assign(own, { hp: 10000, wallet: 1000 });
+  run(battle, 60);
+  assert.equal(own.hp, 10000, '沒按住不修');
+  holdRepair(battle, own.id);
+  run(battle, 60);
+  near(own.hp, 10000 + own.maxHp / 10, '1 秒修一成');
+  near(own.wallet, 300, '扣 700');
+  assert.equal(driver.repairing, own.id);
+  run(battle, 120);
+  near(own.hp, 10000 + own.maxHp / 7, '剩下的 300 元只夠再修 1/7 成');
+  near(own.wallet, 0, '錢扣光');
+  assert.equal(driver.repairing, null);
+
+  Object.assign(own, { hp: 1, wallet: 100000 });
+  run(battle, 599);
+  assert.ok(own.hp < own.maxHp);
+  run(battle, 2);
+  assert.equal(own.hp, own.maxHp);
+  assert.ok(Math.abs(100000 - own.wallet - 7000 * (own.maxHp - 1) / own.maxHp) < 1e-6, '滿車約 7000');
+
+  const spent = own.wallet;
+  own.hp = 10000;
+  Object.assign(driver, { x: driver.x + 200 });
+  run(battle, 60);
+  assert.deepEqual([own.hp, own.wallet], [10000, spent], '離車太遠修不到');
+});
+
+test('廢車修到有血量就能上車開走；修理的價錢和時間照數值表', () => {
+  const { battle, own } = alone('buggy', { battle: { fieldRepairSeconds: 5 }, economy: { fieldRepairPrice: 100 } });
+  battle.type = 'battle';
+  dummyFoe(battle);
+  own.wallet = 5000;
+  own.hp = 0;
+  battle.step();
+  const driver = battle.driverOf(own.id);
+  holdRepair(battle, own.id);
+  run(battle, 10);
+  assert.equal(own.hp, 0, '還在空中修不了');
+  run(battle, defaultTuning().battle.ejectSteps);
+  assert.ok(own.hp > 0 && driver.repairing === own.id);
+  hopKey(battle, own);
+  battle.step();
+  assert.deepEqual([own.empty, own.pilot, battle.driverOf(own.id)], [false, own.id, undefined]);
+  near((5000 - own.wallet) / own.hp, 100 * 10 / own.maxHp, '照數值表的價錢');
+});
+
+test('敵人的廢車修起來歸我方：彈藥裝滿，可以坐進去開火', () => {
+  const { battle, own, foe, driver } = onFoot();
+  const other = dummyFoe(battle);
+  place(other, foe.x, foe.y + 300, Math.PI);
+  own.wallet = 5000;
+  const gun = foe.guns.find(Boolean);
+  gun.ammo = 0;
+  foe.hp = 0;
+  battle.step();
+  Object.assign(driver, battle.footSpot(foe));
+  holdRepair(battle, own.id);
+  run(battle, 60);
+  assert.deepEqual([foe.team, foe.role, driver.repairing], [0, null, foe.id]);
+  assert.equal(gun.ammo, defaultTuning().weapons[gun.key].ammo ?? null);
+  assert.ok(foe.guns.filter(Boolean).every(item => item.id < 0), '編號不和玩家的裝備相撞');
+  near(own.wallet, 5000 - 700, '修敵車也是自己付錢');
+  assert.ok(targetable(own) === false && battle.view().cars.some(car => car.id === foe.id));
+  hopKey(battle, own, { fire: 63, press: 63 });
+  battle.step();
+  assert.deepEqual([foe.pilot, foe.empty, battle.driverOf(own.id)], [own.id, false, undefined]);
+  battle.setInput(own.id, pad(0, 0, { fire: 63, press: 63 }));
+  run(battle, 5);
+  assert.ok(battle.shots.some(shot => shot.owner === foe.id));
+  assert.equal(controlled(battle, own.id), foe, '鏡頭跟著開的那台');
+  assert.equal(battle.result, null);
+  other.hp = 0;
+  battle.step();
+  assert.equal(battle.result, 'win');
+});
+
+test('開走隊友的車：用那台車的裝備，血量算車主的；下一場各回各車', () => {
+  const session = start(2);
+  const [host, guest] = session.players;
   fight(session);
-  assert.equal(session.battle.cars.filter(car => car.team === 0).length, 2);
+  const { battle } = session;
+  battle.started = 0;
+  for (const car of battle.cars.filter(car => car.team === 1)) car.role = 'dummy';
+  const [mine, theirs] = battle.cars.filter(car => car.team === 0);
+  const input = (id, extra) => session.dispatch(id, { type: 'input', ...pad(0, 0), ...extra });
+  input('host', { board: true });
+  input('guest-1', { board: true });
+  session.step(1 / 60);
+  Object.assign(battle.driverOf('host'), battle.footSpot(theirs));
+  input('host', { board: true });
+  session.step(1 / 60);
+  assert.deepEqual([theirs.pilot, mine.empty], ['host', true]);
+  const view = session.view('host');
+  assert.match(healthPanel(view), /車手（開著|（開著/);
+  assert.equal(view.battle.cars.find(car => car.id === 'guest-1').name, host.name);
+  input('host', { throttle: 1 });
+  for (let i = 0; i < 30; i++) session.step(1 / 60);
+  assert.ok(theirs.speed > 0 && mine.speed === 0);
+  Object.assign(mine, { hp: 20000 });
+  Object.assign(theirs, { hp: 12345, driverHp: 2000 });
+  winBattle(session);
+  assert.deepEqual([host.hp, guest.hp, host.driverHp], [20000, 12345, 2000]);
+  fight(session);
+  assert.deepEqual(session.battle.cars.filter(car => car.team === 0).map(car => [car.id, car.pilot]), [['host', 'host'], ['guest-1', 'guest-1']]);
+});
+
+test('隊友離線：他的車還有人開就留在場上，沒人開就移走', () => {
+  const battle = new Battle(players4().slice(0, 2), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const [mine, theirs] = battle.cars.filter(car => car.team === 0);
+  hopKey(battle, mine);
+  hopKey(battle, theirs);
+  battle.step();
+  Object.assign(battle.driverOf(mine.id), battle.footSpot(theirs));
+  hopKey(battle, mine);
+  battle.step();
+  assert.equal(theirs.pilot, mine.id);
+  battle.remove(theirs.id);
+  assert.deepEqual([Boolean(theirs.removed), theirs.pilot], [false, mine.id]);
+  battle.remove(mine.id);
+  assert.deepEqual([mine.removed, theirs.empty, battle.drivers.length], [true, true, 0]);
+});
+
+test('戰鬥中修車扣的是自己的錢包；按鍵設定與提示有維修鍵', () => {
+  const session = start(2);
+  const [, guest] = session.players;
+  Object.assign(guest, { hp: 0, money: 1000 });
+  fight(session);
+  session.battle.started = 0;
+  for (const car of session.battle.cars.filter(car => car.team === 1)) car.role = 'dummy';
+  session.dispatch('guest-1', { type: 'input', ...pad(0, 0), repair: true });
+  for (let i = 0; i < 60; i++) session.step(1 / 60);
+  assert.equal(guest.money, 300);
+  assert.match(battleHUD(session.view('guest-1'), DEFAULT_KEYS.keys.slots), /維修中：車身 \d+%/);
+  assert.match(settings(configFrom({}), null, false), /data-key="repair"[^>]*>修車（步行時按住） <kbd>T<\/kbd>/);
+  assert.match(settings(configFrom({ mode: 'mouse' }), null, false), /data-key="repair"/);
 });
 
 test('全隊都是廢車、有人付得起時要先修才能進戰鬥；連 10% 都付不起就不擋', () => {

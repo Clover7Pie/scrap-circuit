@@ -386,7 +386,8 @@ function updateHUD() {
   const keepFocus = focused && tipByFocus ? tipQuery : '';
   if (bars) bars.innerHTML = healthPanel(state, undefined, ui.tuning);
   // 按住 HUD 時不重繪，否則按下與放開落在不同元素上，開關的 click 不會觸發。
-  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots, ui.tuning, config.keys[config.mode].board);
+  const { slots, board, repair } = config.keys[config.mode];
+  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, slots, ui.tuning, board, repair);
   if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
   refreshTip();
 }
@@ -829,7 +830,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   const slot = keys.slots.indexOf(event.code);
-  if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right, keys.rotateLeft, keys.rotateRight].includes(event.code)) {
+  if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right, keys.rotateLeft, keys.rotateRight, keys.repair].includes(event.code)) {
     if (arenaCanvas()) event.preventDefault();
     if (!down.has(event.code) && slot !== -1) pointerPress |= 1 << slot;
     down.add(event.code);
@@ -1077,6 +1078,7 @@ function localInput() {
     // 鍵盤模式才送（null 表示滑鼠模式）：全方向車據此把移動鍵當成畫面方向。
     rotate: mouse ? null : frozen ? 0 : Number(down.has(keys.rotateRight)) - Number(down.has(keys.rotateLeft)),
     fire: frozen ? 0 : fire, press: frozen ? 0 : pointerPress, board: !frozen && boardPress,
+    repair: !frozen && down.has(keys.repair),
   };
   pointerPress = 0;
   boardPress = false;

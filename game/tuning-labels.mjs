@@ -71,7 +71,7 @@ const OTHER_FIELDS = {
   'battle.startDelay': '開戰前等待（秒）', 'battle.shieldDamageFactor': '護罩中受傷倍率', 'battle.reviveRadius': '救援距離',
   'battle.reviveSeconds': '救援所需時間（秒）', 'battle.reviveHpFraction': '救起後血量比例', 'battle.reviveShield': '救起後護罩時間（秒）',
   'battle.driverHp': '駕駛血量', 'battle.driverSpeed': '步行速度（÷256 ＝ 每步幾點）', 'battle.driverRadius': '駕駛碰撞圓半徑',
-  'battle.boardReach': '離車身多近可以上車', 'battle.ejectSteps': '跳車後在空中幾步', 'battle.runOverDamage': '車撞到步行駕駛扣的血',
+  'battle.boardReach': '離車身多近可以上車', 'battle.ejectSteps': '跳車後在空中幾步', 'battle.runOverDamage': '車撞到步行駕駛扣的血', 'battle.fieldRepairSeconds': '戰鬥中把車從 0 修滿要幾秒',
   'battle.wallSlowdown': '撞牆後保留的速度比例', 'battle.ramStopDivisor': '撞車停頓除數（越大停越短）',
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
   'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.cpuLevelFloors': '電腦每幾層升一級（最高 8 級）', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
@@ -81,7 +81,7 @@ const OTHER_FIELDS = {
   'economy.upgradePrices.front': '前裝甲 1～5 級價位（換級收差額）', 'economy.upgradePrices.rear': '後裝甲 1～5 級價位',
   'economy.upgradePrices.engine': '引擎 1～5 級價位', 'economy.upgradePrices.tires': '輪胎 1～5 級價位',
   'economy.upgradePrices.suspension': '懸吊 1～5 級價位', 'economy.upgradePrices.battery': '電池 1～5 級價位',
-  'economy.repairPrices': '一次修 10%～100% 血量的價錢（依序 10 個）', 'economy.healPrice': '駕駛治滿的價錢（按缺血比例收）',
+  'economy.repairPrices': '一次修 10%～100% 血量的價錢（依序 10 個）', 'economy.healPrice': '駕駛治滿的價錢（按缺血比例收）', 'economy.fieldRepairPrice': '戰鬥中修車每 10% 血量的價錢',
 };
 
 const GROUPS = {

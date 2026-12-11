@@ -3,7 +3,7 @@ import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
 import { oilSpin } from './battle-hazards.mjs';
 import { CPU_CARS, cpuLevel, driveCpu } from './cpu.mjs';
 import { fleeInput, footGeometry, footSpot, makeDriver, walk } from './driver.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -14,8 +14,8 @@ const EASE_HOME = 2; // 固定靶每步回原位的距離
 const RUN_OVER = { attackKind: 'ram', hitStop: 6, invuln: 60, knockSteps: 12, knockForce: 640 };
 const ROLL_STEP = 8; // 一次最多前進這麼遠就檢查一次牆（衝刺時一步超過 20 點，不分段會穿牆）。
 // rotate 只有鍵盤模式會給（全方向車的轉車頭鍵）；null 表示滑鼠或電腦，全方向車照車頭前進後退。
-// board 是「下車／上車」鍵按下一次。
-const STOP = { throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0, board: false };
+// board 是「下車／上車」鍵按下一次，repair 是維修鍵按著。
+const STOP = { throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0, board: false, repair: false };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -147,8 +147,9 @@ export class Battle {
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
       // flash、boost：護盾擋下後的閃光、衝刺火焰還剩幾步。
       battery: this.tuning.battle.batteryStart, slow: 0, burn: 0, oil: null, flash: 0, boost: 0,
-      // driverHp 是坐在車上的駕駛的血量；empty 表示車上沒人（下車了，或車爆跳出去了）。
-      driverHp: this.tuning.battle.driverHp, empty: false,
+      // pilot 是現在開這台車的人（玩家編號；電腦車是自己的編號），沒人時是 null、empty 是 true。
+      // driverHp 是坐在車上的那位駕駛的血量。wallet 是這台車的主人身上的錢，修車從這裡扣。
+      pilot: id, empty: false, driverHp: this.tuning.battle.driverHp, wallet: 0,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
     this.applyCarStats(car);
@@ -158,10 +159,8 @@ export class Battle {
 
   addPlayer(player) {
     if (this.cars.some(car => car.id === player.id)) return;
-    // 沒修的廢車上不了場（試車場照常可以試開）。
-    if (this.type !== 'test' && player.hp <= 0) return;
     const profile = this.tuning.cars[player.car];
-    const position = this.cars.filter(car => car.team === 0).length;
+    const position = this.cars.filter(car => car.rule === 'player').length;
     // 舊成長系統停用時，設備、詛咒、祝福與額外生命都不生效。
     const { gear, curses, blessing, bonusHp } = LEGACY_GROWTH ? player : { gear: [], curses: [], blessing: null, bonusHp: 0 };
     const count = kind => gear.filter(item => item === kind).length;
@@ -177,7 +176,9 @@ export class Battle {
     Object.assign(car, weaponModifiers(player, this.type === 'boss'), {
       incoming: curses.includes('leak') ? 1.15 : 1, build: gear.join(),
     });
-    car.hp = this.type === 'test' ? car.maxHp : Math.min(player.hp, car.maxHp);
+    car.hp = this.type === 'test' ? car.maxHp : Math.max(0, Math.min(player.hp, car.maxHp));
+    car.wallet = player.money ?? 0;
+    car.auto = player.auto !== false;
     // 駕駛受的傷跨場延續；試車場一律是滿的。
     if (this.type !== 'test') car.driverHp = Math.min(player.driverHp ?? car.driverHp, car.driverHp);
     if (this.type === 'boss') {
@@ -185,22 +186,28 @@ export class Battle {
       if (blessing === 'armor') car.shield = 8;
     }
     this.cars.push(car);
+    // 沒修的廢車照樣放在出生點，人站在旁邊。
+    if (car.hp <= 0) this.disembark(car);
   }
 
   syncTest(players) {
     const ids = new Set(players.map(player => player.id));
-    this.cars = this.cars.filter(car => car.team === 1 || ids.has(car.id));
+    this.cars = this.cars.filter(car => car.rule !== 'player' || ids.has(car.id));
     this.drivers = this.drivers.filter(driver => driver.team === 1 || ids.has(driver.owner));
+    for (const car of this.cars) if (car.team === 0 && car.pilot && !ids.has(car.pilot)) this.vacate(car);
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
       const changed = car && (car.kind !== player.car || car.build !== (LEGACY_GROWTH ? player.gear : []).join() ||
         player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
+      const rider = changed ? car.pilot : null;
       if (changed) {
-        // 換車一律回到車上。
+        // 換車一律回到車上；他正開著別人的車就讓出來，別人正開著他的舊車就回自己的車。
+        for (const other of this.cars) if (other.pilot === car.id) this.vacate(other);
         this.cars.splice(this.cars.indexOf(car), 1);
         this.removeDriver(car.id);
       }
       this.addPlayer(player);
+      if (rider && rider !== car.id) this.seat(rider);
       const current = this.cars.find(entry => entry.id === player.id);
       // 改造過的數值直接換上，不用重建車。
       current.upgrades = player.upgrades && { ...player.upgrades };
@@ -293,30 +300,75 @@ export class Battle {
     return [x, y];
   }
 
+  // 輸入記在這位玩家現在的身體上：步行中的駕駛，或他正在開的車。
   setInput(id, input) {
-    const car = this.cars.find(entry => entry.id === id);
-    if (car) car.input = { ...input, press: car.input.press | input.press, board: car.input.board || Boolean(input.board) };
+    const unit = this.driverOf(id) ?? this.cars.find(car => car.pilot === id && !car.removed);
+    if (unit) unit.input = { ...input, press: unit.input.press | input.press, board: unit.input.board || Boolean(input.board), repair: Boolean(input.repair) };
   }
 
   remove(id) {
-    const car = this.cars.find(entry => entry.id === id);
-    if (car) { car.removed = true; car.hp = 0; car.input = { ...STOP }; this.removeDriver(id); }
+    for (const car of this.cars) if (car.pilot === id && car.id !== id) this.vacate(car);
+    this.removeDriver(id);
+    const home = this.cars.find(entry => entry.id === id);
+    // 隊友正開著他的車就留在場上。
+    if (home && (home.empty || home.pilot === id)) {
+      this.vacate(home);
+      Object.assign(home, { removed: true, hp: 0 });
+    }
   }
 
-  // carId 那台車的駕駛如果下了車，回傳步行中的駕駛（含倒地的）。
-  driverOf(carId) {
-    return this.drivers.find(driver => driver.owner === carId);
+  // id 這位玩家下了車時，回傳步行中的他（含倒地的）。
+  driverOf(id) {
+    return this.drivers.find(driver => driver.owner === id);
   }
 
-  removeDriver(carId) {
-    this.drivers = this.drivers.filter(driver => driver.owner !== carId);
+  removeDriver(id) {
+    this.drivers = this.drivers.filter(driver => driver.owner !== id);
   }
 
   // 打完時這位駕駛剩多少血：倒地的下一場以 1 血開始。
-  driverHpOf(carId) {
-    const driver = this.driverOf(carId);
+  driverHpOf(id) {
+    const driver = this.driverOf(id);
     if (driver) return driver.hp > 0 ? Math.ceil(driver.hp) : 1;
-    return Math.ceil(this.cars.find(car => car.id === carId)?.driverHp ?? this.tuning.battle.driverHp);
+    return Math.ceil(this.cars.find(car => car.pilot === id)?.driverHp ?? this.tuning.battle.driverHp);
+  }
+
+  // 車上的人不見了（沒有人下車站到旁邊）。
+  vacate(car) {
+    Object.assign(car, { pilot: null, empty: true, input: { ...STOP } });
+    this.switchOff(car);
+  }
+
+  // 車上的人出來站到車旁邊。駕駛的樣子、名字照他自己的車。
+  disembark(car) {
+    const home = this.cars.find(entry => entry.id === car.pilot) ?? car;
+    const driver = makeDriver(home, car.driverHp, this.tuning.battle, this.footSpot(car));
+    driver.input = { ...car.input, board: false };
+    this.vacate(car);
+    this.drivers.push(driver);
+    return driver;
+  }
+
+  // 練習場：讓這位玩家直接坐回自己的車，駕駛血量補滿。
+  seat(id) {
+    this.removeDriver(id);
+    for (const car of this.cars) if (car.pilot === id && car.id !== id) this.vacate(car);
+    const home = this.cars.find(car => car.id === id);
+    if (!home) return;
+    const other = home.pilot;
+    Object.assign(home, { pilot: id, empty: false, driverHp: this.tuning.battle.driverHp });
+    if (other && other !== id) this.seat(other);
+  }
+
+  // 步行的駕駛是不是貼著這台車。
+  beside(driver, car) {
+    return this.touchSide(car, driver.x, driver.y, driver.radius + this.tuning.battle.boardReach) !== null;
+  }
+
+  // 貼著的車裡優先挑自己的，再挑最近的。
+  closest(driver, cars) {
+    return cars.find(car => car.id === driver.owner) ??
+      cars.reduce((best, car) => !best || distance(driver, car) < distance(driver, best) ? car : best, null);
   }
 
   // 這一隊還站著的單位：有人開的車和步行中的駕駛。
@@ -339,7 +391,7 @@ export class Battle {
     }
     this.#equipment.begin();
     this.finishSwaps();
-    for (const car of this.cars) if (car.team === 0) this.toggleRide(car);
+    this.rideKeys();
     const alive = this.cars.filter(car => car.hp > 0 && !car.removed);
     const players = this.standing(0);
     const targets = this.units();
@@ -356,6 +408,7 @@ export class Battle {
       this.fade(driver);
       this.tickDriver(driver, players);
     }
+    this.repairCars();
     this.collideCars(alive);
     this.trample(alive);
     const units = this.units();
@@ -379,24 +432,67 @@ export class Battle {
     unit.boost = Math.max(0, unit.boost - 1);
   }
 
-  // 按了下車／上車鍵：在車上就下車；步行時貼著自己還能開的車就上車。
-  toggleRide(car) {
-    const { board } = car.input;
-    car.input.board = false;
-    if (!board || car.removed || car.hp <= 0) return;
-    if (!car.empty) {
-      if (car.hitStop > 0) return;
-      car.empty = true;
-      this.switchOff(car);
-      this.drivers.push(makeDriver(car, car.driverHp, this.tuning.battle, this.footSpot(car)));
-      return;
+  // 按了下車／上車鍵：在車上就下車；步行時坐進身邊沒人又能開的車。
+  rideKeys() {
+    const walkers = this.drivers.filter(driver => driver.team === 0 && driver.input.board);
+    const riders = this.cars.filter(car => car.team === 0 && !car.empty && car.input.board);
+    for (const driver of walkers) {
+      driver.input.board = false;
+      this.climbIn(driver);
     }
-    const driver = this.driverOf(car.id);
-    if (!driver || driver.hp <= 0 || driver.air > 0 || driver.hitStop > 0 || driver.knock) return;
-    if (this.touchSide(car, driver.x, driver.y, driver.radius + this.tuning.battle.boardReach) === null) return;
-    car.empty = false;
-    car.driverHp = driver.hp;
-    this.removeDriver(car.id);
+    for (const car of riders) {
+      car.input.board = false;
+      if (car.hp > 0 && !car.removed && car.hitStop <= 0) this.disembark(car);
+    }
+  }
+
+  climbIn(driver) {
+    if (!this.canAct(driver)) return;
+    const car = this.closest(driver, this.cars.filter(entry => entry.empty && !entry.removed && entry.hp > 0 && this.beside(driver, entry)));
+    if (!car) return;
+    // 從敵人手上修起來的車：自動發射照這位玩家的習慣。
+    if (car.captured) {
+      const { auto } = this.cars.find(entry => entry.id === driver.owner) ?? car;
+      for (const gun of car.guns) if (gun && canAutoFire(gun, this.tuning)) gun.auto = auto;
+    }
+    Object.assign(car, { pilot: driver.owner, empty: false, driverHp: driver.hp, input: { ...driver.input, press: 0 } });
+    this.removeDriver(driver.owner);
+  }
+
+  canAct(driver) {
+    return driver.hp > 0 && !driver.removed && !driver.air && !driver.knock && !driver.frozen && driver.hitStop <= 0;
+  }
+
+  // 步行時按住維修鍵：修身邊的車（自己的、隊友的、沒人的敵方廢車），錢隨量扣，錢用完就停。試車場不收錢。
+  repairCars() {
+    const { fieldRepairSeconds } = this.tuning.battle;
+    for (const driver of this.drivers) {
+      driver.repairing = null;
+      if (driver.team !== 0 || !driver.input.repair || !this.canAct(driver)) continue;
+      const home = this.cars.find(car => car.id === driver.owner);
+      const car = this.closest(driver, this.cars.filter(entry => !entry.removed && entry.hp < entry.maxHp &&
+        (entry.team === 0 || entry.empty) && this.beside(driver, entry)));
+      if (!home || !car) continue;
+      // 價錢是每 10% 血量。
+      const perHp = this.type === 'test' ? 0 : this.tuning.economy.fieldRepairPrice * 10 / car.maxHp;
+      const hp = Math.min(car.maxHp / (fieldRepairSeconds * 60), car.maxHp - car.hp, perHp ? home.wallet / perHp : Infinity);
+      if (hp <= 1e-6) continue;
+      if (car.hp <= 0) this.restore(car);
+      car.hp += hp;
+      if (car.maxHp - car.hp < 1e-6) car.hp = car.maxHp;
+      home.wallet -= hp * perHp;
+      driver.repairing = car.id;
+    }
+  }
+
+  // 廢車開始修：清掉爆掉前的狀態；敵人的廢車從此是我方的，彈藥裝滿。
+  restore(car) {
+    Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null, shield: 0, flash: 0, boost: 0 });
+    if (car.team === 0) return;
+    Object.assign(car, { team: 0, role: null, captured: true });
+    delete car.cpu;
+    // 裝備換成負的編號，才不會和玩家身上裝備的編號撞在一起。
+    for (const gun of car.guns.filter(Boolean)) Object.assign(gun, { id: -(++this.sequence), ammo: this.tuning.weapons[gun.key].ammo ?? null, cd: 0 });
   }
 
   footSpot(car) {
@@ -408,10 +504,8 @@ export class Battle {
     if (this.type === 'test') return;
     for (const car of this.cars) {
       if (car.hp > 0 || car.removed || car.empty) continue;
-      car.empty = true;
-      const driver = makeDriver(car, car.driverHp, this.tuning.battle, this.footSpot(car));
+      const driver = this.disembark(car);
       driver.air = driver.invuln = this.tuning.battle.ejectSteps;
-      this.drivers.push(driver);
     }
   }
 
@@ -421,7 +515,7 @@ export class Battle {
     if (driver.knock) return this.knockback(driver);
     if (driver.air > 0) return void driver.air--;
     const blocked = (x, y, pad) => this.blocked(x, y, pad);
-    const input = driver.team === 0 ? this.cars.find(car => car.id === driver.owner).input : fleeInput(driver, players, blocked);
+    const input = driver.team === 0 ? driver.input : fleeInput(driver, players, blocked);
     walk(driver, input, this.tuning.battle.driverSpeed, blocked);
   }
 
@@ -593,8 +687,11 @@ export class Battle {
   }
 
   resetDummy(car) {
-    this.removeDriver(car.id);
-    Object.assign(car, { empty: false, driverHp: this.tuning.battle.driverHp });
+    if (car.rule === 'player') this.seat(car.id);
+    else {
+      this.removeDriver(car.id);
+      Object.assign(car, { pilot: car.id, empty: false, driverHp: this.tuning.battle.driverHp });
+    }
     car.hp = car.maxHp;
     car.speed = 0;
     this.switchOff(car);
@@ -887,7 +984,7 @@ export class Battle {
       // 練習場倒下的駕駛直接回到自己的車上。
       if (car.foot) {
         car.removed = true;
-        Object.assign(this.cars.find(entry => entry.id === car.owner), { empty: false, driverHp: this.tuning.battle.driverHp });
+        this.seat(car.owner);
       } else this.resetDummy(car);
     }
     return true;
@@ -1034,10 +1131,11 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), flash: flash > 0, boost, guns })),
-      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn }) =>
-        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0 })),
+      // 敵人的廢車也留著：可以修起來開。車上寫的名字是現在開它的人。
+      cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns }) =>
+        ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), flash: flash > 0, boost, guns })),
+      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing }) =>
+        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing })),
       shots: this.#equipment.viewShots(),
       hazards: this.#equipment.viewHazards(),
       beams: this.#equipment.viewBeams(),
