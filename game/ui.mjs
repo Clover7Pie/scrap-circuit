@@ -1,6 +1,7 @@
 ﻿import {
   BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
-  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, defaultTuning, loadTotals, repairOptions, usableWeapon, weaponModifiers, weaponStats,
+  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, canCarry, canSell, defaultTuning, loadTotals, repairOptions, sellPrice,
+  usableWeapon, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
@@ -158,18 +159,47 @@ function runSide(state, room, { config, selected }, tuning) {
   const car = state.phase === 'battle' ? state.battle?.cars.find(entity => entity.id === p.id) : null;
   const slot = p.slots.findIndex(item => item?.id === selected);
   const last = usableWeapon(p.slots[slot]) && p.slots.filter(usableWeapon).length <= 1;
+  const picked = slot >= 0 ? p.slots[slot] : p.bag.find(item => item.id === selected);
   const equipped = panel('裝備區', `<div class="panel-body">
     ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected, tuning)}
-    ${allowed ? '<p class="hint">先選裝備再選裝備槽，也可以拖放。</p>' : ''}
+    ${allowed ? '<p class="hint">先選裝備再選裝備槽，也可以拖放。選起來的裝備可以賣掉。</p>' : ''}
     ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(last)}`) : ''}
     </div>`);
-  const bag = panel('背包', `<div class="panel-body">${bagGrid(p, allowed, selected)}</div>`);
+  const bag = panel('背包', `<div class="panel-body">${bagGrid(p, allowed, selected)}${allowed && picked ? sellRow(state, picked, tuning) : ''}</div>`);
   const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car, tuning)}</div>`);
   const talk = room && state.phase !== 'map' ? `<section class="panel side-chat">${chat(state)}</section>` : '';
   return '<aside class="run-side">' + (state.phase === 'battle' ? status : garage(state, tuning) + equipped + bag + talk) + '</aside>';
 }
 
 const money = value => `${value.toLocaleString('zh-TW')} 元`;
+
+// 一件裝備的賣出鈕；不能賣的寫明原因。
+function sellRow(state, item, tuning) {
+  const p = state.self;
+  const name = WEAPONS[item.key].name;
+  if (item.starter) return `<p class="hint">${name}是開局裝備，不能賣。</p>`;
+  const blocked = !canSell(p.slots, item);
+  return btn('sell', `賣掉${name}　${money(sellPrice(item.key, tuning))}`, 'ghost sell-button', `data-id="${item.id}"${disabled(blocked || state.paused)}`) +
+    (blocked ? '<p class="hint">這是身上最後一把能開火的武器。</p>' : '');
+}
+
+// 商店：自己的 8 件商品，加上可以賣掉的裝備。
+function shopContent(state, tuning) {
+  const p = state.self;
+  const goods = p.shop.map(({ id, key, sold }) => {
+    const { price } = tuning.weapons[key];
+    const item = WEAPONS[key];
+    return choice('buy', item.name, item.desc, `data-index="${id}" data-tooltip="weapon-offer" data-weapon="${key}" aria-describedby="item-tooltip"`,
+      sold ? '已買走' : `${money(price)} · ${item.grade}`, sold || price > p.money || state.paused);
+  }).join('');
+  const sellable = [...p.slots.filter(Boolean).map(item => [item, '裝備中']), ...p.bag.map(item => [item, '背包'])]
+    .filter(([item]) => !item.starter)
+    .map(([item, where]) => `<div class="sell-row"><span>${WEAPONS[item.key].name}<small>${where}</small></span>
+      ${btn('sell', '賣 ' + money(sellPrice(item.key, tuning)), 'ghost', `data-id="${item.id}"${disabled(state.paused || !canSell(p.slots, item))}`)}</div>`).join('');
+  return `<p>你有 ${money(p.money)}。買到的裝備放進背包，離開商店後在路線圖裝上。</p><div class="choice-grid">${goods}</div>
+    <h3>賣掉裝備</h3>${sellable || '<p class="hint">沒有可以賣的裝備（開局裝備不能賣）。</p>'}
+    ${btn('leave-shop', '離開商店　→', 'primary shop-leave', disabled(state.paused))}`;
+}
 
 // 錢包與修車：每個人的血量；在大地圖可以花自己的錢修自己或隊友的車，一次選要修幾成。
 function garage(state, tuning) {
@@ -248,6 +278,7 @@ function mapScreen(state, ui) {
       <span class="hint">${state.capacity > 1 ? '全員選擇同一節點才會前進。再點一次可撤票。' : '選擇相連的下一個節點。'}　拖曳查看路線</span>
       <div class="button-row">${btn('brush', '畫筆', ui.eraser ? '' : 'active')}${btn('eraser', '橡皮擦', ui.eraser ? 'active' : '')}${btn('clear-marks', '清除我的標記', 'ghost')}</div>
     </div>
+    ${state.notice ? `<p class="route-wait hint">${escape(state.notice)}</p>` : ''}
     ${state.waitingForChoices ? '<p class="route-wait hint">等待 ' + state.players.filter(player => player.connected && !player.done).map(player => escape(player.name)).join('、') + ' 完成選擇。你可以先配裝或選路。</p>' : ''}
     <div class="route-surface"><div id="route-viewport" class="route-viewport"><div id="route-board" class="route-board">
     <canvas id="route-lines" class="route-lines" width="1380" height="372"></canvas>
@@ -283,10 +314,17 @@ function selection(state, tuning) {
   const p = state.self;
   let title = '';
   let content = '';
+  if (state.phase === 'shop') {
+    title = '商店';
+    content = shopContent(state, tuning);
+  }
   if (state.phase === 'traveler') {
     title = '神秘人的援助';
     content = '<p>「我需要你們幫助我打倒這裡可惡的統治者，我可以給你們一些援助。」</p>';
-    if (!p.pendingGift) content += '<div class="choice-grid">' + p.options.map(index => {
+    if (!LEGACY_GROWTH) {
+      content += '<p>三件裝備選一件，放進背包。</p><div class="choice-grid">' + p.options.map(key =>
+        rewardChoice(key, 'gift', `data-key="${key}"`, '', false)).join('') + '</div>';
+    } else if (!p.pendingGift) content += '<div class="choice-grid">' + p.options.map(index => {
       const weapon = p.slots.find(Boolean);
       const upgrade = index === 4 && weapon ? weaponTip('upgrade', weapon.id) : '';
       return choice('gift', GIFTS[index].name, GIFTS[index].desc, `data-index="${index}" ${upgrade}`, '旅人援助');
@@ -296,9 +334,11 @@ function selection(state, tuning) {
   }
   if (state.phase === 'treasure') {
     title = '共用寶箱';
-    content = `<p>每人選一件，先選先得。</p><div class="choice-grid">${state.treasures.map(treasure => {
+    content = `<p>每人拿到 ${money(tuning.economy.treasureMoney)}，再各選一件，先選先得。</p><div class="choice-grid">${state.treasures.map(treasure => {
       const taken = state.players.find(player => player.id === treasure.claimant);
-      const label = treasure.claimant ? (taken ? '已由 ' + escape(taken.name) + ' 取得' : '已領取') : '';
+      // 寶箱是大家共用的，可能開出別人的車才裝得上的東西。
+      const label = treasure.claimant ? (taken ? '已由 ' + escape(taken.name) + ' 取得' : '已領取') :
+        Object.hasOwn(WEAPONS, treasure.key) && !canCarry(p.car, treasure.key, tuning) ? '你的車裝不上' : '';
       return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant);
     }).join('')}</div>`;
   }

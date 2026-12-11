@@ -27,7 +27,7 @@ const CAR_FIELDS = {
 
 // weapons.<武器>.<這裡的鍵>：每把武器共用。
 const WEAPON_FIELDS = {
-  size: '佔用格數／主砲尺寸', weight: '重量', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
+  size: '佔用格數／主砲尺寸', weight: '重量', price: '商店價格', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
   speed: '彈速（每秒距離）', flight: '直飛距離（之後畫成落下）', range: '射程', shotRadius: '子彈半徑', color: '子彈顏色',
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
   burst: '連發數', burstInterval: '連發之間隔幾步', pellets: '一次射幾顆', spread: '左右散開幾度', muzzle: '砲口在車前的距離（原作單位）',
@@ -74,13 +74,14 @@ const OTHER_FIELDS = {
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
   'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.cpuLevelFloors': '電腦每幾層升一級（最高 8 級）', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
-  'economy.normalReward': '普通戰每人拿的錢', 'economy.eliteReward': '菁英戰每人拿的錢',
+  'economy.normalReward': '普通戰每人拿的錢', 'economy.eliteReward': '菁英戰每人拿的錢', 'economy.treasureMoney': '寶箱每人拿的錢',
+  'economy.sellFraction': '裝備賣回拿原價幾成（0.5＝半價）',
   'economy.repairPrices': '一次修 10%～100% 血量的價錢（依序 10 個）',
 };
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢與修車',
+  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車',
 };
 const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;

@@ -593,7 +593,12 @@ function actions(button) {
     case 'copy': return copyCode();
     case 'ready': sound(385, .09); return send({ type: 'ready' });
     case 'node': if (performance.now() > suppressedClick) return send({ type: 'chooseNode', id: button.dataset.id }); return;
-    case 'gift': return send({ type: 'gift', id: Number(button.dataset.index) });
+    case 'gift': return send(button.dataset.key ? { type: 'gift', key: button.dataset.key } : { type: 'gift', id: Number(button.dataset.index) });
+    case 'buy': return send({ type: 'buy', id: Number(button.dataset.index) });
+    case 'leave-shop': return send({ type: 'leaveShop' });
+    case 'sell':
+      ui.selected = null;
+      return send({ type: 'sell', id: Number(button.dataset.id) });
     case 'gift-item': return send({ type: 'giftItem', group: Number(button.dataset.group), index: Number(button.dataset.index) });
     case 'treasure': return send({ type: 'treasure', id: Number(button.dataset.index) });
     case 'reward': return send({ type: 'reward', key: button.dataset.key });

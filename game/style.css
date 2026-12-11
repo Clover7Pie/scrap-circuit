@@ -177,6 +177,12 @@ h3 { font-size: .94rem; }
 .route-node.occupied { color: #e7e4d5; opacity: .78; }
 .route-node.elite b, .route-node.boss b { color: #ff9c80; }
 .route-node.treasure b { color: #efd29a; }
+.route-node.shop b { color: #8fd8c8; }
+.sell-row { display: flex; justify-content: space-between; align-items: center; gap: .55rem; padding: .3rem 0; border-bottom: 1px solid #434b3e; font-size: .82rem; }
+.sell-row small { margin-left: .5rem; color: var(--mute); }
+.sell-button { margin-top: .6rem; width: 100%; }
+.shop-leave { margin-top: 1rem; width: 100%; }
+.choice-grid + h3 { margin-top: 1.1rem; }
 .floor-mark { position: absolute; transform: translateX(-50%); top: 22px; font: .66rem var(--mono); color: #a1a997; }
 .checks { position: absolute; display: flex; top: 101%; font-size: .69rem; gap: .17rem; }
 .node-legend { padding: .47rem .65rem; display: flex; gap: .6rem; flex-wrap: wrap; font-size: .73rem; color: var(--mute); border-top: 1px solid var(--line); }

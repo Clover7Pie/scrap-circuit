@@ -1,19 +1,19 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, WEAPONS, canAutoFire, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor, mountProblem, mountsFor, pick,
-  profileFrom, repairOptions, sample, usableWeapon,
+  MAX_WEAPON_LEVEL, SHOP_SIZE, WEAPONS, canAutoFire, canSell, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor,
+  mountProblem, mountsFor, pick, profileFrom, repairOptions, sample, sellPrice, usableWeapon,
   canCarry,
 } from './catalog.mjs';
 
-const CHOICE_PHASES = ['traveler', 'reward', 'treasure'];
+const CHOICE_PHASES = ['traveler', 'shop', 'reward', 'treasure'];
 const BATTLE_NODES = ['normal', 'elite', 'boss'];
 const neutral = () => ({ throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 });
 const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 const isSlot = value => Number.isInteger(value) && value >= 0 && value < 6;
 const safeNumber = (value, lo, hi) => Number.isFinite(value) ? clamp(value, lo, hi) : 0;
-// 獎勵只出現已做出行為的裝備（目前只有 30mm 火神砲）。
+// 商店、寶箱、神秘人只出現已做出行為的裝備。
 const readyKeys = () => Object.keys(WEAPONS).filter(key => WEAPONS[key].ready);
 // 只給 cars（車種清單）裡至少一台裝得上的；金手指把容量調到什麼都裝不下時照樣給。
 const rewardKeys = (cars, tuning) => {
@@ -37,6 +37,7 @@ export class Session {
     this.cursor = {};
     this.votes = {};
     this.exitVotes = {};
+    this.notice = null; // 路線圖上方的一行「剛剛拿到多少錢」
     this.layer = 0;
     this.revision = 0;
     this.serial = 0;
@@ -107,7 +108,7 @@ export class Session {
       id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: this.tuning.cars[car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
-      slots: [], bag: [], options: [], done: false,
+      slots: [], bag: [], options: [], shop: [], done: false,
       intel: false, blessing: null, auto: profile.auto !== false,
     };
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
@@ -166,10 +167,10 @@ export class Session {
     return item;
   }
 
-  // 開局或換車：6 格換成那台車的預設裝備。
+  // 開局或換車：6 格換成那台車的預設裝備。starter 是開局裝備的記號，不能賣。
   equipDefaults(player) {
     player.slots = defaultLoadout(player.car).map(({ key, mount, standsFor }) =>
-      Object.assign(this.item(key, player.auto), standsFor ? { mount, standsFor } : { mount }));
+      Object.assign(this.item(key, player.auto), standsFor ? { mount, standsFor } : { mount }, { starter: true }));
   }
 
   // 整組開關自動開火；之後新拿到的武器也照這個設定。
@@ -206,10 +207,11 @@ export class Session {
     this.exitVotes = {};
     this.cursor = {};
     this.marks = [];
+    this.notice = null;
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: this.tuning.cars[player.car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
-        bag: [], options: [], done: false, intel: false, blessing: null,
+        bag: [], options: [], shop: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
       this.equipDefaults(player);
@@ -233,16 +235,25 @@ export class Session {
     this.votes = {};
     this.cursor = {};
     this.marks = [];
+    this.notice = null;
     this.phase = node.type;
     for (const player of this.active) {
       player.done = false;
       player.options = [];
+      player.shop = [];
       player.pendingGift = null;
       player.giftGroups = null;
     }
     if (node.type === 'traveler') {
-      for (const player of this.active) player.options = sample(GIFT_POOL, 3, this.random);
+      for (const player of this.active) player.options = LEGACY_GROWTH ? sample(GIFT_POOL, 3, this.random) : sample(rewardKeys([player.car], this.tuning), 3, this.random);
+    } else if (node.type === 'shop') {
+      // 每人看到的商品各自抽，只有自己裝得上的。
+      for (const player of this.active) {
+        player.shop = sample(rewardKeys([player.car], this.tuning), SHOP_SIZE, this.random).map((key, id) => ({ id, key, sold: false }));
+      }
     } else if (node.type === 'treasure') {
+      for (const player of this.active) player.money += this.tuning.economy.treasureMoney;
+      this.notice = `開了寶箱，每人拿到 ${this.tuning.economy.treasureMoney.toLocaleString('zh-TW')} 元。`;
       // 寶箱件數 ＝ 人數 ＋ 2；可選的東西不夠多樣時重複出現。
       const keys = [];
       const pool = treasureKeys(this.active.map(player => player.car), this.tuning);
@@ -289,8 +300,11 @@ export class Session {
       this.phase = 'end';
       this.outcome = this.battle.result;
     } else {
-      this.phase = 'reward';
+      // 打贏只拿錢，直接回路線圖；停用中的舊成長系統才有戰後三選一。
+      this.phase = LEGACY_GROWTH ? 'reward' : 'map';
       const { normalReward, eliteReward } = this.tuning.economy;
+      const money = this.current.type === 'elite' ? eliteReward : normalReward;
+      this.notice = `打贏了，每人拿到 ${money.toLocaleString('zh-TW')} 元。`;
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
         // 血量就是打完時剩多少，不自動回復；沒上場的廢車照舊。彈藥每場開始時補滿，不用帶回來。
@@ -298,20 +312,18 @@ export class Session {
           const regen = LEGACY_GROWTH && car.hp > 0 && player.gear.includes('coil') ? 8 : 0;
           player.hp = Math.min(car.maxHp, Math.max(0, car.hp) + regen);
         }
-        player.money += this.current.type === 'elite' ? eliteReward : normalReward;
+        player.money += money;
         player.done = false;
-        player.options = this.rollReward(this.current.type === 'elite', player);
+        player.options = LEGACY_GROWTH ? this.rollReward(this.current.type === 'elite', player) : [];
       }
     }
     this.touch();
   }
 
+  // 舊成長系統的戰後獎勵：一件武器、一件設備。
   rollReward(elite, player) {
-    // 最多兩件不同的裝備；停用舊成長系統前，另一格是設備。
-    const keys = rewardKeys([player.car], this.tuning);
-    if (!LEGACY_GROWTH) return sample(keys, 2, this.random);
     const gear = pick(Object.keys(GEAR).filter(key => elite || GEAR[key].rarity === '低等'), this.random);
-    return [pick(keys, this.random), gear];
+    return [pick(rewardKeys([player.car], this.tuning), this.random), gear];
   }
 
   grant(player, key) {
@@ -331,6 +343,7 @@ export class Session {
   complete(player) {
     player.done = true;
     player.options = [];
+    player.shop = [];
     player.pendingGift = null;
     delete this.cursor[player.id];
     this.finishChoices();
@@ -374,6 +387,30 @@ export class Session {
     this.grant(player, reward.key);
     this.log(player, '取得 ' + rewardLabel(reward.key), true);
     this.complete(player);
+  }
+
+  // 商店：買到的放背包，每件商品只有一份。
+  buy(player, id) {
+    const offer = player.shop.find(entry => entry.id === id);
+    if (!offer || offer.sold) return;
+    const { price } = this.tuning.weapons[offer.key];
+    if (price > player.money) return;
+    player.money -= price;
+    offer.sold = true;
+    player.bag.push(this.item(offer.key, player.auto));
+    this.touch();
+  }
+
+  // 把背包或裝備槽裡的裝備賣掉換錢。
+  sell(player, id) {
+    const slot = player.slots.findIndex(item => item?.id === id);
+    const bag = player.bag.findIndex(item => item.id === id);
+    const item = slot >= 0 ? player.slots[slot] : player.bag[bag];
+    if (!item || !canSell(player.slots, item)) return;
+    if (slot >= 0) player.slots[slot] = null;
+    else player.bag.splice(bag, 1);
+    player.money += sellPrice(item.key, this.tuning);
+    this.touch();
   }
 
   repairOptions(player) {
@@ -565,6 +602,7 @@ export class Session {
     }
     if (phase === 'map') {
       if (message.type === 'repair') this.repair(player, message.target, message.steps);
+      if (message.type === 'sell') this.sell(player, message.id);
       if (message.type === 'chooseNode' && this.current.links.includes(message.id) && !this.mustRepairFirst(this.nodes.get(message.id))) {
         if (this.votes[id] === message.id) delete this.votes[id];
         else this.votes[id] = message.id;
@@ -599,7 +637,19 @@ export class Session {
       return;
     }
     if (this.phase === 'treasure' && message.type === 'treasure') this.reserveTreasure(player, message.id);
-    if (this.phase === 'traveler' && message.type === 'gift' && !player.pendingGift) this.chooseGift(player, message.id);
+    if (this.phase === 'shop' && !player.done) {
+      if (message.type === 'buy') this.buy(player, message.id);
+      if (message.type === 'sell') this.sell(player, message.id);
+      if (message.type === 'leaveShop') this.complete(player);
+    }
+    if (this.phase === 'traveler' && message.type === 'gift') {
+      if (LEGACY_GROWTH) {
+        if (!player.pendingGift) this.chooseGift(player, message.id);
+      } else if (!player.done && player.options.includes(message.key)) {
+        this.grant(player, message.key);
+        this.complete(player);
+      }
+    }
     if (this.phase === 'traveler' && message.type === 'giftItem' && player.pendingGift === 'item' && !player.done) {
       const key = player.giftGroups[message.group]?.[message.index];
       if (key) { this.grant(player, key); this.complete(player); }
@@ -621,7 +671,7 @@ export class Session {
         return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), money };
       }),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
-      cursor: this.cursor, marks: this.marks,
+      cursor: this.cursor, marks: this.marks, notice: this.notice,
       route: this.route, current: this.current, treasures: this.phase === 'treasure' ? this.treasures : undefined,
       battle: this.battleFor(id)?.view(), outcome: this.outcome,
       boss: this.bossRevealed || self?.intel ? BOSSES[this.boss] : undefined,

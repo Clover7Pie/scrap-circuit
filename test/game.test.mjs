@@ -35,8 +35,7 @@ function start(size = 1, tuning) {
   assert.equal(session.phase, 'traveler');
   for (const player of session.players) {
     assert.ok(player.options.length >= 1);
-    session.dispatch(player.id, { type: 'gift', id: player.options[0] });
-    if (player.pendingGift) session.dispatch(player.id, { type: 'giftItem', group: 0, index: 0 });
+    session.dispatch(player.id, { type: 'gift', key: player.options[0] });
   }
   assert.equal(session.phase, 'map');
   return session;
@@ -72,11 +71,11 @@ test('15 層地圖可從每條岔路抵達固定寶箱、第 14 層菁英戰和 
   for (let seed = 1; seed <= 50; seed++) {
     const route = makeRoute(seeded(seed));
     assert.equal(route.length, 15);
-    for (const [index, type] of [[0, 'traveler'], [7, 'treasure'], [13, 'elite'], [14, 'boss']]) {
+    for (const [index, type] of [[0, 'traveler'], [3, 'shop'], [6, 'shop'], [7, 'treasure'], [9, 'shop'], [12, 'shop'], [13, 'elite'], [14, 'boss']]) {
       assert.equal(route[index].length, 1);
       assert.equal(route[index][0].type, type);
     }
-    assert.ok(route.flat().every(node => ['traveler', 'normal', 'elite', 'treasure', 'boss'].includes(node.type)));
+    assert.ok(route.flat().every(node => ['traveler', 'normal', 'elite', 'shop', 'treasure', 'boss'].includes(node.type)));
     const branching = route.some(layer => layer.some(node => node.links.length > 1));
     assert.equal(branching, true);
     route.slice(0, -1).forEach((layer, index) => {
@@ -101,9 +100,8 @@ test('單人從旅人出發，經 15 層通關並可返回車庫', () => {
       session.battle.started = 0;
       session.step(1 / 60);
       if (floor === 15) break;
-      assert.equal(session.phase, 'reward');
+      assert.equal(session.phase, 'map');
       const player = session.players[0];
-      session.dispatch('host', { type: 'reward', key: player.options[0] });
       if (player.bag.length) {
         const [item] = player.bag;
         const slot = WEAPONS[item.key].type === 'main' ? player.slots.findIndex(entry => entry?.mount === 'main') : 1;
@@ -114,6 +112,8 @@ test('單人從旅人出發，經 15 層通關並可返回車庫', () => {
     } else if (session.phase === 'treasure') {
       assert.equal(session.treasures.length, 3);
       session.dispatch('host', { type: 'treasure', id: session.treasures[0].id });
+    } else if (session.phase === 'shop') {
+      session.dispatch('host', { type: 'leaveShop' });
     }
     assert.equal(session.phase, 'map');
   }
@@ -283,7 +283,7 @@ test('敵人不會生成在牆壁裡，也不會彼此重疊', () => {
 
 test('戰鬥中可以救援，單人倒下則結束', () => {
   const session = start(2);
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   const battle = session.battle;
   const [one, two] = battle.cars.filter(car => car.team === 0);
   battle.started = 0;
@@ -363,8 +363,7 @@ test('選完的玩家在地圖等待，可先配裝與選路', () => {
   session.step(3.1);
   assert.equal(session.phase, 'traveler');
   const host = session.players[0];
-  session.dispatch('host', { type: 'gift', id: host.options[0] });
-  if (host.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  session.dispatch('host', { type: 'gift', key: host.options[0] });
   assert.equal(host.done, true);
   assert.equal(session.phase, 'traveler');
   const view = session.view('host');
@@ -402,7 +401,7 @@ test('每位玩家依目前畫面取得戰場：大廳是試車場、選擇畫�
   assert.equal(session.battleFor('host'), null);
   assert.equal(session.view('guest-1').battle, undefined);
 
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   assert.equal(session.phase, 'battle');
   assert.equal(session.battleFor('guest-1'), session.battle);
   assert.notEqual(session.view('guest-1').battle.type, 'test');
@@ -449,7 +448,7 @@ test('提示：武器數值照實顯示，沒有等級列，也沒有升級比�
 test('提示：戰鬥中讀取即時彈藥，自動發射中顯示無限', () => {
   const session = start();
   session.dispatch('host', { type: 'autoFire', id: session.players[0].slots[1].id, on: false });
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   assert.equal(session.phase, 'battle');
   session.battle.started = 0;
   for (const car of session.battle.cars.filter(entry => entry.team === 1)) car.attack = 99;
@@ -590,7 +589,7 @@ test('自動開火：開關跟著武器走，換格、收進背包、戰鬥中�
   assert.equal(ownShots(session.view('host')).length, 1);
   for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
   frames(session, 1);
-  assert.equal(session.phase, 'reward');
+  assert.equal(session.phase, 'map');
   assert.equal(player.slots[2].auto, true);
   assert.equal(player.slots[0].auto, false);
 });
@@ -705,8 +704,7 @@ test('路線圖試車場：多人時只有已回到路線圖的玩家在場上�
   session.step(3.1);
   const finish = id => {
     const player = session.players.find(entry => entry.id === id);
-    session.dispatch(id, { type: 'gift', id: player.options[0] });
-    if (player.pendingGift) session.dispatch(id, { type: 'giftItem', group: 0, index: 0 });
+    session.dispatch(id, { type: 'gift', key: player.options[0] });
   };
   finish('host');
   assert.equal(session.phase, 'traveler');
@@ -782,8 +780,7 @@ function screens() {
   assert.equal(session.phase, 'traveler');
   take('traveler');
   const host = session.players[0];
-  session.dispatch('host', { type: 'gift', id: host.options[0] });
-  if (host.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  session.dispatch('host', { type: 'gift', key: host.options[0] });
   take('map');
   session.enter(session.route[7][0]);
   assert.equal(session.phase, 'treasure');
@@ -792,8 +789,10 @@ function screens() {
   take('battle');
   for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
   frames(session, 1);
-  assert.equal(session.phase, 'reward');
-  take('reward');
+  assert.equal(session.phase, 'map');
+  session.enter(session.route[3][0]);
+  assert.equal(session.phase, 'shop');
+  take('shop');
   fight(session).cars.find(car => car.id === 'host').hp = 0;
   frames(session, 1);
   assert.equal(session.phase, 'end');
@@ -803,7 +802,7 @@ function screens() {
 
 test('聊天室：有房間時，大廳、路線圖、選擇畫面與結算畫面都有聊天室', () => {
   const html = screens();
-  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'reward', 'end']) {
+  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'shop', 'end']) {
     assert.equal(html[name].match(/id="chat-form"/g)?.length, 1, name);
   }
   assert.match(html.map, /practice-layout has-chat/);
@@ -812,7 +811,7 @@ test('聊天室：有房間時，大廳、路線圖、選擇畫面與結算畫�
 test('聊天室：戰鬥中和單人時不顯示', () => {
   const html = screens();
   assert.doesNotMatch(html.battle, /id="chat-form"/);
-  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'reward', 'battle', 'end']) {
+  for (const name of ['lobby', 'map', 'traveler', 'treasure', 'shop', 'battle', 'end']) {
     assert.doesNotMatch(html[name + '-solo'], /id="chat-form"/, name);
   }
 });
@@ -1566,7 +1565,7 @@ test('BOSS：一台原作車，血量是一般車的 3 倍，每多一位玩家�
 
 test('救援：倒下的玩家被隊友靠近 2.5 秒後以 25% 血量救起', () => {
   const session = start(2);
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   const battle = session.battle;
   battle.started = 0;
   const [one, two] = battle.cars.filter(car => car.team === 0);
@@ -1641,7 +1640,7 @@ test('單人與 2 人各能打到 BOSS 並結束一局：中間用快速通關�
   }
 });
 
-test('單人一場普通戰：用真的子彈打倒 1 台敵車贏下來，隨即進入戰後獎勵', () => {
+test('單人一場普通戰：用真的子彈打倒 1 台敵車贏下來，拿錢回到路線圖', () => {
   const session = start();
   const battle = fight(session);
   for (const car of battle.cars.filter(entry => entry.team === 1)) car.attack = 0.8;
@@ -1649,9 +1648,10 @@ test('單人一場普通戰：用真的子彈打倒 1 台敵車贏下來，隨�
     pilot(session);
     session.step(1 / 60);
   }
-  assert.equal(session.phase, 'reward');
+  assert.equal(session.phase, 'map');
   assert.equal(battle.result, 'win');
   assert.ok(session.players[0].hp > 0);
+  assert.equal(session.players[0].money, 3000);
 });
 
 test('單人被 BOSS 打倒：一局以失敗結束，可返回車庫', () => {
@@ -1968,8 +1968,7 @@ test('開局：4 位玩家各開不同的車，戰場上的車、血量面板與
   ids.forEach(id => session.dispatch(id, { type: 'ready' }));
   session.step(3.1);
   for (const player of session.players) {
-    session.dispatch(player.id, { type: 'gift', id: player.options[0] });
-    if (player.pendingGift) session.dispatch(player.id, { type: 'giftItem', group: 0, index: 0 });
+    session.dispatch(player.id, { type: 'gift', key: player.options[0] });
   }
   assert.equal(session.phase, 'map');
   const battle = fight(session);
@@ -2156,7 +2155,7 @@ test('提示：武器顯示佔格', () => {
   player.bag.push(item);
   assert.match(tip('weapon', item), /佔 1 格/);
   assert.match(itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon-offer', weapon: 'vulcan' } }), /佔 1 格/);
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   const gun = session.view('host').battle.cars.find(car => car.id === 'host').guns[1];
   assert.match(itemTooltip(session.view('host'), { dataset: { tooltip: 'battle-weapon', item: String(gun.id) } }), /佔 1 格/);
 });
@@ -2369,8 +2368,7 @@ test('作弊背包：裝備全部丟光後，旅人畫面不會崩潰，一樣�
   const player = session.players[0];
   assert.ok(player.options.length >= 1);
   assert.doesNotThrow(() => campaign(session.view('host'), '', uiFor()));
-  session.dispatch('host', { type: 'gift', id: player.options[0] });
-  if (player.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  session.dispatch('host', { type: 'gift', key: player.options[0] });
   assert.equal(session.phase, 'map');
 });
 
@@ -2501,7 +2499,7 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
   session.players.forEach(player => session.dispatch(player.id, { type: 'ready' }));
   if (size > 1) session.step(3.1);
   if (bossKind) session.boss = BOSSES.findIndex(boss => boss.id === bossKind);
-  const seen = { traveler: [], reward: [], treasure: [], groups: [], phases: new Set() };
+  const seen = { traveler: [], shop: [], treasure: [], phases: new Set() };
   const check = () => {
     for (const player of session.players) {
       assert.deepEqual(player.gear, []);
@@ -2519,12 +2517,7 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
         assert.ok(player.options.length >= 1, '神秘人沒有可選的援助');
         seen.traveler.push(...player.options);
         const gift = player.options[(branch + seen.traveler.length) % player.options.length];
-        session.dispatch(player.id, { type: 'gift', id: gift });
-        if (player.pendingGift) {
-          seen.groups.push(...player.giftGroups.flat());
-          assert.ok(player.giftGroups.every(group => group.length >= 1));
-          session.dispatch(player.id, { type: 'giftItem', group: 0, index: branch % player.giftGroups[0].length });
-        }
+        session.dispatch(player.id, { type: 'gift', key: gift });
         assert.equal(player.done, true);
       }
     } else if (session.phase === 'treasure') {
@@ -2535,11 +2528,12 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
         session.dispatch(player.id, { type: 'treasure', id: free[branch % free.length].id });
         assert.equal(player.done, true);
       }
-    } else if (session.phase === 'reward') {
+    } else if (session.phase === 'shop') {
       for (const player of session.players) {
-        assert.ok(player.options.length >= 1);
-        seen.reward.push(...player.options);
-        session.dispatch(player.id, { type: 'reward', key: player.options[branch % player.options.length] });
+        assert.equal(player.shop.length, 8);
+        seen.shop.push(...player.shop.map(offer => offer.key));
+        session.dispatch(player.id, { type: 'buy', id: branch % 8 });
+        session.dispatch(player.id, { type: 'leaveShop' });
         assert.equal(player.done, true);
       }
     } else if (session.phase === 'battle') {
@@ -2570,27 +2564,26 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
   return seen;
 }
 
-test('停用舊成長系統：開關預設關閉，神秘人只剩一項依賴武器的援助', () => {
+test('停用舊成長系統：開關預設關閉，舊的神秘人援助一項都不給', () => {
   assert.equal(LEGACY_GROWTH, false);
-  assert.deepEqual(GIFT_POOL.map(index => GIFTS[index].name), ['兩組補給']);
+  assert.deepEqual(GIFT_POOL, []);
 });
 
 test('停用舊成長系統：單人整局從第 1 層到 BOSS，不出現設備、詛咒、祝福或升級，每個節點都有選項', () => {
   const weapons = new Set(Object.keys(WEAPONS));
-  const every = { reward: new Set(), phases: new Set() };
+  const every = { shop: new Set(), phases: new Set() };
   for (let seed = 1; seed <= 24; seed++) {
     const seen = playRun(seed, 1, seed % 4);
-    assert.ok(seen.traveler.every(index => GIFT_POOL.includes(index)), '神秘人出現已停用的援助');
-    assert.ok(seen.traveler.every(index => !retiredGifts.includes(index)));
-    assert.ok(seen.reward.every(key => weapons.has(key)), '戰後獎勵出現武器以外的東西');
-    assert.ok(seen.groups.every(key => weapons.has(key)), '兩組補給出現武器以外的東西');
+    assert.ok(seen.traveler.every(key => weapons.has(key)), '神秘人出現武器以外的東西');
+    assert.ok(seen.shop.every(key => weapons.has(key)), '商店出現武器以外的東西');
     assert.ok(seen.treasure.every(key => weapons.has(key)), '寶箱出現武器以外的東西');
-    seen.reward.forEach(key => every.reward.add(key));
+    seen.shop.forEach(key => every.shop.add(key));
     seen.phases.forEach(phase => every.phases.add(phase));
   }
-  assert.ok(['traveler', 'reward', 'treasure', 'battle', 'map'].every(phase => every.phases.has(phase)));
-  assert.ok(every.reward.size > 1);
-  assert.ok([...every.reward].every(key => WEAPONS[key].ready && canCarry('buggy', key)));
+  assert.ok(['traveler', 'shop', 'treasure', 'battle', 'map'].every(phase => every.phases.has(phase)));
+  assert.equal(every.phases.has('reward'), false, '打贏只拿錢，沒有戰後三選一');
+  assert.ok(every.shop.size > 1);
+  assert.ok([...every.shop].every(key => WEAPONS[key].ready && canCarry('buggy', key)));
 });
 
 test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 人數＋2 件', () => {
@@ -2599,19 +2592,23 @@ test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 �
       const seen = playRun(seed, size, seed);
       assert.ok(seen.treasure.length >= size + 2);
       assert.ok(seen.treasure.every(key => Object.hasOwn(WEAPONS, key)));
-      assert.ok(seen.reward.every(key => Object.hasOwn(WEAPONS, key)));
+      assert.ok(seen.shop.every(key => Object.hasOwn(WEAPONS, key)));
     }
   }
 });
 
-test('停用舊成長系統：戰後獎勵是兩件不同、做出行為而且這台車裝得上的武器', () => {
+test('商店與神秘人：只給做出行為而且這台車裝得上的裝備，同一次不重複', () => {
   for (const car of ['buggy', 'trike', 'mbt']) {
     const session = new Session({ ...profile, car }, 1, seeded(7));
+    session.start();
     const seen = new Set();
     for (let round = 0; round < 200; round++) {
-      const reward = session.rollReward(round % 2 === 1, session.players[0]);
-      assert.equal(new Set(reward).size, 2);
-      reward.forEach(key => seen.add(key));
+      session.enter(session.route[3][0]);
+      const goods = session.players[0].shop.map(offer => offer.key);
+      assert.equal(new Set(goods).size, 8);
+      session.enter(session.route[0][0]);
+      assert.equal(new Set(session.players[0].options).size, 3);
+      [...goods, ...session.players[0].options].forEach(key => seen.add(key));
     }
     const expected = Object.keys(WEAPONS).filter(key => WEAPONS[key].ready && canCarry(car, key));
     assert.deepEqual([...seen].sort(), expected.sort(), car);
@@ -2629,10 +2626,11 @@ test('寶箱只開出至少一位在場玩家裝得上的東西', () => {
   }
 });
 
-test('金手指把容量全調成 0 時，獎勵與寶箱照樣給得出東西', () => {
+test('金手指把容量全調成 0 時，商店與寶箱照樣給得出東西', () => {
   const session = new Session(profile, 1, seeded(7), { cars: { buggy: { front: 0, rear: 0, main: 0 } } });
-  assert.equal(session.rollReward(false, session.players[0]).length, 2);
   session.start();
+  session.enter(session.route[3][0]);
+  assert.equal(session.players[0].shop.length, 8);
   session.enter(session.route.flat().find(node => node.type === 'treasure'));
   assert.equal(session.treasures.length, 3);
 });
@@ -2682,21 +2680,21 @@ test('停用舊成長系統：玩家身上殘留的設備、詛咒、祝福在�
   assert.equal(session.maxHp(player), base.hp);
 });
 
-test('停用舊成長系統：神秘人與戰後獎勵畫面只有武器', () => {
+test('停用舊成長系統：神秘人畫面是三件裝備選一，打贏直接回路線圖', () => {
   const session = start();
   session.enter(session.route[0][0]);
   const traveler = campaign(session.view('host'), '', uiFor());
-  const shown = [...traveler.matchAll(/data-act="gift" data-index="(\d+)"/g)].map(match => Number(match[1]));
-  assert.ok(shown.length >= 1 && shown.every(index => GIFT_POOL.includes(index)));
-  for (const index of retiredGifts) assert.equal(traveler.includes(GIFTS[index].name), false);
+  const shown = [...traveler.matchAll(/data-act="gift" data-key="(\w+)"/g)].map(match => match[1]);
+  assert.equal(shown.length, 3);
+  assert.ok(shown.every(key => Object.hasOwn(WEAPONS, key)));
+  for (const gift of GIFTS) assert.equal(traveler.includes(gift.name), false);
+  for (const item of Object.values(GEAR)) assert.equal(traveler.includes(item.name), false);
 
   fight(session);
   for (const car of session.battle.cars.filter(entry => entry.team === 1)) car.hp = 0;
   session.step(1 / 60);
-  assert.equal(session.phase, 'reward');
-  const reward = campaign(session.view('host'), '', uiFor());
-  for (const item of Object.values(GEAR)) assert.equal(reward.includes(item.name), false);
-  assert.equal(reward.match(/data-act="reward"/g).length, 2);
+  assert.equal(session.phase, 'map');
+  assert.doesNotMatch(campaign(session.view('host'), '', uiFor()), /data-act="reward"/);
 });
 
 test('新玩家的配樂音量預設為 0，已存的設定與其他預設值不變', () => {
@@ -3150,7 +3148,7 @@ test('戰場畫面資料只帶場地代號，不含格表；單人、多人、�
   fight(solo);
   views.push([solo.view('host'), 'wasteland']);
   const team = start(2);
-  team.enter(team.route[3][0]);
+  team.enter(team.route[2][0]);
   const drawn = team.battle.arena.id;
   views.push([team.view('host'), drawn], [team.view('guest-1'), drawn]);
   for (const [view, arena] of views) {
@@ -3177,7 +3175,7 @@ test('鏡頭設定：預設跟車，存下來的整張場地照舊，壞值回�
 
 test('鏡頭設定：只影響自己的畫面，不進入遊戲狀態，兩位玩家各自換算', () => {
   const session = start(2);
-  session.enter(session.route[3][0]);
+  session.enter(session.route[2][0]);
   const host = session.view('host');
   const guest = session.view('guest-1');
   const hostView = battleCamera(host.battle, 'host', 'follow', canvasBox);
@@ -3916,8 +3914,7 @@ test('按鍵設定畫面與操作提示：全方向車說明畫面方向移動�
   const run = new Session({ ...profile, car: 'tkreis' }, 1, seeded(51));
   run.dispatch('host', { type: 'ready' });
   const player = run.players[0];
-  run.dispatch('host', { type: 'gift', id: player.options[0] });
-  if (player.pendingGift) run.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  run.dispatch('host', { type: 'gift', key: player.options[0] });
   fight(run);
   assert.match(campaign(run.view('host'), '', uiFor()), /車頭 <kbd>Q E<\/kbd>/);
 });
@@ -4015,8 +4012,7 @@ function mapSession(car = 'buggy', extra = {}) {
   const session = new Session({ ...profile, car, ...extra }, 1, seeded(51));
   session.dispatch('host', { type: 'ready' });
   const player = session.players[0];
-  session.dispatch('host', { type: 'gift', id: player.options[0] });
-  if (player.pendingGift) session.dispatch('host', { type: 'giftItem', group: 0, index: 0 });
+  session.dispatch('host', { type: 'gift', key: player.options[0] });
   assert.equal(session.phase, 'map');
   return session;
 }
@@ -4142,8 +4138,7 @@ test('彈藥每場重置：下一場戰鬥是滿的，沒有通用彈藥包', ()
   assert.equal(gun().ammo, 99);
   for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
   frames(session, 1);
-  assert.equal(session.phase, 'reward');
-  session.dispatch('host', { type: 'reward', key: session.players[0].options[0] });
+  assert.equal(session.phase, 'map');
   battle = fight(session);
   assert.equal(gun().ammo, 100);
   assert.equal(session.players[0].ammo, undefined);
@@ -4165,12 +4160,14 @@ test('裝備畫面：大廳與路線圖看得出每件的掛載方式，特殊�
   }
 });
 
-test('獎勵只出現已做出行為的裝備；寶箱和神秘人都沒有彈藥', () => {
+test('商店、寶箱和神秘人只出現已做出行為的裝備，沒有彈藥', () => {
   const session = mapSession();
-  for (const elite of [false, true]) assert.ok(session.rollReward(elite, session.players[0]).every(key => WEAPONS[key].ready));
+  session.enter(session.route[3][0]);
+  assert.ok(session.players[0].shop.every(offer => WEAPONS[offer.key].ready));
   session.enter(session.route.flat().find(node => node.type === 'treasure'));
   assert.ok(session.treasures.every(item => WEAPONS[item.key].ready));
-  assert.deepEqual(GIFT_POOL.map(index => GIFTS[index].name), ['兩組補給']);
+  session.enter(session.route[0][0]);
+  assert.ok(session.players[0].options.every(key => WEAPONS[key].ready));
 });
 
 test('大廳：換車換成那台車的預設裝備；自動開火可整組開關並記住，也能逐件切換', () => {
@@ -6260,18 +6257,13 @@ test('電腦輪胎車找不到人時照車頭開，碰到牆就轉開', () => {
 
 // ---- 錢包與修車 ----
 
-// 打贏目前這一場（敵車全部歸零），回到每個人選獎勵。
+// 打贏目前這一場（敵車全部歸零），拿錢回到路線圖。
 function winBattle(session) {
   session.battle.started = 0;
   for (const car of session.battle.cars.filter(car => car.team === 1)) car.hp = 0;
   session.step(1 / 60);
 }
 
-// 每個人拿完獎勵，回到大地圖。
-function takeRewards(session) {
-  for (const player of session.players) session.dispatch(player.id, { type: 'reward', key: player.options[0] });
-  assert.equal(session.phase, 'map');
-}
 
 test('錢包：開局 0；普通戰每人 3000、菁英戰 6000，金額在數值表', () => {
   const session = start(2);
@@ -6280,7 +6272,6 @@ test('錢包：開局 0；普通戰每人 3000、菁英戰 6000，金額在數�
   winBattle(session);
   assert.deepEqual(session.players.map(player => player.money), [3000, 3000]);
   assert.match(campaign(session.view('host'), '', uiFor()), /每人拿到 3,000 元/);
-  takeRewards(session);
   session.enter(session.route.flat().find(node => node.type === 'elite'));
   winBattle(session);
   assert.deepEqual(session.players.map(player => player.money), [9000, 9000]);
@@ -6300,7 +6291,6 @@ test('戰後血量等於戰鬥結束時的血量，不自動回復', () => {
   two.hp = 0;
   winBattle(session);
   assert.deepEqual(session.players.map(player => player.hp), [12345, 0]);
-  takeRewards(session);
   fight(session);
   assert.equal(session.battle.cars.find(car => car.id === 'host').hp, 12345);
 });
@@ -6370,10 +6360,11 @@ test('修車：可以修隊友的車，修的人付錢；只有看著大地圖�
   session.dispatch('host', { type: 'repair', target: 'guest-1', steps: 6 });
   winBattle(session);
   assert.deepEqual([guest.hp, host.money], [0, 3000], '戰鬥中不能在這裡修');
+  session.enter(session.route[3][0]);
   session.dispatch('host', { type: 'repair', target: 'guest-1', steps: 6 });
-  assert.equal(guest.hp, 0, '還在選獎勵也不行');
-  session.dispatch('host', { type: 'reward', key: host.options[0] });
-  // 房主選完回到大地圖，隊友還在選，也已經可以修他的車。
+  assert.equal(guest.hp, 0, '還在商店裡也不行');
+  session.dispatch('host', { type: 'leaveShop' });
+  // 房主離開商店回到大地圖，隊友還在逛，也已經可以修他的車。
   session.dispatch('host', { type: 'repair', target: 'guest-1', steps: 6 });
   assert.deepEqual([guest.hp, guest.money, host.money], [Math.ceil(32768 * .6), 3000, 0]);
   assert.ok(session.messages.some(message => message.system && message.text.includes('幫 車手-1 修車')));
@@ -6394,7 +6385,6 @@ test('廢車下一場上不了場：不出現在戰場、畫面有說明，打�
   assert.doesNotThrow(() => campaign(view, 'ROOM01', uiFor()));
   winBattle(session);
   assert.deepEqual([guest.hp, guest.money, host.money], [0, 3000, 3000]);
-  takeRewards(session);
   session.dispatch('guest-1', { type: 'repair', target: 'guest-1', steps: 1 });
   fight(session);
   assert.equal(session.battle.cars.filter(car => car.team === 0).length, 2);
@@ -6418,4 +6408,191 @@ test('全隊都是廢車、有人付得起時要先修才能進戰鬥；連 10% 
   Object.assign(broke.players[0], { hp: 0, money: 599 });
   broke.dispatch('host', { type: 'chooseNode', id: broke.current.links[0] });
   assert.equal(broke.phase, 'battle');
+});
+
+// ---- 商店、寶箱、神秘人 ----
+
+// 原作零件編號 1～60 的售價。
+const ORIGINAL_PRICES = [
+  1000, 1000, 2000, 2500, 1000, 500, 1000, 2000, 2000, 1500, 3000, 2000, 4000, 2000, 3000, 4500, 3000, 5000, 2500, 3500,
+  3000, 4000, 3000, 7500, 6000, 3500, 4500, 5500, 5500, 5000, 6000, 5500, 7000, 7200, 6500, 7800, 9000, 8000, 8800, 8500,
+  9500, 7500, 10000, 9800, 5000, 8000, 7000, 11000, 10000, 12000, 11500, 100, 4500, 5000, 5500, 2000, 8000, 3000, 3000, 3000,
+];
+
+// 走進一層商店；背包先清掉（開局神秘人給的那件）。
+function shopping(size = 1, tuning) {
+  const session = start(size, tuning);
+  for (const player of session.players) player.bag = [];
+  session.enter(session.route[3][0]);
+  assert.equal(session.phase, 'shop');
+  return session;
+}
+
+// 商店畫面上的商品鈕：[商品編號, 能不能按]。
+const goodsButtons = (session, id = 'host') => [...campaign(session.view(id), '', uiFor())
+  .matchAll(/<button[^>]*data-act="buy" data-index="(\d+)"[^>]*?( disabled)?>/g)].map(match => [Number(match[1]), !match[2]]);
+
+test('商店：裝備價格照原作，數值表可調；賣回半價', () => {
+  assert.deepEqual(Object.values(defaultTuning().weapons).map(weapon => weapon.price), ORIGINAL_PRICES);
+  assert.equal(defaultTuning().economy.sellFraction, .5);
+  assert.equal(defaultTuning().economy.treasureMoney, 3000);
+});
+
+test('商店：每人 8 件，買到的放背包、扣原價，同一件只能買一次', () => {
+  const session = shopping();
+  const [player] = session.players;
+  assert.equal(player.shop.length, 8);
+  const [offer] = player.shop;
+  const { price } = session.tuning.weapons[offer.key];
+  player.money = price * 3;
+  session.dispatch('host', { type: 'buy', id: offer.id });
+  assert.deepEqual([player.money, player.bag.map(item => item.key), offer.sold], [price * 2, [offer.key], true]);
+  session.dispatch('host', { type: 'buy', id: offer.id });
+  for (const id of [8, -1, '1', undefined]) session.dispatch('host', { type: 'buy', id });
+  assert.deepEqual([player.money, player.bag.length], [price * 2, 1]);
+  assert.equal(goodsButtons(session).find(([id]) => id === offer.id)[1], false, '買走的不能再按');
+});
+
+test('商店：錢不夠的按不下去、硬送也沒用', () => {
+  const session = shopping();
+  const [player] = session.players;
+  const [offer] = player.shop;
+  player.money = session.tuning.weapons[offer.key].price - 1;
+  assert.equal(goodsButtons(session).find(([id]) => id === offer.id)[1], false);
+  session.dispatch('host', { type: 'buy', id: offer.id });
+  assert.deepEqual([player.money, player.bag.length, offer.sold], [session.tuning.weapons[offer.key].price - 1, 0, false]);
+});
+
+test('商店：不賣這台車裝不上的；格子滿了照樣能買，放背包', () => {
+  for (const car of ['buggy', 'trike', 'mbt', 'hover']) {
+    const session = new Session({ ...profile, car }, 1, seeded(9));
+    session.start();
+    for (let round = 0; round < 40; round++) {
+      session.enter(session.route[3][0]);
+      for (const offer of session.players[0].shop) assert.ok(canCarry(car, offer.key), car + ' ' + offer.key);
+    }
+  }
+  const session = shopping();
+  const [player] = session.players;
+  assert.equal(player.slots.filter(Boolean).length, 6);
+  player.money = 99999;
+  session.dispatch('host', { type: 'buy', id: 0 });
+  assert.equal(player.bag.length, 1);
+  assert.equal(player.slots.filter(Boolean).length, 6);
+});
+
+test('商店：多人各看各的商品、各花各的錢，離開的人回到路線圖等其他人', () => {
+  const session = shopping(2);
+  const [host, guest] = session.players;
+  assert.notDeepEqual(host.shop.map(offer => offer.key), guest.shop.map(offer => offer.key));
+  host.money = 99999;
+  guest.money = 99999;
+  session.dispatch('host', { type: 'buy', id: 0 });
+  assert.deepEqual([guest.money, guest.bag.length, guest.shop[0].sold], [99999, 0, false]);
+  assert.equal(session.view('guest-1').self.shop.length, 8);
+  assert.equal(session.view('guest-1').players[0].shop, undefined, '看不到別人的商品');
+
+  session.dispatch('host', { type: 'leaveShop' });
+  assert.deepEqual([session.phase, session.view('host').phase, session.view('guest-1').phase], ['shop', 'map', 'shop']);
+  const money = host.money;
+  session.dispatch('host', { type: 'buy', id: 1 });
+  assert.equal(host.money, money, '離開後不能再買');
+  session.dispatch('guest-1', { type: 'leaveShop' });
+  assert.equal(session.phase, 'map');
+});
+
+test('賣回：大地圖隨時能賣背包或裝備格的東西，拿原價一半', () => {
+  const session = start();
+  const [player] = session.players;
+  const spare = session.item('clusterB');
+  player.bag.push(spare);
+  const money = () => player.money;
+  session.dispatch('host', { type: 'sell', id: spare.id });
+  assert.deepEqual([money(), player.bag.includes(spare)], [4500, false]);
+  session.dispatch('host', { type: 'sell', id: spare.id });
+  assert.equal(money(), 4500, '賣掉的不能再賣');
+
+  const worn = session.item('he105');
+  player.slots[2] = Object.assign(worn, { mount: 'main' });
+  session.dispatch('host', { type: 'sell', id: worn.id });
+  assert.deepEqual([money(), player.slots[2]], [4500 + 3900, null]);
+});
+
+test('賣回：開局裝備不能賣，畫面寫明原因；最後一把能開火的武器也不能', () => {
+  const session = start();
+  const [player] = session.players;
+  const items = player.slots.filter(Boolean);
+  assert.equal(items.length, 6);
+  for (const item of items) session.dispatch('host', { type: 'sell', id: item.id });
+  assert.deepEqual([player.money, player.slots.filter(Boolean).length], [0, 6]);
+  const ui = uiFor();
+  ui.selected = items[1].id;
+  const html = campaign(session.view('host'), '', ui);
+  assert.match(html, /是開局裝備，不能賣/);
+  assert.doesNotMatch(html, /data-act="sell"/);
+
+  const only = session.item('vulcan');
+  player.slots = [Object.assign(only, { mount: 'front' }), null, null, null, null, null];
+  session.dispatch('host', { type: 'sell', id: only.id });
+  assert.deepEqual([player.money, player.slots[0]], [0, only]);
+  ui.selected = only.id;
+  assert.match(campaign(session.view('host'), '', ui), /data-act="sell" data-id="\d+" disabled/);
+});
+
+test('賣回：商店裡也能賣；戰鬥中和選寶箱時不行', () => {
+  const session = shopping();
+  const [player] = session.players;
+  const spare = session.item('vulcan');
+  player.bag.push(spare);
+  assert.match(campaign(session.view('host'), '', uiFor()), new RegExp(`data-act="sell" data-id="${spare.id}"`));
+  session.dispatch('host', { type: 'sell', id: spare.id });
+  assert.deepEqual([player.money, player.bag.length], [500, 0]);
+
+  const other = session.item('vulcan');
+  player.bag.push(other);
+  session.enter(session.route.flat().find(node => node.type === 'treasure'));
+  session.dispatch('host', { type: 'sell', id: other.id });
+  assert.ok(player.bag.includes(other));
+  fight(session);
+  session.dispatch('host', { type: 'sell', id: other.id });
+  assert.ok(player.bag.includes(other));
+});
+
+test('賣回與商店金額照生效的數值表', () => {
+  const session = shopping(1, { weapons: { vulcan: { price: 700 } }, economy: { sellFraction: .1 } });
+  const [player] = session.players;
+  player.shop[0].key = 'vulcan';
+  player.money = 700;
+  session.dispatch('host', { type: 'buy', id: 0 });
+  assert.equal(player.money, 0);
+  session.dispatch('host', { type: 'sell', id: player.bag[0].id });
+  assert.equal(player.money, 70);
+});
+
+test('寶箱：每人拿 3000 元，裝不上的標示出來', () => {
+  const session = start(2);
+  session.enter(session.route[7][0]);
+  assert.deepEqual(session.players.map(player => player.money), [3000, 3000]);
+  assert.equal(session.treasures.length, 4);
+  session.treasures[0].key = 'apt120';
+  const html = campaign(session.view('host'), '', uiFor());
+  assert.match(html, /每人拿到 3,000 元/);
+  assert.match(html, /你的車裝不上/);
+});
+
+test('神秘人：每人三件裝備選一件放進背包', () => {
+  const session = new Session(profile, 2, seeded(51));
+  session.join('guest-1', { ...profile, name: '車手-1' });
+  session.players.forEach(player => session.dispatch(player.id, { type: 'ready' }));
+  session.step(3.1);
+  const [host, guest] = session.players;
+  assert.equal(host.options.length, 3);
+  assert.notDeepEqual(host.options, guest.options);
+  const outsider = Object.keys(WEAPONS).find(key => !host.options.includes(key));
+  session.dispatch('host', { type: 'gift', key: outsider });
+  session.dispatch('host', { type: 'gift', id: 0 });
+  assert.deepEqual([host.done, host.bag.length], [false, 0]);
+  const key = host.options[1];
+  session.dispatch('host', { type: 'gift', key });
+  assert.deepEqual([host.done, host.bag.map(item => item.key), guest.bag.length], [true, [key], 0]);
 });

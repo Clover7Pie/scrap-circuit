@@ -155,149 +155,150 @@ const TUNING = {
     },
   },
   // 裝備依原作零件編號 1～60 排列。size：小型武器佔用的容量（1～3）、主砲尺寸（1＝S、2＝M、3＝L、4＝T）、特殊裝備 0。
+  // price 是原作改裝畫面的售價。
   // 用電池的裝備沒有 ammo。還沒做出行為的裝備只有容量、重量與彈數；攻擊力等數值在做行為時補。
   // mode 'auto' 按住連發，沒寫的要重新按下才有下一發。muzzle 是主砲砲口在車前方的距離（原作單位，隨車身大小換算）；
   // blast 是高爆彈的爆炸等級（見下面的 blasts）。攻擊力、冷卻、彈數、彈速、射程照攻略的武器資料表。
   weapons: {
     // 打樁槍：按住每 cooldown 步刺一下，耗彈。
     pilebunker: {
-      size: 1, weight: 10, ammo: 100, form: 'stab', damage: 976, cooldown: 14, mode: 'auto', reach: 88, shotRadius: 13, color: '#ffd9a0',
+      size: 1, weight: 10, price: 1000, ammo: 100, form: 'stab', damage: 976, cooldown: 14, mode: 'auto', reach: 88, shotRadius: 13, color: '#ffd9a0',
       hitStop: 8, invuln: 6, knockSteps: 16, knockForce: 1952,
     },
     // 30mm 火神砲：攻擊力 896（實彈）、冷卻 14 步、彈藥 100、重量 5、彈速 750 點／秒、直飛 180 點後落下、約 240 點消失。
     // hitStop／invuln／knockSteps／knockForce 是攻擊資料表的停頓、無敵、擊退次數（都以步為單位）與擊退力（1/256 點）。
     vulcan: {
-      size: 1, weight: 5, damage: 896, cooldown: 14, ammo: 100, speed: 750, flight: 180, range: 240, shotRadius: 2, color: '#ffd9a0', mode: 'auto',
+      size: 1, weight: 5, price: 1000, damage: 896, cooldown: 14, ammo: 100, speed: 750, flight: 180, range: 240, shotRadius: 2, color: '#ffd9a0', mode: 'auto',
       hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
     // 鏈砲：按住時三發一組（burst），組內隔 burstInterval 步、組與組隔 cooldown 步，每發耗 1 彈。
     chaingun: {
-      size: 1, weight: 8, damage: 896, cooldown: 20, burst: 3, burstInterval: 4, ammo: 150, speed: 720, flight: 180, range: 240, shotRadius: 2,
+      size: 1, weight: 8, price: 2000, damage: 896, cooldown: 20, burst: 3, burstInterval: 4, ammo: 150, speed: 720, flight: 180, range: 240, shotRadius: 2,
       color: '#ffd9a0', mode: 'auto', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
     // 1 磅炸彈：落地會彈跳，飛行中碰到車扣直擊傷害（每台一次）後繼續飛，fuse 步後爆炸。
     bomb1lb: {
-      size: 1, weight: 5, ammo: 30, ...THROWN, place: 'bomb1lb', damage: 256, hitStop: 1, invuln: 0, knockSteps: 4, knockForce: 160,
+      size: 1, weight: 5, price: 2500, ammo: 30, ...THROWN, place: 'bomb1lb', damage: 256, hitStop: 1, invuln: 0, knockSteps: 4, knockForce: 160,
       speed: 135, rise: 4.5, shotRadius: 8.5, cooldown: 30, fuse: 35, blast: 'medium', blastScale: 1.75,
     },
     // 火焰炸彈：落點燒起一團半徑 radius 的火，持續 burnTime 步。
     flameBomb: {
-      size: 1, weight: 8, ammo: 20, ...THROWN, ...FIRE, place: 'firebomb', speed: 108.75, drag: 1, rise: 3.5625, gravity: .25, height: 10,
+      size: 1, weight: 8, price: 1000, ammo: 20, ...THROWN, ...FIRE, place: 'firebomb', speed: 108.75, drag: 1, rise: 3.5625, gravity: .25, height: 10,
       cooldown: 30, burnTime: 72, radius: 20, burn: 240, hitStop: 6, invuln: 20, knockSteps: 8, knockForce: 848,
     },
     // 定時炸彈：落地 fuse 步後爆炸，被打中或被火燒到提早爆；車撞到沒事。
-    timeBomb: { size: 1, weight: 4, ammo: 15, ...THROWN, place: 'timed', rise: 5.375, cooldown: 60, fuse: 300, blast: 'medium', blastScale: 2 },
-    mine: { size: 1, weight: 5, ammo: 20, ...LANDMINE, place: 'mine' },
+    timeBomb: { size: 1, weight: 4, price: 500, ammo: 15, ...THROWN, place: 'timed', rise: 5.375, cooldown: 60, fuse: 300, blast: 'medium', blastScale: 2 },
+    mine: { size: 1, weight: 5, price: 1000, ammo: 20, ...LANDMINE, place: 'mine' },
     // 移動地雷：落地 wait 步後，每 turnSteps 步換個隨機方向以 creep 的速度走；丟出後 life 步自爆。
-    moveMine: { size: 1, weight: 5, ammo: 15, ...LANDMINE, place: 'moveMine', creep: 150, wait: 60, turnSteps: 144, life: 720 },
+    moveMine: { size: 1, weight: 5, price: 2000, ammo: 15, ...LANDMINE, place: 'moveMine', creep: 150, wait: 60, turnSteps: 144, life: 720 },
     // 反應彈：落地後一直吸收打到它的傷害，累積到 capacity 時像戈爾貢那樣連續爆炸。
     reactionBomb: {
-      size: 1, weight: 12, ammo: 1, ...THROWN, place: 'reaction', speed: 120, rise: 4.125, cooldown: 90, capacity: 37376,
+      size: 1, weight: 12, price: 2000, ammo: 1, ...THROWN, place: 'reaction', speed: 120, rise: 4.125, cooldown: 90, capacity: 37376,
       delay: 20, bigRadius: 92.6, ringRadius: 57.9, rings: [100, 150, 200], ringGap: 4,
     },
     // 機油：落地 settle 步後成為油漬；壓到的車打滑 spin 步，打方向時每步多轉 rate 度（每步減 rateStep 到 rateMin），
     // 沒打方向時左右亂晃 free 度。爆炸與火焰會把油漬燒掉。
     oil: {
-      size: 1, weight: 4, ammo: 40, ...THROWN, place: 'oil', speed: 67.5, drag: 1, rise: 4.5625, gravity: .25, height: 10, shotRadius: 15.4,
+      size: 1, weight: 4, price: 1500, ammo: 40, ...THROWN, place: 'oil', speed: 67.5, drag: 1, rise: 4.5625, gravity: .25, height: 10, shotRadius: 15.4,
       cooldown: 30, limit: 3, settle: 12, spin: 190, rate: 21, rateStep: 2, rateMin: 9, free: 6, color: '#c9a36a',
     },
     // 煙幕：停在放出的地方，grow 步長到半徑 cloud，飛彈與高爆彈進到裡面就爆炸；life 步後花 fade 步散掉。
-    smoke: { size: 1, weight: 3, ammo: 30, form: 'smoke', damage: 0, cooldown: 120, launch: 46, shotRadius: 17.5, cloud: 34, grow: 14, life: 240, fade: 21, color: '#c8c8c8' },
-    laserSpear: { size: 1, weight: 1, ...MELEE, damage: 640, drain: 35, cooldown: 8, reach: 84, shotRadius: 9, hitStop: 5, invuln: 4, knockSteps: 10, knockForce: 992 },
-    buzzsaw: { size: 1, weight: 8, ...MELEE, damage: 976, drain: 40, cooldown: 6, reach: 72, shotRadius: 7, gap: 45, color: '#d8dde0', hitStop: 6, invuln: 4, knockSteps: 10, knockForce: 1040 },
+    smoke: { size: 1, weight: 3, price: 3000, ammo: 30, form: 'smoke', damage: 0, cooldown: 120, launch: 46, shotRadius: 17.5, cloud: 34, grow: 14, life: 240, fade: 21, color: '#c8c8c8' },
+    laserSpear: { size: 1, weight: 1, price: 2000, ...MELEE, damage: 640, drain: 35, cooldown: 8, reach: 84, shotRadius: 9, hitStop: 5, invuln: 4, knockSteps: 10, knockForce: 992 },
+    buzzsaw: { size: 1, weight: 8, price: 4000, ...MELEE, damage: 976, drain: 40, cooldown: 6, reach: 72, shotRadius: 7, gap: 45, color: '#d8dde0', hitStop: 6, invuln: 4, knockSteps: 10, knockForce: 1040 },
     // 雷射機槍：按住四發一組（組內隔 burstInterval、組間隔 cooldown）；新按下時可以提早 tapAhead 步，所以連點比按住快。
-    laserVulcan: { size: 1, weight: 1, ...LASER, cooldown: 40, burst: 4, burstInterval: 16, tapAhead: 10, mode: 'auto', cost: 256 },
+    laserVulcan: { size: 1, weight: 1, price: 2000, ...LASER, cooldown: 40, burst: 4, burstInterval: 16, tapAhead: 10, mode: 'auto', cost: 256 },
     // 三向雷射：正前與左右各偏 spread 度。
-    triLaser: { size: 1, weight: 3, ...LASER, cooldown: 30, cost: 512, pellets: 3, spread: 20 },
-    particleGun: { size: 1, weight: 3, ...BEAM, pierce: true, damage: 1792, cooldown: 18, cost: 512, speed: 705, range: 450, shotRadius: 5, color: '#ffb347', hitStop: 3, knockSteps: 4, knockForce: 160 },
+    triLaser: { size: 1, weight: 3, price: 3000, ...LASER, cooldown: 30, cost: 512, pellets: 3, spread: 20 },
+    particleGun: { size: 1, weight: 3, price: 4500, ...BEAM, pierce: true, damage: 1792, cooldown: 18, cost: 512, speed: 705, range: 450, shotRadius: 5, color: '#ffb347', hitStop: 3, knockSteps: 4, knockForce: 160 },
     // 火焰槍：每發耗 1 彈，在車身前 reach 到 reach＋tip 點噴 life 步的火舌，跟著車轉；按住噴完接著噴下一發。
     fireGun: {
-      size: 1, weight: 6, ammo: 20, form: 'flame', ...FIRE, cooldown: 0, mode: 'auto', limit: 1, life: 66, reach: 72, tip: 37, shotRadius: 16,
+      size: 1, weight: 6, price: 3000, ammo: 20, form: 'flame', ...FIRE, cooldown: 0, mode: 'auto', limit: 1, life: 66, reach: 72, tip: 37, shotRadius: 16,
       burn: 150, hitStop: 4, invuln: 14, knockSteps: 12, knockForce: 1008,
     },
     // 汽油彈砲：火頭往前飛，每 interval 步在地上留一團火（持續 patchLife 步），共 patches 團。
     napalm: {
-      size: 2, weight: 9, ammo: 30, form: 'napalm', ...FIRE, cooldown: 80, launch: 70, speed: 187.5, interval: 8, patches: 6, patchLife: 24,
+      size: 2, weight: 9, price: 5000, ammo: 30, form: 'napalm', ...FIRE, cooldown: 80, launch: 70, speed: 187.5, interval: 8, patches: 6, patchLife: 24,
       radius: 12.5, shotRadius: 12.5, burn: 180, hitStop: 5, invuln: 18, knockSteps: 7, knockForce: 256,
     },
     // 霰彈：一次射 pellets 顆（正前與左右各 spread 度），每顆耗 1 彈。
     shotgun: {
-      size: 2, weight: 8, damage: 896, cooldown: 25, pellets: 3, spread: 12, ammo: 150, speed: 675, flight: 130, range: 186, shotRadius: 2,
+      size: 2, weight: 8, price: 2500, damage: 896, cooldown: 25, pellets: 3, spread: 12, ammo: 150, speed: 675, flight: 130, range: 186, shotRadius: 2,
       color: '#ffd9a0', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
-    firebird: { size: 2, weight: 10, ammo: 16, ...FIREBIRD },
+    firebird: { size: 2, weight: 10, price: 3500, ammo: 16, ...FIREBIRD },
     // 手動導引：form 'guided' 不找目標，跟著發射者的車頭轉，每步最多轉 turn 度。
-    seagull: { size: 2, weight: 9, ammo: 12, ...WARHEAD, form: 'guided', speed: 150, accel: 5.625, topSpeed: 303.75, life: 100, turn: 4, cooldown: 100, blast: 'small' },
+    seagull: { size: 2, weight: 9, price: 3000, ammo: 12, ...WARHEAD, form: 'guided', speed: 150, accel: 5.625, topSpeed: 303.75, life: 100, turn: 4, cooldown: 100, blast: 'small' },
     // 遙控炸彈：一次只能有一顆在場上，再按一次引爆。電腦車的或主人倒下的，有敵車進到爆炸範圍就爆。
-    remoteBomb: { size: 2, weight: 4, ammo: 15, ...THROWN, place: 'remote', rise: 5.375, cooldown: 60, blast: 'large', blastScale: 400 / 256, limit: 1 },
+    remoteBomb: { size: 2, weight: 4, price: 4000, ammo: 15, ...THROWN, place: 'remote', rise: 5.375, cooldown: 60, blast: 'large', blastScale: 400 / 256, limit: 1 },
     // 追蹤地雷：落地後敵車進到 sight 點內就以 creep 的速度爬過去。
-    homingMine: { size: 2, weight: 5, ammo: 10, ...LANDMINE, place: 'homingMine', creep: 75, sight: 130, life: 720 },
-    waveSmall: { size: 2, weight: 8, ...WAVE, damage: 6912, cooldown: 60, cost: 16384, speed: 503, range: 387, shotRadius: 12, knockSteps: 13, knockForce: 992 },
+    homingMine: { size: 2, weight: 5, price: 3000, ammo: 10, ...LANDMINE, place: 'homingMine', creep: 75, sight: 130, life: 720 },
+    waveSmall: { size: 2, weight: 8, price: 7500, ...WAVE, damage: 6912, cooldown: 60, cost: 16384, speed: 503, range: 387, shotRadius: 12, knockSteps: 13, knockForce: 992 },
     // 電漿火球：每步速度乘 decay 直到 minSpeed，存在 life 步；打中的車減速 slowSteps ＋ 0～slowRandom 步、極速乘 slowFactor。
     // single：自己上一發還在場上就打不出下一發。
     plasma: {
-      size: 2, weight: 6, form: 'plasma', damage: 2560, cooldown: 1, cost: 2048, speed: 622, decay: .875, minSpeed: 60, life: 360, range: 2000,
+      size: 2, weight: 6, price: 6000, form: 'plasma', damage: 2560, cooldown: 1, cost: 2048, speed: 622, decay: .875, minSpeed: 60, life: 360, range: 2000,
       shotRadius: 12, single: true, slowSteps: 120, slowRandom: 31, slowFactor: .25, color: '#bff4ff', hitStop: 4, invuln: 0, knockSteps: 9, knockForce: 480,
     },
     // 牽引光束：按住時每步耗電 drain；伸 extendSteps 步後，車頭前方 anchor 點處成為吸引點，pullRadius 內的車每步被拉
     // pullForce × max(64, 512 − 重量) ÷ 256 點。沒電收起後要等 emptyCooldown 步。
-    tractor: { size: 2, weight: 8, form: 'tractor', drain: 90, extendSteps: 16, anchor: 205, pullRadius: 110, pullForce: 5, cooldown: 4, emptyCooldown: 20, color: '#ffc4dd' },
+    tractor: { size: 2, weight: 8, price: 3500, form: 'tractor', drain: 90, extendSteps: 16, anchor: 205, pullRadius: 110, pullForce: 5, cooldown: 4, emptyCooldown: 20, color: '#ffc4dd' },
     // 換位雷射：每步最多轉 turn 度追最近的敵車，打中後兩車停 stopSteps 步再互換位置。
-    changeLaser: { size: 2, weight: 6, form: 'swap', damage: 0, cooldown: 1, cost: 4096, speed: 435, flight: 320, range: 320, shotRadius: 16, turn: 2, stopSteps: 30, single: true, color: '#9ff6ff' },
-    laserBlade: { size: 2, weight: 3, ...MELEE, damage: 960, drain: 60, cooldown: 8, reach: 102, shotRadius: 9, hitStop: 5, invuln: 6, knockSteps: 14, knockForce: 1024 },
-    albatross: { size: 3, weight: 13, ammo: 24, ...ALBATROSS },
-    ap88: { size: 1, weight: 8, ...AP_SMALL, damage: 2304, cooldown: 30, ammo: 20, speed: 1200, flight: 284, range: 284, muzzle: 11776 },
-    he88: { size: 1, weight: 9, ...HE, cooldown: 50, ammo: 15, speed: 1020, flight: 238, range: 238, muzzle: 11776, blast: 'small' },
-    albatrossEx: { size: 1, weight: 13, ammo: 16, ...ALBATROSS, muzzle: 11776 },
-    clusterA: { size: 1, weight: 14, ammo: 4, ...CLUSTER, speed: 285, childLife: 40, cone: 100, blast: 'small', muzzle: 11776 },
-    neutron: { size: 1, weight: 6, ...BEAM, pierce: true, damage: 4608, cooldown: 30, cost: 4096, speed: 120, range: 386, muzzle: 11776, color: '#b8ff9a', hitStop: 7, knockSteps: 11, knockForce: 896 },
-    ap105: { size: 2, weight: 10, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
-    he105: { size: 2, weight: 13, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
-    clusterB: { size: 2, weight: 26, ammo: 8, ...CLUSTER, speed: 282.65625, childLife: 50, cone: 95, blast: 'medium', muzzle: 11520 },
+    changeLaser: { size: 2, weight: 6, price: 4500, form: 'swap', damage: 0, cooldown: 1, cost: 4096, speed: 435, flight: 320, range: 320, shotRadius: 16, turn: 2, stopSteps: 30, single: true, color: '#9ff6ff' },
+    laserBlade: { size: 2, weight: 3, price: 5500, ...MELEE, damage: 960, drain: 60, cooldown: 8, reach: 102, shotRadius: 9, hitStop: 5, invuln: 6, knockSteps: 14, knockForce: 1024 },
+    albatross: { size: 3, weight: 13, price: 5500, ammo: 24, ...ALBATROSS },
+    ap88: { size: 1, weight: 8, price: 5000, ...AP_SMALL, damage: 2304, cooldown: 30, ammo: 20, speed: 1200, flight: 284, range: 284, muzzle: 11776 },
+    he88: { size: 1, weight: 9, price: 6000, ...HE, cooldown: 50, ammo: 15, speed: 1020, flight: 238, range: 238, muzzle: 11776, blast: 'small' },
+    albatrossEx: { size: 1, weight: 13, price: 5500, ammo: 16, ...ALBATROSS, muzzle: 11776 },
+    clusterA: { size: 1, weight: 14, price: 7000, ammo: 4, ...CLUSTER, speed: 285, childLife: 40, cone: 100, blast: 'small', muzzle: 11776 },
+    neutron: { size: 1, weight: 6, price: 7200, ...BEAM, pierce: true, damage: 4608, cooldown: 30, cost: 4096, speed: 120, range: 386, muzzle: 11776, color: '#b8ff9a', hitStop: 7, knockSteps: 11, knockForce: 896 },
+    ap105: { size: 2, weight: 10, price: 6500, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
+    he105: { size: 2, weight: 13, price: 7800, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
+    clusterB: { size: 2, weight: 26, price: 9000, ammo: 8, ...CLUSTER, speed: 282.65625, childLife: 50, cone: 95, blast: 'medium', muzzle: 11520 },
     // 黑洞彈：拋出的彈著地或打中車後展開黑洞：grow 步長到最大、維持 hold 步、shrink 步縮掉。
     // 吸引半徑 pullRadius、攻擊半徑 hitRadius（都隨大小縮放）；車每步被吸 pullForce × 距離係數 ÷ 重量（上限 pullCap，
     // 單位 1/256 點），子彈、炸彈與地雷每步被吸 suction 點。
     blackhole: {
-      size: 2, weight: 14, ammo: 2, ...WARHEAD, form: 'lob', hole: true, speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 10,
+      size: 2, weight: 14, price: 8000, ammo: 2, ...WARHEAD, form: 'lob', hole: true, speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 10,
       rise: 4.5, gravity: .195, cooldown: 90, muzzle: 11520, grow: 64, hold: 480, shrink: 40, pullRadius: 420, pullForce: 1008, pullCap: 2496,
       suction: 9.75, hitRadius: 39, holeDamage: 304, holeStop: 4, holeKnockSteps: 7, holeKnockForce: 832, color: '#c79bff',
     },
-    waveMid: { size: 2, weight: 10, ...WAVE, damage: 8448, cooldown: 90, cost: 24576, speed: 503, flight: 580, range: 647, shotRadius: 21, muzzle: 11520, knockSteps: 16, knockForce: 1088 },
-    ap125: { size: 3, weight: 17, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
-    he125: { size: 3, weight: 20, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
+    waveMid: { size: 2, weight: 10, price: 8800, ...WAVE, damage: 8448, cooldown: 90, cost: 24576, speed: 503, flight: 580, range: 647, shotRadius: 21, muzzle: 11520, knockSteps: 16, knockForce: 1088 },
+    ap125: { size: 3, weight: 17, price: 8500, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
+    he125: { size: 3, weight: 20, price: 9500, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
     // 降落傘炸彈：4 顆往外飄（每步減速 decel 到 minSpeed），每步下降 fall 加最多 fallRandom；再按一次引爆一顆。
     parachute: {
-      size: 3, weight: 23, ammo: 10, ...ROCKET, carries: 'chute', damage: 0, speed: 210, cooldown: 10, dropSpeed: 203, decel: 3.984375, minSpeed: 13,
+      size: 3, weight: 23, price: 7500, ammo: 10, ...ROCKET, carries: 'chute', damage: 0, speed: 210, cooldown: 10, dropSpeed: 203, decel: 3.984375, minSpeed: 13,
       fall: .94, fallRandom: .24, blast: 'large', blastSteps: 12, muzzle: 13056,
     },
     // 戈爾貢：form 'lob' 拋物線（射出高度 height、往上初速 rise、重力 gravity），落地 delay 步後一次大爆炸，
     // 再每 ringGap 步一次小爆炸，排在 rings 這三圈、每圈 4 個。兩種爆炸都用 3 級爆炸的傷害，半徑另給。
     gorgon: {
-      size: 3, weight: 22, ammo: 1, ...WARHEAD, form: 'lob', speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 26, rise: 4.5,
+      size: 3, weight: 22, price: 10000, ammo: 1, ...WARHEAD, form: 'lob', speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 26, rise: 4.5,
       gravity: .195, cooldown: 90, delay: 30, bigRadius: 92.6, ringRadius: 57.9, rings: [100, 150, 200], ringGap: 4, muzzle: 13056,
     },
-    waveLarge: { size: 3, weight: 20, ...WAVE_LARGE, muzzle: 13056 },
-    apt120: { size: 4, weight: 15, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 40, speed: 960, flight: 361, range: 361, muzzle: 15360 },
+    waveLarge: { size: 3, weight: 20, price: 9800, ...WAVE_LARGE, muzzle: 13056 },
+    apt120: { size: 4, weight: 15, price: 5000, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 40, speed: 960, flight: 361, range: 361, muzzle: 15360 },
     // blastSteps 蓋掉爆炸等級的有效步數：同樣是 1 級爆炸，實測 105mm 扣兩次、戰車的 120mm 只扣一次。
-    het120: { size: 4, weight: 19, ...HE, cooldown: 60, ammo: 30, speed: 960, flight: 361, range: 361, muzzle: 13824, blast: 'medium', blastSteps: 8 },
-    apt140: { size: 4, weight: 22, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 40, speed: 900, flight: 360, range: 360, muzzle: 16384 },
-    het155: { size: 4, weight: 26, ...HE, cooldown: 70, ammo: 30, speed: 900, flight: 360, range: 360, muzzle: 13824, blast: 'large' },
-    clusterT: { size: 4, weight: 31, ammo: 8, ...CLUSTER, speed: 279.375, childLife: 55, cone: 90, blast: 'medium', spreadAngles: [-75, -25, 25, 75], muzzle: 13824 },
+    het120: { size: 4, weight: 19, price: 8000, ...HE, cooldown: 60, ammo: 30, speed: 960, flight: 361, range: 361, muzzle: 13824, blast: 'medium', blastSteps: 8 },
+    apt140: { size: 4, weight: 22, price: 7000, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 40, speed: 900, flight: 360, range: 360, muzzle: 16384 },
+    het155: { size: 4, weight: 26, price: 11000, ...HE, cooldown: 70, ammo: 30, speed: 900, flight: 360, range: 360, muzzle: 13824, blast: 'large' },
+    clusterT: { size: 4, weight: 31, price: 10000, ammo: 8, ...CLUSTER, speed: 279.375, childLife: 55, cone: 90, blast: 'medium', spreadAngles: [-75, -25, 25, 75], muzzle: 13824 },
     // 神鳥：子彈頭散開 scatter 步後繞著頂點轉（每步 orbit 度），再按一次每隔 diveGap 步依序俯衝，追 diveReach 內的敵車。
     godbird: {
-      size: 4, weight: 33, ammo: 10, ...ROCKET, carries: 'bird', damage: 3584, hitStop: 4, knockSteps: 10, knockForce: 256, speed: 187.5,
+      size: 4, weight: 33, price: 12000, ammo: 10, ...ROCKET, carries: 'bird', damage: 3584, hitStop: 4, knockSteps: 10, knockForce: 256, speed: 187.5,
       cooldown: 90, dropSpeed: 199, scatter: 24, orbit: 1, diveGap: 12, diveReach: 260, fall: 3.2, muzzle: 13824,
     },
-    waveT: { size: 4, weight: 20, ...WAVE_LARGE, muzzle: 13824 },
-    horn: { size: 0, weight: 0, form: 'horn' },
-    shield: { ...DEVICE, weight: 5, drain: 32, flash: 7 },
-    energyShield: { ...DEVICE, weight: 10, drain: 24 },
-    reflectShield: { ...DEVICE, weight: 15, drain: 48, bounceDelay: 4 },
-    dash: { size: 0, weight: 13, form: 'dash', cost: 6144, boost: 5632, duration: 8 },
-    stealth: { ...DEVICE, weight: 31, drain: 16 },
-    heat: { ...DEVICE, weight: 38, drain: 80, cooldown: 35 },
-    spinLeft: { ...SPIN, rotate: -15 },
-    spinRight: { ...SPIN, rotate: 15 },
+    waveT: { size: 4, weight: 20, price: 11500, ...WAVE_LARGE, muzzle: 13824 },
+    horn: { size: 0, weight: 0, price: 100, form: 'horn' },
+    shield: { ...DEVICE, weight: 5, price: 4500, drain: 32, flash: 7 },
+    energyShield: { ...DEVICE, weight: 10, price: 5000, drain: 24 },
+    reflectShield: { ...DEVICE, weight: 15, price: 5500, drain: 48, bounceDelay: 4 },
+    dash: { size: 0, weight: 13, price: 2000, form: 'dash', cost: 6144, boost: 5632, duration: 8 },
+    stealth: { ...DEVICE, weight: 31, price: 8000, drain: 16 },
+    heat: { ...DEVICE, weight: 38, price: 3000, drain: 80, cooldown: 35 },
+    spinLeft: { price: 3000, ...SPIN, rotate: -15 },
+    spinRight: { price: 3000, ...SPIN, rotate: 15 },
   },
   // 爆炸四個等級（攻擊力、停頓、擊退照原作攻擊資料表 0x0606DF48 起，半徑照爆風碰撞資料 0x060722F0 起），敵我與自己都打得到。
   // 爆風持續 steps 步（砲彈直接打中車）或 groundSteps 步（落地、撞牆），期間車只要停頓和無敵過了就會再扣一次。
@@ -337,8 +338,10 @@ const TUNING = {
     practiceRefillSeconds: 2,
   },
   economy: {
-    // 打贏每位玩家拿的錢。
-    normalReward: 3000, eliteReward: 6000,
+    // 打贏、開寶箱時每位玩家拿的錢。
+    normalReward: 3000, eliteReward: 6000, treasureMoney: 3000,
+    // 裝備賣回拿原價的幾成。
+    sellFraction: .5,
     // 修車一次選 10%、20%…100% 血量的價錢，依序 10 個；一次修越多越便宜。
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
   },
@@ -620,7 +623,7 @@ export const BLESSINGS = {
 export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.cars[info.id] }));
 
 export const NODES = {
-  traveler: { name: '神秘人', symbol: '◇' }, normal: { name: '普通戰', symbol: '×' },
+  traveler: { name: '神秘人', symbol: '◇' }, normal: { name: '普通戰', symbol: '×' }, shop: { name: '商店', symbol: '◈' },
   elite: { name: '菁英戰', symbol: '✦' }, treasure: { name: '寶箱', symbol: '▣' },
   boss: { name: 'BOSS', symbol: '▲' },
 };
@@ -635,8 +638,16 @@ export const GIFTS = [
   { name: '折抵零件', desc: '三件低等設備選一件。' },
 ];
 
-// 神秘人目前可給的援助（GIFTS 的索引）。停用舊成長系統時只剩依賴武器的那一項。
-export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [0];
+// 舊成長系統的神秘人援助（GIFTS 的索引）。停用時神秘人改成直接給三件裝備選一，用不到這份清單。
+export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [];
+
+export const SHOP_SIZE = 8;
+export const SHOP_FLOORS = [4, 7, 10, 13];
+
+export const sellPrice = (key, tuning = TUNING) => Math.floor(tuning.weapons[key].price * tuning.economy.sellFraction);
+// 能不能賣掉身上或背包的 item：開局裝備不能賣；裝備槽裡最後一把能開火的武器也不能。
+export const canSell = (slots, item) => !item.starter &&
+  !(usableWeapon(item) && slots.some(entry => entry?.id === item.id) && slots.filter(usableWeapon).length === 1);
 
 // 6 個槽任意放，朝前朝後由每件裝備自己決定；名稱只用來對應按鍵。
 export const SLOTS = ['槽 1', '槽 2', '槽 3', '槽 4', '槽 5', '槽 6'];
@@ -724,7 +735,7 @@ export function sample(items, count, random = Math.random) {
 }
 
 export function makeRoute(random = Math.random) {
-  const fixed = { 1: 'traveler', 8: 'treasure', 14: 'elite', 15: 'boss' };
+  const fixed = { 1: 'traveler', 8: 'treasure', 14: 'elite', 15: 'boss', ...Object.fromEntries(SHOP_FLOORS.map(floor => [floor, 'shop'])) };
   const layers = Array.from({ length: 15 }, (_, index) => {
     const floor = index + 1;
     if (fixed[floor]) return [{ id: floor + '-0', floor, lane: 1, type: fixed[floor], links: [] }];
