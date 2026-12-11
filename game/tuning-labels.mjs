@@ -74,13 +74,13 @@ const OTHER_FIELDS = {
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
   'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.cpuLevelFloors': '電腦每幾層升一級（最高 8 級）', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
-  'economy.postBattleHealFraction': '戰後回血比例', 'economy.postBattleMinHpFraction': '戰後血量保底比例',
-  'economy.campRepairFraction': '據點維修回血比例',
+  'economy.normalReward': '普通戰每人拿的錢', 'economy.eliteReward': '菁英戰每人拿的錢',
+  'economy.repairPrices': '一次修 10%～100% 血量的價錢（依序 10 個）',
 };
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '回復與維修',
+  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢與修車',
 };
 const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;

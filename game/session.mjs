@@ -2,11 +2,12 @@
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, WEAPONS, canAutoFire, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor, mountProblem, mountsFor, pick,
-  profileFrom, sample, usableWeapon,
+  profileFrom, repairOptions, sample, usableWeapon,
   canCarry,
 } from './catalog.mjs';
 
-const CHOICE_PHASES = ['traveler', 'reward', 'treasure', 'camp'];
+const CHOICE_PHASES = ['traveler', 'reward', 'treasure'];
+const BATTLE_NODES = ['normal', 'elite', 'boss'];
 const neutral = () => ({ throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 });
 const validColor = color => COLORS.some(([, value]) => value === color);
 const shortText = (value, limit) => typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
@@ -105,7 +106,7 @@ export class Session {
     const player = {
       id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
-      connected: true, ready: false, hp: this.tuning.cars[car].hp, bonusHp: 0, gear: [], curses: [],
+      connected: true, ready: false, hp: this.tuning.cars[car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
       slots: [], bag: [], options: [], done: false,
       intel: false, blessing: null, auto: profile.auto !== false,
     };
@@ -207,7 +208,7 @@ export class Session {
     this.marks = [];
     for (const player of this.players) {
       Object.assign(player, {
-        ready: false, hp: this.tuning.cars[player.car].hp, bonusHp: 0, gear: [], curses: [],
+        ready: false, hp: this.tuning.cars[player.car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
         bag: [], options: [], done: false, intel: false, blessing: null,
         giftGroups: null, pendingGift: null,
       });
@@ -247,10 +248,9 @@ export class Session {
       const pool = treasureKeys(this.active.map(player => player.car), this.tuning);
       while (keys.length < this.active.length + 2) keys.push(...sample(pool, this.active.length + 2 - keys.length, this.random));
       this.treasures = keys.map((key, index) => ({ id: index, key, claimant: null }));
-    } else if (node.type === 'camp') {
-      if (node.floor === 14) this.bossRevealed = true;
-      for (const player of this.active) player.options = LEGACY_GROWTH ? ['repair', 'upgrade'] : ['repair'];
     } else {
+      // 打到最後一場前就看得到 BOSS 是誰，修車時好做打算。
+      if (node.floor === 14) this.bossRevealed = true;
       this.phase = 'battle';
       this.battle = new Battle(this.active, node.floor, node.type, this.boss, this.random, this.tuning);
     }
@@ -290,12 +290,15 @@ export class Session {
       this.outcome = this.battle.result;
     } else {
       this.phase = 'reward';
+      const { normalReward, eliteReward } = this.tuning.economy;
       for (const player of this.active) {
         const car = this.battle.cars.find(entry => entry.id === player.id);
-        // 戰後回血是最大血量的比例；彈藥每場開始時補滿，不用帶回來。
-        const { postBattleHealFraction, postBattleMinHpFraction } = this.tuning.economy;
-        const heal = Math.ceil(car.maxHp * postBattleHealFraction) + (LEGACY_GROWTH && player.gear.includes('coil') ? 8 : 0);
-        player.hp = Math.min(car.maxHp, Math.max(car.hp, Math.ceil(car.maxHp * postBattleMinHpFraction)) + heal);
+        // 血量就是打完時剩多少，不自動回復；沒上場的廢車照舊。彈藥每場開始時補滿，不用帶回來。
+        if (car) {
+          const regen = LEGACY_GROWTH && car.hp > 0 && player.gear.includes('coil') ? 8 : 0;
+          player.hp = Math.min(car.maxHp, Math.max(0, car.hp) + regen);
+        }
+        player.money += this.current.type === 'elite' ? eliteReward : normalReward;
         player.done = false;
         player.options = this.rollReward(this.current.type === 'elite', player);
       }
@@ -373,17 +376,25 @@ export class Session {
     this.complete(player);
   }
 
-  campAction(player, action, slot) {
-    if (player.done || !player.options.includes(action)) return;
-    if (action === 'repair') {
-      const max = this.maxHp(player);
-      player.hp = Math.min(max, player.hp + Math.ceil(max * this.tuning.economy.campRepairFraction));
-    }
-    if (action === 'upgrade') {
-      if (!LEGACY_GROWTH || !isSlot(slot) || !player.slots[slot] || player.slots[slot].level >= MAX_WEAPON_LEVEL) return;
-      player.slots[slot].level++;
-    }
-    this.complete(player);
+  repairOptions(player) {
+    return repairOptions(player.hp, this.maxHp(player), this.tuning.economy.repairPrices);
+  }
+
+  // 大地圖修車：修自己或隊友的，錢都是修的人付；steps 是一次修幾成，錢不夠那一項就修不了。
+  repair(player, targetId, steps) {
+    const target = this.active.find(entry => entry.id === targetId);
+    const option = target && Number.isInteger(steps) ? this.repairOptions(target)[steps - 1] : undefined;
+    if (!option || option.cost > player.money) return;
+    player.money -= option.cost;
+    target.hp = option.hp;
+    if (target !== player) this.log(player, `花 ${option.cost} 元幫 ${target.name} 修車`, true);
+    else this.touch();
+  }
+
+  // 隊上沒有一台能上場的車、但還有人付得起最少的一次修理：先修再開戰，免得一進場就輸。
+  mustRepairFirst(node) {
+    return BATTLE_NODES.includes(node.type) && this.active.every(player => player.hp <= 0) &&
+      this.active.some(target => this.active.some(player => this.repairOptions(target)[0]?.cost <= player.money));
   }
 
   equip(player, id, slot) {
@@ -553,7 +564,8 @@ export class Session {
       return;
     }
     if (phase === 'map') {
-      if (message.type === 'chooseNode' && this.current.links.includes(message.id)) {
+      if (message.type === 'repair') this.repair(player, message.target, message.steps);
+      if (message.type === 'chooseNode' && this.current.links.includes(message.id) && !this.mustRepairFirst(this.nodes.get(message.id))) {
         if (this.votes[id] === message.id) delete this.votes[id];
         else this.votes[id] = message.id;
         if (this.phase === 'map' && this.active.every(entry => this.votes[entry.id] === message.id)) this.enter(this.nodes.get(message.id));
@@ -587,7 +599,6 @@ export class Session {
       return;
     }
     if (this.phase === 'treasure' && message.type === 'treasure') this.reserveTreasure(player, message.id);
-    if (this.phase === 'camp' && message.type === 'camp') this.campAction(player, message.action, message.slot);
     if (this.phase === 'traveler' && message.type === 'gift' && !player.pendingGift) this.chooseGift(player, message.id);
     if (this.phase === 'traveler' && message.type === 'giftItem' && player.pendingGift === 'item' && !player.done) {
       const key = player.giftGroups[message.group]?.[message.index];
@@ -605,7 +616,10 @@ export class Session {
     return {
       phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
       layer: this.layer, capacity: this.capacity, countdown: this.countdown,
-      players: this.players.map(({ id, name, color, ready, connected, done, car, open }) => ({ id, name, color, ready, connected, done, car, open: open === true })),
+      players: this.players.map(player => {
+        const { id, name, color, ready, connected, done, car, open, hp, money } = player;
+        return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), money };
+      }),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks,
       route: this.route, current: this.current, treasures: this.phase === 'treasure' ? this.treasures : undefined,

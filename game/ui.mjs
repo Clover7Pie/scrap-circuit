@@ -1,6 +1,6 @@
 ﻿import {
   BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
-  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, defaultTuning, loadTotals, usableWeapon, weaponModifiers, weaponStats,
+  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, defaultTuning, loadTotals, repairOptions, usableWeapon, weaponModifiers, weaponStats,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
@@ -164,9 +164,26 @@ function runSide(state, room, { config, selected }, tuning) {
     ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(last)}`) : ''}
     </div>`);
   const bag = panel('背包', `<div class="panel-body">${bagGrid(p, allowed, selected)}</div>`);
-  const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car)}</div>`);
+  const status = panel('戰車狀態', `<div id="crew-hp" class="panel-body">${healthPanel(state, car, tuning)}</div>`);
   const talk = room && state.phase !== 'map' ? `<section class="panel side-chat">${chat(state)}</section>` : '';
-  return '<aside class="run-side">' + (state.phase === 'battle' ? status : equipped + bag + status + talk) + '</aside>';
+  return '<aside class="run-side">' + (state.phase === 'battle' ? status : garage(state, tuning) + equipped + bag + talk) + '</aside>';
+}
+
+const money = value => `${value.toLocaleString('zh-TW')} 元`;
+
+// 錢包與修車：每個人的血量；在大地圖可以花自己的錢修自己或隊友的車，一次選要修幾成。
+function garage(state, tuning) {
+  const self = state.self;
+  const locked = state.phase !== 'map' || state.paused;
+  const rows = state.players.filter(player => player.connected).map(player => {
+    const options = repairOptions(player.hp, player.maxHp, tuning.economy.repairPrices).map(({ steps, full, cost }) =>
+      btn('repair', `<b>${full ? '修滿' : '+' + steps * 10 + '%'}</b><small>${cost.toLocaleString('zh-TW')}</small>`, 'repair-option',
+        `data-id="${player.id}" data-steps="${steps}" aria-label="幫 ${escape(player.name)} ${full ? '修滿' : '修 ' + steps * 10 + '%'}，${money(cost)}"${disabled(locked || cost > self.money)}`)).join('');
+    return `<div class="repair-row">${hpCard(player.name, player.color, player.hp, player.maxHp, player.hp <= 0 ? '廢車' : '')}
+      ${options ? `<div class="repair-options">${options}</div>` : ''}</div>`;
+  }).join('');
+  const wreck = self.hp <= 0 ? '<p class="hint">你的車是廢車，不修的話下一場無法上場。</p>' : '';
+  return panel('錢包與修車', `<div class="panel-body">${rows}<p class="hint">一次修越多越便宜。</p>${wreck}</div>`, 'garage-panel', `<span>${money(self.money)}</span>`);
 }
 
 // 背包是 3 欄的格子：依取得順序排，總格數補到 3 的倍數，至少一排。
@@ -200,8 +217,12 @@ function weaponTip(type, id) {
 }
 
 export function healthPanel(state, own, tuning = DEFAULTS) {
-  return state.phase === 'battle' ? state.battle?.cars.filter(car => car.team === 0).map(car => hpCard(car.name, car.color, car.hp, car.maxHp, car.hp === 0 ? '救援 ' + Math.floor(car.revive * 100) + '%' : '')).join('') || '' :
-    hpCard(state.self.name, state.self.color, own?.hp ?? state.self.hp, own?.maxHp ?? tuning.cars[state.self.car].hp + state.self.bonusHp, '');
+  if (state.phase !== 'battle') return hpCard(state.self.name, state.self.color, own?.hp ?? state.self.hp, own?.maxHp ?? tuning.cars[state.self.car].hp + state.self.bonusHp, '');
+  const cars = state.battle?.cars.filter(car => car.team === 0) ?? [];
+  // 廢車沒上場，血量條仍列出來。
+  const sidelined = state.players.filter(player => player.connected && player.hp <= 0 && !cars.some(car => car.id === player.id));
+  return cars.map(car => hpCard(car.name, car.color, car.hp, car.maxHp, car.hp === 0 ? '救援 ' + Math.floor(car.revive * 100) + '%' : '')).join('') +
+    sidelined.map(player => hpCard(player.name, player.color, 0, player.maxHp, '廢車')).join('');
 }
 function hpCard(name, color, hp, maxHp, status) {
   return `<div class="crew-hp"><div class="subgrid"><strong style="color:${color}">${escape(name)}</strong><small>${status || Math.ceil(hp) + ' / ' + maxHp}</small></div>
@@ -234,7 +255,8 @@ function mapScreen(state, ui) {
     ${nodes}<canvas id="marks" class="marks" width="1380" height="372"></canvas></div></div><div class="cursor-layer" aria-hidden="true"></div></div>
     <div class="node-legend">${Object.values(NODES).map(info => `<span>${info.symbol} ${info.name}</span>`).join('')}</div>
     ${state.boss ? '<div class="route-intel">' + bossIntel(state) + '</div>' : ''}`,
-    '', '<span>第一大關 · 15 層</span>');
+    '', '<span>第一大關 · 15 層</span>') +
+    (state.players.filter(player => player.connected).every(player => player.hp <= 0) ? '<p class="hint">隊上沒有能上場的車，先修一台才能開戰。</p>' : '');
 }
 
 function mapPractice(state, room, ui) {
@@ -280,19 +302,10 @@ function selection(state, tuning) {
       return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant);
     }).join('')}</div>`;
   }
-  if (state.phase === 'camp') {
-    title = '臨時據點';
-    content = bossIntel(state) + '<p>每人可選擇一次整備。</p>';
-    content += '<div class="choice-grid">' +
-      choice('camp', '維修車體', `恢復 ${Math.round(tuning.economy.campRepairFraction * 100)}% 最大生命。`, 'data-key="repair"', '維修') +
-      (LEGACY_GROWTH ? p.slots : []).map((item, index) => item ? choice('camp', '升級 ' + WEAPONS[item.key].name,
-        item.level >= MAX_WEAPON_LEVEL ? '已達升級上限。' : '提升至等級 ' + (item.level + 1) + '。',
-        `data-key="upgrade" data-index="${index}" ${weaponTip('upgrade', item.id)}`, SLOTS[index],
-        item.level >= MAX_WEAPON_LEVEL) : '').join('') + '</div>';
-  }
   if (state.phase === 'reward') {
-    title = state.current.type === 'elite' ? '菁英戰獎勵' : '戰鬥獎勵';
-    content = '<p>每人選擇一項戰利品。</p><div class="choice-grid">' + p.options.map(key =>
+    const elite = state.current.type === 'elite';
+    title = elite ? '菁英戰獎勵' : '戰鬥獎勵';
+    content = `<p>每人拿到 ${money(elite ? tuning.economy.eliteReward : tuning.economy.normalReward)}，再選一項戰利品。</p><div class="choice-grid">` + p.options.map(key =>
       rewardChoice(key, 'reward', `data-key="${key}"`, '', false)).join('') + '</div>';
   }
   return panel(title, `<div id="selection-board" class="selection-content">${content}</div>
@@ -311,7 +324,7 @@ const powerCost = (key, tuning) => tuning.weapons[key].cost ?? tuning.weapons[ke
 
 export function battleHUD(state, keys, tuning = DEFAULTS) {
   const own = state.battle?.cars.find(car => car.id === state.self.id);
-  if (!own) return '';
+  if (!own) return state.self.hp <= 0 ? '<p class="hint">你的車是廢車，這場無法上場。打贏後可在大地圖修理。</p>' : '';
   const status = gun => {
     if (!WEAPONS[gun.key].ready) return '不可用';
     if (!usableWeapon(gun)) return deviceStatus(gun, tuning.weapons[gun.key], own.battery);

@@ -597,7 +597,7 @@ function actions(button) {
     case 'gift-item': return send({ type: 'giftItem', group: Number(button.dataset.group), index: Number(button.dataset.index) });
     case 'treasure': return send({ type: 'treasure', id: Number(button.dataset.index) });
     case 'reward': return send({ type: 'reward', key: button.dataset.key });
-    case 'camp': return send({ type: 'camp', action: button.dataset.key, slot: Number(button.dataset.index) });
+    case 'repair': return send({ type: 'repair', target: button.dataset.id, steps: Number(button.dataset.steps) });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
       return render(true);

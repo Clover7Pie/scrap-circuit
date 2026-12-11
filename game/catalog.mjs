@@ -337,7 +337,10 @@ const TUNING = {
     practiceRefillSeconds: 2,
   },
   economy: {
-    postBattleHealFraction: .03, postBattleMinHpFraction: .18, campRepairFraction: .4,
+    // 打贏每位玩家拿的錢。
+    normalReward: 3000, eliteReward: 6000,
+    // 修車一次選 10%、20%…100% 血量的價錢，依序 10 個；一次修越多越便宜。
+    repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
   },
 };
 
@@ -619,7 +622,7 @@ export const BOSSES = BOSS_INFO.map(info => ({ ...info, ...TUNING.cars[info.id] 
 export const NODES = {
   traveler: { name: '神秘人', symbol: '◇' }, normal: { name: '普通戰', symbol: '×' },
   elite: { name: '菁英戰', symbol: '✦' }, treasure: { name: '寶箱', symbol: '▣' },
-  camp: { name: '臨時據點', symbol: '＋' }, boss: { name: 'BOSS', symbol: '▲' },
+  boss: { name: 'BOSS', symbol: '▲' },
 };
 
 export const GIFTS = [
@@ -693,6 +696,26 @@ export function profileFrom(stored, fallbackName = '無名車手') {
   return profile;
 }
 
+// 一次修 tenths 成要多少；不是整數成時（缺的血量比選的少）在價目表兩點之間按比例算，修得多的永遠不會比較便宜。
+function repairPrice(tenths, prices) {
+  const at = count => count <= 0 ? 0 : prices[Math.min(count, prices.length) - 1] ?? 0;
+  const whole = Math.floor(tenths);
+  return at(whole) + (at(whole + 1) - at(whole)) * (tenths - whole);
+}
+
+// 這台車可以選的修理：一次修 steps 成血量，缺的不到那麼多就是修滿（full），只收缺的部分。滿血時沒有選項。
+export function repairOptions(hp, maxHp, prices) {
+  const missing = Math.max(0, maxHp - hp) * 10 / maxHp;
+  return Array.from({ length: Math.ceil(missing - 1e-9) }, (_, index) => {
+    const steps = index + 1;
+    const full = steps >= missing - 1e-9;
+    return {
+      steps, full, cost: Math.ceil(repairPrice(Math.min(steps, missing), prices) - 1e-9),
+      hp: full ? maxHp : Math.min(maxHp, hp + Math.ceil(maxHp * steps / 10)),
+    };
+  });
+}
+
 export const pick = (items, random = Math.random) => items[Math.floor(random() * items.length)];
 export const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
 export function sample(items, count, random = Math.random) {
@@ -701,13 +724,11 @@ export function sample(items, count, random = Math.random) {
 }
 
 export function makeRoute(random = Math.random) {
-  const fixed = { 1: 'traveler', 8: 'treasure', 14: 'camp', 15: 'boss' };
+  const fixed = { 1: 'traveler', 8: 'treasure', 14: 'elite', 15: 'boss' };
   const layers = Array.from({ length: 15 }, (_, index) => {
     const floor = index + 1;
     if (fixed[floor]) return [{ id: floor + '-0', floor, lane: 1, type: fixed[floor], links: [] }];
-    const types = sample([floor > 2 ? 'elite' : 'normal', 'normal', floor > 3 ? 'camp' : 'normal'], 3, random);
-    const camp = types.indexOf('camp');
-    if (camp >= 0 && floor % 3 !== 0 && random() < .55) types[camp] = 'normal';
+    const types = sample([floor > 2 ? 'elite' : 'normal', 'normal', 'normal'], 3, random);
     return types.map((type, lane) => ({ id: floor + '-' + lane, floor, lane, type, links: [] }));
   });
   for (let index = 0; index < 14; index++) {

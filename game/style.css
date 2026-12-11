@@ -158,6 +158,11 @@ h3 { font-size: .94rem; }
 .run-side .panel-body { display: grid; gap: .42rem; }
 .crew-hp { display: grid; gap: .27rem; padding: .23rem 0; }
 .crew-hp .track { height: 7px; }
+.repair-row { display: grid; gap: .27rem; }
+.repair-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .25rem; }
+.repair-option { display: grid; justify-items: center; padding: .15rem 0; line-height: 1.25; }
+.repair-option b { font-size: .72rem; }
+.repair-option small { font-size: .66rem; color: var(--mute); }
 .route-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; padding: .42rem .65rem; border-bottom: 1px solid var(--line); }
 .route-toolbar button { padding: .33rem .52rem; font-size: .77rem; }
 .route-viewport { min-height: 374px; overflow-x: auto; overflow-y: hidden; position: relative; background: #181c17; touch-action: pan-y; }

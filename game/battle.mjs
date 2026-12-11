@@ -144,6 +144,8 @@ export class Battle {
 
   addPlayer(player) {
     if (this.cars.some(car => car.id === player.id)) return;
+    // 沒修的廢車上不了場（試車場照常可以試開）。
+    if (this.type !== 'test' && player.hp <= 0) return;
     const profile = this.tuning.cars[player.car];
     const position = this.cars.filter(car => car.team === 0).length;
     // 舊成長系統停用時，設備、詛咒、祝福與額外生命都不生效。
@@ -161,7 +163,7 @@ export class Battle {
     Object.assign(car, weaponModifiers(player, this.type === 'boss'), {
       incoming: curses.includes('leak') ? 1.15 : 1, build: gear.join(),
     });
-    car.hp = this.type === 'test' ? car.maxHp : Math.min(Math.max(player.hp, 1), car.maxHp);
+    car.hp = this.type === 'test' ? car.maxHp : Math.min(player.hp, car.maxHp);
     if (this.type === 'boss') {
       if (blessing === 'repair') car.hp = Math.min(car.hp + 35, car.maxHp);
       if (blessing === 'armor') car.shield = 8;
