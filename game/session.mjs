@@ -2,7 +2,7 @@
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, SHOP_SIZE, WEAPONS, canAutoFire, canSell, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor,
-  mountProblem, mountsFor, pick, profileFrom, repairOptions, sample, sellPrice, usableWeapon, defaultUpgrades, upgradeCost, upgradeSlots,
+  mountProblem, mountsFor, pick, profileFrom, repairOptions, healCost, sample, sellPrice, usableWeapon, defaultUpgrades, upgradeCost, upgradeSlots,
   canCarry,
 } from './catalog.mjs';
 
@@ -55,6 +55,7 @@ export class Session {
     for (const battle of [this.lobbyBattle, this.mapBattle, this.battle]) battle?.setTuning(this.tuning);
     for (const player of this.players) {
       player.hp = Math.min(player.hp, this.maxHp(player));
+      player.driverHp = Math.min(player.driverHp, this.tuning.battle.driverHp);
       for (const item of [...player.slots, ...player.bag]) {
         const cap = item ? this.tuning.weapons[item.key].ammo : undefined;
         if (cap !== undefined && item.ammo !== null) item.ammo = Math.min(item.ammo, cap);
@@ -107,7 +108,7 @@ export class Session {
     const player = {
       id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
-      connected: true, ready: false, hp: this.tuning.cars[car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
+      connected: true, ready: false, hp: this.tuning.cars[car].hp, driverHp: this.tuning.battle.driverHp, money: 0, bonusHp: 0, gear: [], curses: [],
       slots: [], bag: [], options: [], shop: [], done: false, upgrades: defaultUpgrades(),
       intel: false, blessing: null, auto: profile.auto !== false,
     };
@@ -210,7 +211,7 @@ export class Session {
     this.notice = null;
     for (const player of this.players) {
       Object.assign(player, {
-        ready: false, hp: this.tuning.cars[player.car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
+        ready: false, hp: this.tuning.cars[player.car].hp, driverHp: this.tuning.battle.driverHp, money: 0, bonusHp: 0, gear: [], curses: [],
         bag: [], options: [], shop: [], done: false, intel: false, blessing: null, upgrades: defaultUpgrades(),
         giftGroups: null, pendingGift: null,
       });
@@ -311,6 +312,7 @@ export class Session {
         if (car) {
           const regen = LEGACY_GROWTH && car.hp > 0 && player.gear.includes('coil') ? 8 : 0;
           player.hp = Math.min(car.maxHp, Math.max(0, car.hp) + regen);
+          player.driverHp = this.battle.driverHpOf(player.id);
         }
         player.money += money;
         player.done = false;
@@ -436,6 +438,21 @@ export class Session {
     player.money -= option.cost;
     target.hp = option.hp;
     if (target !== player) this.log(player, `花 ${option.cost} 元幫 ${target.name} 修車`, true);
+    else this.touch();
+  }
+
+  healCost(player) {
+    return healCost(player.driverHp, this.tuning.battle.driverHp, this.tuning.economy.healPrice);
+  }
+
+  // 大地圖治療駕駛：一次治滿，自己或隊友都可以，錢是治的人付。
+  heal(player, targetId) {
+    const target = this.active.find(entry => entry.id === targetId);
+    const cost = target ? this.healCost(target) : 0;
+    if (!cost || cost > player.money) return;
+    player.money -= cost;
+    target.driverHp = this.tuning.battle.driverHp;
+    if (target !== player) this.log(player, `花 ${cost} 元幫 ${target.name} 治療`, true);
     else this.touch();
   }
 
@@ -565,6 +582,7 @@ export class Session {
         aim: Number.isFinite(message.aim) ? safeNumber(message.aim, -Math.PI, Math.PI) : null,
         rotate: Number.isFinite(message.rotate) ? Math.sign(safeNumber(message.rotate, -1, 1)) : null,
         fire: Number.isInteger(message.fire) ? message.fire & 63 : 0, press: Number.isInteger(message.press) ? message.press & 63 : 0,
+        board: message.board === true,
       });
       return;
     }
@@ -614,6 +632,7 @@ export class Session {
     }
     if (phase === 'map') {
       if (message.type === 'repair') this.repair(player, message.target, message.steps);
+      if (message.type === 'heal') this.heal(player, message.target);
       if (message.type === 'sell') this.sell(player, message.id);
       if (message.type === 'chooseNode' && this.current.links.includes(message.id) && !this.mustRepairFirst(this.nodes.get(message.id))) {
         if (this.votes[id] === message.id) delete this.votes[id];
@@ -680,8 +699,8 @@ export class Session {
       phase, waitingForChoices: phase === 'map' && this.phase !== 'map', revision: this.revision,
       layer: this.layer, capacity: this.capacity, countdown: this.countdown,
       players: this.players.map(player => {
-        const { id, name, color, ready, connected, done, car, open, hp, money } = player;
-        return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), money };
+        const { id, name, color, ready, connected, done, car, open, hp, driverHp, money } = player;
+        return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), driverHp, money };
       }),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks, notice: this.notice,

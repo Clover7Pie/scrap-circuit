@@ -1,7 +1,8 @@
 // 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、
-// 放到場上的東西、爆炸。
+// 放到場上的東西、爆炸、步行駕駛。
 // 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：
 // 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。
+// driver_<車> 一排 20 張：走路 4 格 × 4 方向（上、右、下、左），再接被打中的 4 方向；origin 是駕駛位置在一格裡的座標。
 export const SPRITES = {
   buggy: {
     image: new URL('./buggy.png', import.meta.url).href,
@@ -74,6 +75,69 @@ export const SPRITES = {
     colors: 6,
     offsets: [[-24.0, -29.0], [-26.0, -29.5], [-29.0, -30.0], [-31.0, -31.5], [-32.0, -30.0], [-33.0, -29.0], [-29.0, -28.0], [-29.0, -27.0], [-26.0, -26.5], [-27.5, -27.0], [-29.0, -28.0], [-33.0, -29.5], [-32.0, -30.0], [-31.0, -30.0], [-34.0, -38.5], [-27.0, -30.0], [-24.0, -34.0], [-29.0, -30.0], [-30.0, -38.5], [-33.0, -30.0], [-32.0, -30.0], [-31.0, -29.5], [-35.0, -28.0], [-28.5, -27.0], [-30.0, -26.5], [-27.0, -27.0], [-35.0, -28.0], [-31.0, -29.0], [-32.0, -30.0], [-33.0, -31.5], [-35.0, -30.0], [-30.0, -29.5]],
     mount: [[0.0, -13.0], [1.0, -13.5], [1.0, -15.0], [0.0, -16.5], [0.0, -17.0], [0.0, -17.0], [-1.0, -17.0], [-1.0, -16.0], [-2.0, -15.5], [-0.5, -16.0], [1.0, -17.0], [0.0, -17.5], [0.0, -17.0], [0.0, -18.0], [-1.0, -19.5], [-1.0, -19.0], [0.0, -19.0], [1.0, -19.0], [1.0, -19.5], [0.0, -18.0], [0.0, -17.0], [0.0, -17.5], [-1.0, -17.0], [0.5, -16.0], [2.0, -15.5], [1.0, -16.0], [1.0, -17.0], [0.0, -17.0], [0.0, -17.0], [0.0, -16.5], [-1.0, -15.0], [-1.0, -13.5]],
+  },
+  driver_buggy: {
+    image: new URL('./driver_buggy.png', import.meta.url).href,
+    cell: { width: 18, height: 20 },
+    colors: 6,
+    origin: [9, 14],
+    scale: 1,
+  },
+  driver_rally: {
+    image: new URL('./driver_rally.png', import.meta.url).href,
+    cell: { width: 24, height: 25 },
+    colors: 6,
+    origin: [12, 16],
+    scale: 1,
+  },
+  driver_roller: {
+    image: new URL('./driver_roller.png', import.meta.url).href,
+    cell: { width: 17, height: 18 },
+    colors: 6,
+    origin: [8, 11],
+    scale: 1,
+  },
+  driver_trike: {
+    image: new URL('./driver_trike.png', import.meta.url).href,
+    cell: { width: 18, height: 18 },
+    colors: 6,
+    origin: [8, 13],
+    scale: 1,
+  },
+  driver_bus: {
+    image: new URL('./driver_bus.png', import.meta.url).href,
+    cell: { width: 17, height: 21 },
+    colors: 6,
+    origin: [7, 16],
+    scale: 1,
+  },
+  driver_mbt: {
+    image: new URL('./driver_mbt.png', import.meta.url).href,
+    cell: { width: 20, height: 17 },
+    colors: 6,
+    origin: [10, 12],
+    scale: 1,
+  },
+  driver_hover: {
+    image: new URL('./driver_hover.png', import.meta.url).href,
+    cell: { width: 17, height: 18 },
+    colors: 6,
+    origin: [8, 12],
+    scale: 1,
+  },
+  driver_mcannon: {
+    image: new URL('./driver_mcannon.png', import.meta.url).href,
+    cell: { width: 35, height: 37 },
+    colors: 6,
+    origin: [17, 19],
+    scale: 0.75,
+  },
+  driver_tkreis: {
+    image: new URL('./driver_tkreis.png', import.meta.url).href,
+    cell: { width: 19, height: 18 },
+    colors: 6,
+    origin: [9, 12],
+    scale: 1,
   },
   ap88: {
     image: new URL('./ap88.png', import.meta.url).href,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
-import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
+import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom, targetable } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -281,23 +281,19 @@ test('敵人不會生成在牆壁裡，也不會彼此重疊', () => {
   }
 });
 
-test('戰鬥中可以救援，單人倒下則結束', () => {
-  const session = start(2);
-  session.enter(session.route[2][0]);
-  const battle = session.battle;
-  const [one, two] = battle.cars.filter(car => car.team === 0);
-  battle.started = 0;
-  one.hp = 0;
-  two.x = one.x + 35;
-  two.y = one.y;
-  for (const opponent of battle.cars.filter(car => car.team === 1)) opponent.attack = 99;
-  for (let frame = 0; frame < 157; frame++) battle.step(1 / 60);
-  assert.ok(one.hp > 0);
-  assert.ok(one.hp <= one.maxHp * .26);
+test('車被打爆：單人時戰鬥繼續，駕駛也倒下才算輸', () => {
   const solo = start();
   solo.enter(solo.route[2][0]);
-  solo.battle.cars[0].hp = 0;
-  solo.battle.started = 0;
+  const battle = solo.battle;
+  battle.started = 0;
+  for (const car of battle.cars.filter(car => car.team === 1)) car.role = 'dummy';
+  const own = battle.cars.find(car => car.team === 0);
+  own.hp = 0;
+  battle.step();
+  const [driver] = battle.drivers;
+  assert.deepEqual([battle.result, driver.owner, driver.hp, own.empty], [null, 'host', defaultTuning().battle.driverHp, true]);
+  assert.ok(driver.air > 0, '駕駛跳出來在空中');
+  driver.hp = 0;
   solo.step(1 / 60);
   assert.equal(solo.outcome, 'loss');
 });
@@ -793,7 +789,7 @@ function screens() {
   session.enter(session.route[3][0]);
   assert.equal(session.phase, 'shop');
   take('shop');
-  fight(session).cars.find(car => car.id === 'host').hp = 0;
+  Object.assign(fight(session).cars.find(car => car.id === 'host'), { hp: 0, driverHp: 0 });
   frames(session, 1);
   assert.equal(session.phase, 'end');
   take('end');
@@ -1495,7 +1491,8 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
   const start = Math.hypot(enemy.x - own.x, enemy.y - own.y);
   let nearest = start;
   let fired = 0;
-  for (let step = 0; step < 60 * 90 && !battle.result; step++) {
+  // 要先打爆車、再打倒跳出來的駕駛；電腦車沒有尋路，駕駛站在牆邊時要繞很久（票券 26 處理）。
+  for (let step = 0; step < 60 * 360 && !battle.result; step++) {
     battle.step();
     nearest = Math.min(nearest, Math.hypot(enemy.x - own.x, enemy.y - own.y));
     fired = Math.max(fired, battle.shots.filter(shot => shot.team === 1).length);
@@ -1563,43 +1560,171 @@ test('BOSS：一台原作車，血量是一般車的 3 倍，每多一位玩家�
   assert.deepEqual([...picked].sort(), BOSSES.map((_, index) => index));
 });
 
-test('救援：倒下的玩家被隊友靠近 2.5 秒後以 25% 血量救起', () => {
+// 兩位玩家：第一位車被打爆、駕駛已經倒地；敵車只剩一台不動不打的。
+function downedPair() {
+  const battle = new Battle(players4().slice(0, 2), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const [first, mate] = battle.cars.filter(car => car.team === 0);
+  const foe = battle.cars.find(car => car.team === 1);
+  foe.role = 'dummy';
+  battle.cars = [first, mate, foe];
+  for (const car of [first, mate]) for (const gun of car.guns.filter(Boolean)) gun.auto = false;
+  first.hp = 0;
+  battle.step();
+  const down = battle.driverOf(first.id);
+  Object.assign(down, { hp: 0, air: 0, invuln: 0 });
+  return { battle, first, mate, foe, down };
+}
+const hopKey = (battle, car, extra = {}) => battle.setInput(car.id, { ...pad(0, 0), board: true, ...extra });
+// 在場上放一台不動不打的敵車。
+function dummyFoe(battle) {
+  const { spawn } = battle.arena;
+  const foe = battle.enemy('buggy', spawn.x + 300, spawn.y, 'floor', 'dummy');
+  battle.cars.push(foe);
+  return foe;
+}
+
+test('救援：開車靠近沒有用，隊友要下車走到旁邊；2.5 秒後以 25% 血量救起', () => {
+  const { battle, mate, down } = downedPair();
+  place(mate, down.x + 40, down.y, 0);
+  run(battle, 200);
+  assert.deepEqual([down.hp, down.revive], [0, 0], '坐在車上救不了');
+  hopKey(battle, mate);
+  battle.step();
+  const rescuer = battle.driverOf(mate.id);
+  assert.ok(rescuer && mate.empty);
+  Object.assign(rescuer, { x: down.x + 25, y: down.y });
+  let steps = 0;
+  while (down.hp === 0 && steps < 300) { battle.step(); steps++; }
+  assert.ok(steps >= 149 && steps <= 152, `救起花了 ${steps} 步`);
+  assert.equal(down.hp, Math.ceil(defaultTuning().battle.driverHp * defaultTuning().battle.reviveHpFraction));
+});
+
+test('下車再回車：按一次下車、貼著車再按一次上車，車與駕駛的血量照舊', () => {
+  const { battle, own } = alone('buggy');
+  battle.type = 'battle';
+  dummyFoe(battle);
+  Object.assign(own, { hp: 20000, driverHp: 3000 });
+  hopKey(battle, own);
+  battle.step();
+  const driver = battle.driverOf(own.id);
+  assert.deepEqual([own.empty, driver.hp, own.hp], [true, 3000, 20000]);
+  // 走遠了按也上不了車。
+  const from = { x: driver.x, y: driver.y };
+  const away = Math.sign(driver.y - own.y) || 1;
+  battle.setInput(own.id, { ...pad(-away, 0, { rotate: 0 }), board: false });
+  run(battle, 60);
+  near(Math.hypot(driver.x - from.x, driver.y - from.y), 120, '每秒走 120 點');
+  hopKey(battle, own);
+  battle.step();
+  assert.ok(own.empty && battle.driverOf(own.id), '太遠上不了車');
+  Object.assign(driver, from);
+  hopKey(battle, own);
+  battle.step();
+  assert.deepEqual([own.empty, battle.driverOf(own.id), own.driverHp, own.hp], [false, undefined, 3000, 20000]);
+});
+
+test('下車後的車：沒人開就停下來、不開火，電腦也不瞄準它', () => {
+  const { battle, own } = alone('buggy');
+  battle.type = 'battle';
+  dummyFoe(battle);
+  own.speed = 600;
+  hopKey(battle, own, { fire: 63, press: 63 });
+  run(battle, 120);
+  assert.deepEqual([own.speed, targetable(own)], [0, false]);
+  assert.ok(!battle.shots.some(shot => shot.owner === own.id));
+});
+
+test('步行駕駛：沒有裝甲，30mm 火神砲打 6 發倒地；車撞到只在比走路快、朝著人開時才受傷', () => {
+  const { battle, own } = alone('buggy');
+  battle.type = 'battle';
+  const foe = dummyFoe(battle);
+  hopKey(battle, own);
+  battle.step();
+  const driver = battle.driverOf(own.id);
+  const { damage } = defaultTuning().weapons.vulcan;
+  assert.equal(Math.ceil(driver.maxHp / damage), 5);
+  const shot = { attackKind: 'shell', damage, hitStop: 0, invuln: 0, knockSteps: 0, knockForce: 0 };
+  for (let hit = 0; hit < 5; hit++) {
+    assert.ok(driver.hp > 0, `第 ${hit + 1} 發之前還站著`);
+    battle.strike(driver, shot, 'front', own);
+    Object.assign(driver, { hitStop: 0, recover: false, pending: null });
+  }
+  assert.equal(driver.hp, 0);
+
+  Object.assign(driver, { hp: driver.maxHp });
+  const rush = speed => {
+    Object.assign(driver, { hp: driver.maxHp, x: foe.x + foe.radius, y: foe.y, hitStop: 0, invuln: 0, recover: false, pending: null, knock: null });
+    Object.assign(foe, { speed, moveAngle: 0 });
+    battle.trample([foe]);
+    return driver.maxHp - driver.hp;
+  };
+  assert.equal(rush(400), 0, '比走路慢只是推開');
+  assert.equal(rush(1000), defaultTuning().battle.runOverDamage);
+  assert.equal(rush(-1000), 0, '往另一邊開不算撞');
+});
+
+test('敵人車爆後駕駛跳出來只會逃跑；敵車全毀就贏，不用打倒敵人駕駛', () => {
+  const battle = new Battle(players4().slice(0, 1), 5, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const own = battle.cars.find(car => car.team === 0);
+  for (const gun of own.guns.filter(Boolean)) gun.auto = false;
+  const [first, second] = battle.cars.filter(car => car.team === 1);
+  second.role = 'dummy';
+  first.hp = 0;
+  battle.step();
+  const runner = battle.driverOf(first.id);
+  assert.deepEqual([runner.team, targetable(runner), battle.result], [1, false, null]);
+  run(battle, 60);
+  Object.assign(runner, { x: own.x + 80, y: own.y });
+  const before = Math.hypot(runner.x - own.x, runner.y - own.y);
+  run(battle, 90);
+  assert.ok(Math.hypot(runner.x - own.x, runner.y - own.y) > before + 60, '往遠離玩家的方向跑');
+  assert.ok(!battle.shots.some(shot => shot.owner === runner.id));
+  second.hp = 0;
+  battle.step();
+  assert.equal(battle.result, 'win');
+});
+
+test('駕駛的傷帶到下一場：打贏時倒地的只剩 1 血；大地圖花錢治滿，缺多少收多少', () => {
   const session = start(2);
+  const { driverHp } = defaultTuning().battle;
   session.enter(session.route[2][0]);
   const battle = session.battle;
   battle.started = 0;
   const [one, two] = battle.cars.filter(car => car.team === 0);
   one.hp = 0;
-  two.x = one.x + 35;
-  two.y = one.y;
-  for (const opponent of battle.cars.filter(car => car.team === 1)) opponent.attack = 99;
-  let steps = 0;
-  while (one.hp === 0 && steps < 300) { battle.step(); steps++; }
-  assert.ok(steps >= 150 && steps <= 152, `救起花了 ${steps} 步`);
-  assert.equal(one.hp, Math.ceil(32768 * defaultTuning().battle.reviveHpFraction));
+  battle.step();
+  Object.assign(battle.driverOf(one.id), { hp: 0 });
+  two.driverHp = driverHp / 2;
+  for (const car of battle.cars.filter(car => car.team === 1)) car.hp = 0;
+  session.step(1 / 60);
+  assert.equal(session.phase, 'map');
+  const [host, guest] = session.players;
+  assert.deepEqual([host.driverHp, guest.driverHp], [1, driverHp / 2]);
+  assert.equal(session.healCost(guest), 1000);
+  assert.equal(session.healCost(host), 2000);
+  assert.match(campaign(session.view('host'), '', uiFor()), /治療駕駛/);
+  host.money = 1500;
+  session.dispatch('host', { type: 'heal', target: host.id });
+  assert.deepEqual([host.driverHp, host.money], [1, 1500], '錢不夠不治');
+  session.dispatch('host', { type: 'heal', target: guest.id });
+  assert.deepEqual([guest.driverHp, host.money, session.healCost(guest)], [driverHp, 500, 0]);
+  host.hp = session.maxHp(host);
+  session.enter(session.route[2][0]);
+  assert.equal(session.battle.cars.find(car => car.id === host.id).driverHp, 1);
 });
 
-test('救援：救起的車是靜止的，不帶著倒下前的速度（壓路機不會一復活就撞傷救它的人）', () => {
-  const [first] = players4();
-  const team = new Battle([{ ...first, id: 'p0', car: 'roller' }, { ...first, id: 'p1' }], 1, 'battle', 0, seeded(3), undefined, 'wasteland');
-  team.started = 0;
-  const [roller, mate] = team.cars.filter(car => car.team === 0);
-  const enemy = team.cars.find(car => car.team === 1);
-  enemy.role = 'dummy';
-  team.cars = [roller, mate, enemy];
-  // 關掉自動射擊：這裡只看車身有沒有撞傷人。
-  for (const car of [roller, mate]) for (const gun of car.guns.filter(Boolean)) gun.auto = false;
-  place(roller, 388, 444, 0, 1536);
-  place(mate, 456, 444, 0);
-  roller.hp = 0;
-  let steps = 0;
-  while (roller.hp === 0 && steps < 300) { team.step(); steps++; }
-  assert.ok(roller.hp > 0, '沒有救起來');
-  assert.deepEqual([roller.speed, roller.moveAngle], [0, roller.angle]);
-  const before = mate.hp;
-  run(team, 30);
-  assert.equal(mate.hp, before);
+test('試車場：下車的駕駛倒下就回到車上', () => {
+  const { battle, own } = alone('buggy');
+  hopKey(battle, own);
+  battle.step();
+  const driver = battle.driverOf(own.id);
+  battle.damage(driver, driver.hp);
+  battle.step();
+  assert.deepEqual([own.empty, battle.drivers.length, own.driverHp], [false, 0, defaultTuning().battle.driverHp]);
 });
+
 
 test('數值表：戰鬥中把車身調大，貼著牆的車會挪到空位，不會卡在牆裡', () => {
   const { battle, own } = lab();
@@ -1630,7 +1755,7 @@ function pilot(session) {
 
 test('單人與 2 人各能打到 BOSS 並結束一局：中間用快速通關，BOSS 用真的子彈打', () => {
   // BOSS 的車種固定：自動駕駛只會直直追著開，打不打得完跟車種有關，這裡只要確認一局走得到底。
-  for (const [size, runs] of [[1, [[1, 'buggy'], [2, 'buggy'], [3, 'bus'], [4, 'trike']]], [2, [[1, 'buggy'], [2, 'buggy'], [4, 'trike']]]]) {
+  for (const [size, runs] of [[1, [[1, 'buggy'], [2, 'buggy'], [3, 'bus'], [4, 'trike']]], [2, [[1, 'buggy'], [3, 'buggy'], [4, 'trike']]]]) {
     for (const [seed, kind] of runs) {
       const seen = playRun(seed, size, seed, true, kind);
       assert.equal(seen.boss.kind, kind);
@@ -3881,7 +4006,8 @@ test('按鍵設定：轉車頭預設 Q／E、不和其他按鍵衝突；舊的�
   unique(DEFAULT_KEYS.keys);
   const old = { forward: 'KeyI', left: 'KeyJ', reverse: 'KeyK', right: 'KeyL', slots: DEFAULT_KEYS.keys.slots };
   const loaded = configFrom({ keys: { keys: old } }).keys.keys;
-  assert.deepEqual(loaded, { ...old, rotateLeft: 'KeyQ', rotateRight: 'KeyE' });
+  assert.deepEqual(loaded, { ...old, rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR' });
+  assert.equal(configFrom({ keys: { mouse: { slots: ['KeyR'] } } }).keys.mouse.board, 'KeyZ', 'R 已經拿去發射武器');
   // 舊設定已經把 Q、E 拿去做別的事：轉車頭改用沒被用到的鍵，原本的按鍵不動。
   const taken = { forward: 'KeyE', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', slots: ['KeyQ', 'KeyZ', 'KeyX', 'Numpad1', 'Numpad2', 'Numpad3'] };
   const moved = configFrom({ keys: { keys: taken } }).keys.keys;
@@ -3961,22 +4087,6 @@ test('試車場換車：行駛方式不同的車換過去是靜止的；同樣�
   }
 });
 
-test('救起的氣墊車與全方向車是靜止的，行進方向回到車頭', () => {
-  for (const kind of ['hover', 'mcannon']) {
-    const [first] = players4();
-    const battle = new Battle([{ ...first, id: 'p0', car: kind }, { ...first, id: 'p1' }], 1, 'battle', 0, seeded(3), undefined, 'wasteland');
-    battle.started = 0;
-    const [down, mate] = battle.cars.filter(car => car.team === 0);
-    battle.cars = battle.cars.filter(car => car.team === 0 || car === battle.cars.find(entry => entry.team === 1));
-    battle.cars.at(-1).attack = 999;
-    battle.cars.at(-1).role = 'dummy';
-    Object.assign(down, { hp: 0, speed: 900, moveAngle: down.angle + 2 });
-    place(mate, down.x + 40, down.y, 0);
-    for (let step = 0; step < 60 * 3 && down.hp === 0; step++) battle.step();
-    assert.ok(down.hp > 0, kind + ' 沒救起來');
-    assert.deepEqual([down.speed, down.moveAngle], [0, down.angle], kind);
-  }
-});
 
 test('戰鬥中改數值：超過新極速的全方向車先滑行降下來，轉車頭速度立即套用', () => {
   const { battle, own } = alone('mcannon');
@@ -5024,20 +5134,7 @@ test('光束與近戰武器用原作圖；波導砲與中子光束的砲身疊�
   for (const [key, colors] of [['neutron', 1], ['waveMid', 1], ['waveLarge', 1], ['waveT', 6]]) assert.equal(SPRITES[key]?.colors, colors, key);
 });
 
-test('電漿減速：倒下的車救起後、練習場靶車重置後，都不帶著減速', () => {
-  const battle = new Battle(players4().slice(0, 2), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
-  battle.started = 0;
-  const [down, mate] = battle.cars.filter(car => car.team === 0);
-  const [foe] = battle.cars.filter(car => car.team === 1);
-  foe.role = 'dummy';
-  battle.cars = [down, mate, foe];
-  place(down, battle.arena.spawn.x, battle.arena.spawn.y, 0);
-  place(mate, down.x + 40, down.y, 0);
-  Object.assign(down, { hp: 0, slow: 100 });
-  for (let step = 0; step < 60 * 4 && !down.hp; step++) battle.step();
-  assert.ok(down.hp > 0, '沒有救起來');
-  assert.equal(down.slow, 0);
-
+test('電漿減速：練習場靶車重置後不帶著減速', () => {
   const room = duel('plasma', 100);
   room.dummy.hp = 100;
   hold(room.battle, 1);

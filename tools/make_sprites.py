@@ -1,17 +1,19 @@
 """Generate the original-art sprites the game uses: the nine cars (32 directions x 6 colours), the main cannons and
 tank turrets that sit on them, the bullet, the shell, the beams, the melee weapons, the things dropped on the
-field and the explosions.
+field, the explosions and the nine drivers on foot.
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
   python -I tools/make_sprites.py --analysis-tools vatlva_analysis/tools \
       --exe disc-workspace/extracted/files/0VTL.BIN --ply disc-workspace/extracted/files/VATLVA/PLY.BIN \
       --exwpn disc-workspace/extracted/files/VATLVA/EXWPN.BIN \
+      --chr disc-workspace/extracted/files/VATLVA/CHR.BIN \
       --images vatlva_攻略/vatlva_analysis/攻略/images --out game/sprites
 
 --analysis-tools  folder holding vtl_vehicles.py, vtl_cannons.py and vtldec.py (local analysis tools, git-ignored)
 --exe, --ply      the disc's main program and PLY.BIN (in-battle vehicle graphics, report 9.24)
 --exwpn           EXWPN.BIN (main cannons and tank turrets, report 9.25)
+--chr             CHR.BIN (field objects, report 9.23), which also holds the drivers on foot (report 9.17)
 --images          the pictures exported by the guide (2x enlarged, on a flat green background); the background is
                   keyed out and the picture halved back to its real size
 
@@ -26,6 +28,8 @@ Outputs, all in <out> (the one folder to replace when swapping art):
   burn.png      the flames shown on a car that is on fire
   <weapon>Drop.png  the bomb or warhead released by the two upward-fired missiles
   blast<level><air|ground>.png  the largest frame of each explosion; levels 2 and 3 share their animation
+  driver_<car>.png  one sheet per driver, 6 rows (the car's palettes) x 20 columns: 4 walking frames x 4 directions
+                (up, right, down, left), then the 4 directions of the "got hit" pose
   index.mjs     sheet sizes and each direction's drawing offset; the game reads only this
 
 Offsets are in sprite pixels and centre the opaque part of every direction on the origin. The original shifts both its
@@ -102,6 +106,92 @@ def rows_sheet(rows):
     return sheet, cell_w, cell_h
 
 
+# 步行駕駛員的圖（原作物件類型 11）：每台車的動畫表在 0x060730D0（每台 8 bytes：動畫表位址、縮放 ×65536）。
+# 動畫 0 是走路 4 格、動畫 3 是被打中；每一格連續 4 張是上、右、下、左。圖和場上物件共用 CHR.BIN 的精靈表。
+class Drivers:
+    BASE = 0x06010000
+
+    def __init__(self, exe, chr_bin, decode8):
+        self.exe = exe
+        self.pix = decode8(chr_bin, (0x034145EB >> 19) * 2048)[0] + decode8(chr_bin, (0x048862B4 >> 19) * 2048)[0]
+        self.tbl = decode8(chr_bin, (0x04F02DFC >> 19) * 2048)[0]
+        self.shared = {0x270 + i: self.u16(0x0606FFFC + 2 * i) for i in range(144)}
+
+    def u16(self, address):
+        return struct.unpack_from('>H', self.exe, address - self.BASE)[0]
+
+    def u32(self, address):
+        return struct.unpack_from('>I', self.exe, address - self.BASE)[0]
+
+    def frames(self, vehicle_id):
+        """The 20 sprite numbers of one driver (walk 4 x 4 directions, hit 4) and the scale it is drawn at."""
+        entry = 0x060730D0 + 8 * (vehicle_id - 1)
+        table = self.u32(entry)
+
+        def first_frames(animation):
+            address = table + self.u16(table + 2 * animation)
+            found = []
+            while True:
+                sprite, duration = self.u16(address), self.u16(address + 2)
+                found.append(sprite)
+                address += 4
+                if duration & 0x8000:
+                    return found
+
+        walk, hit = first_frames(0), first_frames(3)
+        assert len(walk) == 4, 'walk animation should have 4 frames'
+        return [first + direction for first in [*walk, hit[0]] for direction in range(4)], self.u32(entry + 4) / 0x01000000
+
+    def image(self, sprite, palette):
+        """(image, left, top) of one sprite; parts with a palette number below 8 take the car's palette."""
+        def half(offset):
+            return struct.unpack_from('>H', self.tbl, offset)[0]
+
+        def colour(value):
+            return ((value & 31) * 255 // 31, ((value >> 5) & 31) * 255 // 31, ((value >> 10) & 31) * 255 // 31, 255)
+
+        at = half(2 + 2 * sprite)
+        pieces = []
+        for part in range(half(at) + 1):
+            address, wb, h, x, y = struct.unpack_from('>HBBhh', self.tbl, at + 6 + 8 * part)
+            w, bank = (wb & 0x3F) * 8, x & 15
+            piece = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+            pixels = piece.load()
+            for yy in range(h):
+                for xx in range(w):
+                    byte = self.pix[address * 8 + (yy * w + xx) // 2]
+                    value = byte >> 4 if xx % 2 == 0 else byte & 15
+                    if value:
+                        # y 的 bit 0 是網點（影子），畫成半透明。
+                        pixels[xx, yy] = (0, 0, 0, 110) if y & 1 else colour(
+                            self.shared[0x200 + bank * 16 + value] if bank >= 8 else palette[value])
+            if wb & 0x40:
+                piece = piece.transpose(Image.FLIP_LEFT_RIGHT)
+            if wb & 0x80:
+                piece = piece.transpose(Image.FLIP_TOP_BOTTOM)
+            pieces.append((piece, x >> 4, y >> 2))
+        left, top = min(x for _, x, _ in pieces), min(y for _, _, y in pieces)
+        out = Image.new('RGBA', (max(x + p.width for p, x, _ in pieces) - left, max(y + p.height for p, _, y in pieces) - top))
+        for piece, x, y in pieces:
+            out.alpha_composite(piece, (x - left, y - top))
+        return out, left, top
+
+
+def driver_sheet(drivers, vehicle):
+    """All frames on cells of one size; `origin` is where the original's object position falls inside a cell."""
+    numbers, scale = drivers.frames(vehicle.number)
+    rows = [[drivers.image(number, vehicle.car.palette(color)) for number in numbers] for color in range(6)]
+    left = min(x for row in rows for _, x, _ in row)
+    top = min(y for row in rows for _, _, y in row)
+    cell_w = max(x + image.width for row in rows for image, x, _ in row) - left
+    cell_h = max(y + image.height for row in rows for image, _, y in row) - top
+    sheet = Image.new('RGBA', (cell_w * len(numbers), cell_h * len(rows)), (0, 0, 0, 0))
+    for r, row in enumerate(rows):
+        for c, (image, x, y) in enumerate(row):
+            sheet.alpha_composite(image, (c * cell_w + x - left, r * cell_h + y - top))
+    return sheet, cell_w, cell_h, [-left, -top], scale
+
+
 def sheet_entry(name, cell_w, cell_h, colors, offsets, mount=None):
     return [
         f'  {name}: {{',
@@ -131,6 +221,7 @@ def main():
     parser.add_argument('--exe', required=True)
     parser.add_argument('--ply', required=True)
     parser.add_argument('--exwpn', required=True)
+    parser.add_argument('--chr', required=True)
     parser.add_argument('--images', required=True)
     parser.add_argument('--out', required=True)
     args = parser.parse_args()
@@ -168,6 +259,22 @@ def main():
         entries += sheet_entry(name, cell_w, cell_h, 6, offsets[0], mount)
         print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
 
+    drivers = Drivers(exe, pathlib.Path(args.chr).read_bytes(), decode8)
+    for name, vehicle_id in VEHICLES.items():
+        vehicle = argparse.Namespace(number=vehicle_id, car=Vehicle(exe, ply, vehicle_id))
+        sheet, cell_w, cell_h, origin, scale = driver_sheet(drivers, vehicle)
+        sheet.save(out / f'driver_{name}.png', optimize=True)
+        entries += [
+            f'  driver_{name}: {{',
+            f"    image: new URL('./driver_{name}.png', import.meta.url).href,",
+            f'    cell: {{ width: {cell_w}, height: {cell_h} }},',
+            '    colors: 6,',
+            f'    origin: {json.dumps(origin)},',
+            f'    scale: {scale:g},',
+            '  },',
+        ]
+        print('driver', name, 'sheet', sheet.size, 'cell', (cell_w, cell_h), 'scale', scale)
+
     mbt = Vehicle(exe, ply, VEHICLES['mbt'])
     for name, part in CANNONS.items():
         cannon = Cannon(exe, exwpn, part)
@@ -195,9 +302,10 @@ def main():
 
     lines = [
         '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、',
-        '// 放到場上的東西、爆炸。',
+        '// 放到場上的東西、爆炸、步行駕駛。',
         '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：',
         '// 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。',
+        '// driver_<車> 一排 20 張：走路 4 格 × 4 方向（上、右、下、左），再接被打中的 4 方向；origin 是駕駛位置在一格裡的座標。',
         'export const SPRITES = {',
         *entries,
         '};',

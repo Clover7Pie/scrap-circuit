@@ -1,6 +1,6 @@
 ﻿import { DEFAULT_KEYS, DEFAULT_MESSAGES, LOAD_PROBLEMS, MAX_WEAPON_LEVEL, SLOTS, WEAPONS, clamp, configFrom, defaultTuning, disarms, mountFor, mountProblem, profileFrom, validKey } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
-import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas } from './camera.mjs';
+import { CAMERA_MODES, battleCamera, canvasFit, canvasToWorld, clientToCanvas, controlled } from './camera.mjs';
 import { paintArena, drawGarage } from './paint.mjs';
 import { Session } from './session.mjs';
 import { GuestRoom, HostRoom, roomCode } from './network.mjs';
@@ -102,6 +102,8 @@ const down = new Set();
 const buttons = new Set();
 let pointer = null;
 let pointerPress = 0;
+// 下車／上車鍵按了一下，還沒送出去。
+let boardPress = false;
 let routePointer = null;
 let routeDraft = null;
 let suppressedClick = 0;
@@ -384,7 +386,7 @@ function updateHUD() {
   const keepFocus = focused && tipByFocus ? tipQuery : '';
   if (bars) bars.innerHTML = healthPanel(state, undefined, ui.tuning);
   // 按住 HUD 時不重繪，否則按下與放開落在不同元素上，開關的 click 不會觸發。
-  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots, ui.tuning);
+  if (arms && !(pressing && arms.contains(pressTarget))) arms.innerHTML = battleHUD(state, config.keys[config.mode].slots, ui.tuning, config.keys[config.mode].board);
   if (keepFocus) root.querySelector(keepFocus)?.focus({ preventScroll: true });
   refreshTip();
 }
@@ -508,6 +510,7 @@ function openSettings() {
   down.clear();
   buttons.clear();
   pointerPress = 0;
+  boardPress = false;
   renderSettings();
   hideTip();
   dialog.showModal();
@@ -604,6 +607,7 @@ function actions(button) {
     case 'treasure': return send({ type: 'treasure', id: Number(button.dataset.index) });
     case 'reward': return send({ type: 'reward', key: button.dataset.key });
     case 'repair': return send({ type: 'repair', target: button.dataset.id, steps: Number(button.dataset.steps) });
+    case 'heal': return send({ type: 'heal', target: button.dataset.id });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);
       return render(true);
@@ -819,6 +823,11 @@ window.addEventListener('keydown', event => {
     return;
   }
   const keys = config.keys[config.mode];
+  if (event.code === keys.board && !modified) {
+    if (arenaCanvas()) event.preventDefault();
+    if (!event.repeat) boardPress = true;
+    return;
+  }
   const slot = keys.slots.indexOf(event.code);
   if (slot !== -1 || [keys.forward, keys.left, keys.reverse, keys.right, keys.rotateLeft, keys.rotateRight].includes(event.code)) {
     if (arenaCanvas()) event.preventDefault();
@@ -842,6 +851,7 @@ window.addEventListener('blur', () => {
   down.clear();
   buttons.clear();
   pointerPress = 0;
+  boardPress = false;
   routePointer = null;
   routeDraft = null;
   clearSharedPointer();
@@ -1054,7 +1064,8 @@ function localInput() {
   const keys = config.keys[config.mode];
   const mouse = config.mode === 'mouse';
   const frozen = dialog.open || !quickMenu.hidden || state.paused || waitingLink;
-  const own = state.battle?.cars.find(car => car.id === state.self.id);
+  // 下車了就朝游標走，瞄準點相對於步行中的自己。
+  const own = state.battle && controlled(state.battle, state.self.id);
   const view = mouse && pointer && own ? arenaView() : null;
   const target = view ? canvasToWorld(view, pointer) : null;
   const aim = target ? Math.atan2(target.y - own.y, target.x - own.x) : null;
@@ -1065,9 +1076,10 @@ function localInput() {
     turn: frozen || mouse ? 0 : Number(down.has(keys.right)) - Number(down.has(keys.left)),
     // 鍵盤模式才送（null 表示滑鼠模式）：全方向車據此把移動鍵當成畫面方向。
     rotate: mouse ? null : frozen ? 0 : Number(down.has(keys.rotateRight)) - Number(down.has(keys.rotateLeft)),
-    fire: frozen ? 0 : fire, press: frozen ? 0 : pointerPress,
+    fire: frozen ? 0 : fire, press: frozen ? 0 : pointerPress, board: !frozen && boardPress,
   };
   pointerPress = 0;
+  boardPress = false;
   return input;
 }
 

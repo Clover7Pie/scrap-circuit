@@ -1,5 +1,5 @@
 ﻿import { arenaById } from './arena.mjs';
-import { battleCamera, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
+import { battleCamera, controlled, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
 import { CARS, COLORS, WEAPONS, clamp, deviceOn } from './catalog.mjs';
 import { SPRITES } from './sprites/index.mjs';
 
@@ -149,6 +149,39 @@ function drawDevices(context, car, time) {
   context.restore();
 }
 
+// 步行駕駛的圖一排 20 張：走路 4 格 × 4 方向（上、右、下、左），再接被打中的 4 方向；走路每 8 步換一格。
+const STRIDE_STEPS = 8;
+// 跳車時在螢幕上最高飛多高。
+const EJECT_HEIGHT = 48;
+
+// (x, y) 是駕駛站的位置。跳車時邊飛邊轉，被擊退時離地，倒地時躺平。
+function drawDriver(context, driver, time) {
+  const down = driver.hp <= 0;
+  const flying = driver.air > 0;
+  const lift = flying ? Math.sin(Math.PI * driver.air / driver.airSteps) * EJECT_HEIGHT : driver.thrown ? 10 : 0;
+  context.save();
+  if (lift) circle(context, driver.x, driver.y, driver.radius, '#0005');
+  context.translate(driver.x, driver.y - lift);
+  if (flying) context.rotate(time * 14);
+  else if (down) context.rotate(Math.PI / 2);
+  if (down) context.globalAlpha = .75;
+  const name = `driver_${driver.kind}`;
+  const image = sprite(name);
+  if (!image) {
+    circle(context, 0, 0, driver.radius, driver.color);
+    circle(context, 0, 0, driver.radius, '#171b15', true);
+  } else {
+    const { cell, origin, scale } = SPRITES[name];
+    const direction = (Math.round((driver.angle + Math.PI / 2) / TAU * 4) % 4 + 4) % 4;
+    const hurt = down || flying || driver.thrown;
+    const column = (hurt ? 4 : Math.floor(driver.stride / STRIDE_STEPS) % 4) * 4 + direction;
+    const zoom = OBJECT_ZOOM * scale;
+    context.drawImage(image, column * cell.width, paletteOf(driver.color) * cell.height, cell.width, cell.height,
+      -origin[0] * zoom, -origin[1] * zoom, cell.width * zoom, cell.height * zoom);
+  }
+  context.restore();
+}
+
 // 背景圖在瀏覽器裡第一次用到時才載入；載入完成前先畫純色底。
 function arenaImage(arena) {
   if (!backgrounds.has(arena.id)) {
@@ -171,8 +204,11 @@ function drawBackground(context, arena) {
 
 // 跟車時，畫面外的隊友在畫面邊緣用箭頭標出方向。
 function drawTeammateArrows(context, battle, self, view, canvas) {
-  for (const car of battle.cars) {
-    if (car.team !== 0 || car.id === self || car.hp <= 0) continue;
+  for (const player of battle.cars) {
+    if (player.team !== 0 || player.id === self) continue;
+    // 隊友下車了就指向步行中的他。
+    const car = controlled(battle, player.id);
+    if (car.hp <= 0 && !car.foot) continue;
     const point = worldToCanvas(view, car);
     if (point.x >= 0 && point.x <= canvas.width && point.y >= 0 && point.y <= canvas.height) continue;
     const dx = point.x - canvas.width / 2;
@@ -335,7 +371,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
       circle(context, car.x, car.y, car.radius + 13, '#9ce2ccbb', true);
       circle(context, car.x, car.y, car.radius + 10, '#8ce3cc25');
     }
-    if (car.id === self) {
+    if (car.id === self && controlled(battle, self) === car) {
       context.save();
       context.lineWidth = 1.5;
       context.setLineDash([5, 4]);
@@ -349,13 +385,42 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     context.textAlign = 'center';
     context.font = '600 12px system-ui,sans-serif';
     context.fillStyle = car.color;
-    if (car.name) context.fillText(car.name, car.x, car.y - 40);
-    if (car.team === 0 || car.hp < car.maxHp) {
+    // 沒人的車不寫名字，名字跟著駕駛走。
+    if (car.name && !car.empty) context.fillText(car.name, car.x, car.y - 40);
+    if (car.hp > 0 && (car.team === 0 || car.hp < car.maxHp)) {
       const y = car.y + car.radius + 18;
       rectangle(context, car.x - 18, y, 36, 4, '#101713');
-      rectangle(context, car.x - 18, y, 36 * (car.hp > 0 ? car.hp / car.maxHp : car.revive), 4, car.hp > 0 ? car.color : '#dcf6a3');
+      rectangle(context, car.x - 18, y, 36 * car.hp / car.maxHp, 4, car.color);
     }
-    if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 36);
+  }
+  for (const driver of battle.drivers ?? []) {
+    const down = driver.hp <= 0;
+    if (driver.team === 1) {
+      context.lineWidth = 1.5;
+      circle(context, driver.x, driver.y, driver.radius + 5, '#ff5a46aa', true);
+    } else if (driver.owner === self) {
+      context.save();
+      context.lineWidth = 1.5;
+      context.setLineDash([4, 3]);
+      circle(context, driver.x, driver.y, driver.radius + 7, '#e6f2a8bd', true);
+      context.restore();
+    }
+    if (driver.shield > 0) {
+      context.lineWidth = 2;
+      circle(context, driver.x, driver.y, driver.radius + 10, '#9ce2ccbb', true);
+    }
+    drawDriver(context, driver, battle.time);
+    if (driver.burn && !drawPicture(context, 'burn', driver.x, driver.y, driver.radius * 3)) circle(context, driver.x, driver.y, driver.radius * .7, '#ff7a2f99');
+    context.textAlign = 'center';
+    context.font = '600 12px system-ui,sans-serif';
+    context.fillStyle = driver.color;
+    if (driver.name) context.fillText(driver.name, driver.x, driver.y - 28);
+    if (driver.team === 0 || driver.hp < driver.maxHp) {
+      const y = driver.y + driver.radius + 10;
+      rectangle(context, driver.x - 12, y, 24, 3, '#101713');
+      rectangle(context, driver.x - 12, y, 24 * (down ? driver.revive : driver.hp / driver.maxHp), 3, down ? '#dcf6a3' : driver.color);
+    }
+    if (down) context.fillText('等待救援', driver.x, driver.y + driver.radius + 28);
   }
   for (const shot of battle.shots) drawShot(context, shot);
   for (const item of hazards) if (ABOVE_CARS.includes(item.form)) drawHazard(context, item, battle.time);

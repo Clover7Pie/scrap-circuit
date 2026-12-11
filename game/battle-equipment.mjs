@@ -9,6 +9,12 @@ const PLACED = ['throw', 'smoke', 'napalm', 'flame']; // 放在場上的裝備�
 const DEG = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
+// 點到線段 from–to 的距離。
+const segmentDistance = (point, from, to) => {
+  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const along = clamp(((point.x - from.x) * dx + (point.y - from.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(point.x - from.x - dx * along, point.y - from.y - dy * along);
+};
 
 export class BattleEquipment {
   shots = [];
@@ -299,8 +305,11 @@ export class BattleEquipment {
     const { size, scale } = tuning.cars[car.kind].hit;
     const forward = spec.muzzle ? spec.muzzle * size * scale / 256 / 65536 : 26;
     const side = spec.muzzle ? 0 : (index % 3 - 1) * 8;
-    const x = car.x + Math.cos(angle) * forward - Math.sin(car.angle) * side;
-    const y = car.y + Math.sin(angle) * forward + Math.cos(car.angle) * side;
+    let x = car.x + Math.cos(angle) * forward - Math.sin(car.angle) * side;
+    let y = car.y + Math.sin(angle) * forward + Math.cos(car.angle) * side;
+    // 步行的駕駛可以貼到砲口和車身之間；子彈從他身上開始算，才不會越過他。
+    const near = cars.find(unit => unit.foot && unit.hp > 0 && segmentDistance(unit, car, { x, y }) <= unit.radius);
+    if (near) ({ x, y } = near);
     const { damage, cooldown } = weaponStats(gun, car, tuning);
     gun.cd = Math.round(cooldown);
     if (spec.burst) {

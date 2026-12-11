@@ -430,7 +430,12 @@ const TUNING = {
     batteryStart: 8192, batteryMax: 32768,
     // T 級砲塔：有敵人時每步最多轉 turretTurn 度對準最近的一台，沒有時每步 turretReturn 度轉回車頭。
     turretTurn: 2, turretReturn: 1,
-    reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
+    reviveRadius: 40, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
+    // 步行駕駛：血量（約挨 5 發 30mm 火神砲，沒有裝甲）、走路速度（原作 512 ＝ 每秒 120 點）、碰撞圓半徑、
+    // 離車身多近按得到上車、車爆跳出來後在空中幾步。
+    driverHp: 4480, driverSpeed: 512, driverRadius: 8, boardReach: 12, ejectSteps: 54,
+    // 比走路快的車撞到步行的駕駛扣這麼多（本作補的：撞 4 次倒下）。
+    runOverDamage: 1120,
     wallSlowdown: .83, ramStopDivisor: 32,
     // 被火燒的車每步扣的血量（不看裝甲）。
     burnDamage: 32,
@@ -456,6 +461,8 @@ const TUNING = {
     },
     // 修車一次選 10%、20%…100% 血量的價錢，依序 10 個；一次修越多越便宜。
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
+    // 在大地圖把駕駛治滿的價錢；只缺一部分就按比例收。
+    healPrice: 2000,
   },
 };
 
@@ -664,7 +671,8 @@ export function attackKindOf(attack) {
 // 這台車的 key 這種特殊裝備此刻開著嗎。
 export const deviceOn = (car, key) => car.guns.some(gun => gun?.key === key && gun.active === true);
 // 追蹤武器、自動砲塔與電腦找得到的車：活著、沒開隱形。
-export const targetable = car => car.hp > 0 && !car.removed && !deviceOn(car, 'stealth');
+// 電腦瞄準、自動發射與追蹤彈會挑的目標：沒人的車不挑；敵人跳車的駕駛不算敵車，也不挑（原作追蹤彈只找車）。
+export const targetable = car => car.hp > 0 && !car.removed && !car.empty && !(car.foot && car.team === 1) && !deviceOn(car, 'stealth');
 
 // 做出行為、能開火的武器。
 export const usableWeapon = item => item != null && WEAPONS[item.key]?.ready === true && WEAPONS[item.key].type !== 'special';
@@ -810,13 +818,14 @@ export const SLOTS = ['槽 1', '槽 2', '槽 3', '槽 4', '槽 5', '槽 6'];
 // rotateLeft／rotateRight 只有全方向車在鍵盤模式用（轉車頭）。
 export const DEFAULT_KEYS = {
   keys: {
-    forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', rotateLeft: 'KeyQ', rotateRight: 'KeyE',
+    forward: 'KeyW', left: 'KeyA', reverse: 'KeyS', right: 'KeyD', rotateLeft: 'KeyQ', rotateRight: 'KeyE', board: 'KeyR',
     slots: ['Numpad4', 'Numpad5', 'Numpad6', 'Numpad1', 'Numpad2', 'Numpad3'],
   },
-  mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'] },
+  mouse: { slots: ['KeyQ', 'KeyW', 'KeyE', 'KeyA', 'KeyS', 'KeyD'], board: 'KeyR' },
 };
-const ROTATE_ACTIONS = ['rotateLeft', 'rotateRight'];
-// 舊設定已經用掉 Q／E 時，轉車頭依序改用這些還沒用到的鍵。
+// 後來才加的操作，舊設定裡沒有。
+const ADDED_ACTIONS = ['rotateLeft', 'rotateRight', 'board'];
+// 舊設定已經用掉預設鍵時，依序改用這些還沒用到的鍵。
 const SPARE_KEYS = ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyR', 'KeyT', 'KeyG', 'KeyB', 'KeyY', 'KeyH', 'KeyN'];
 export const DEFAULT_MESSAGES = ['幫我！', 'GO！', '做得好！', '安安'];
 export const DEFAULT_BGM_VOLUME = 0;
@@ -836,16 +845,19 @@ export function configFrom(stored = {}) {
   };
   config.keys.mouse.slots = keyStrings(stored.keys?.mouse?.slots, DEFAULT_KEYS.mouse.slots);
   config.keys.keys.slots = keyStrings(stored.keys?.keys?.slots, DEFAULT_KEYS.keys.slots);
-  for (const action of ['forward', 'left', 'reverse', 'right', ...ROTATE_ACTIONS]) {
+  for (const action of ['forward', 'left', 'reverse', 'right', ...ADDED_ACTIONS]) {
     if (validKey(stored.keys?.keys?.[action])) config.keys.keys[action] = stored.keys.keys[action];
   }
-  // 舊設定沒有轉車頭的鍵：用預設的 Q／E，被別的動作佔用時換一個沒用到的，原本設定的按鍵不動。
-  const bound = config.keys.keys;
-  const missing = ROTATE_ACTIONS.filter(action => !validKey(stored.keys?.keys?.[action]));
-  const used = new Set([...bound.slots, ...Object.entries(bound).filter(([action]) => action !== 'slots' && !missing.includes(action)).map(([, code]) => code)]);
-  for (const action of missing) {
-    bound[action] = [DEFAULT_KEYS.keys[action], ...SPARE_KEYS].find(code => !used.has(code));
-    used.add(bound[action]);
+  if (validKey(stored.keys?.mouse?.board)) config.keys.mouse.board = stored.keys.mouse.board;
+  // 舊設定沒有轉車頭、下車的鍵：用預設鍵，被別的動作佔用時換一個沒用到的，原本設定的按鍵不動。
+  for (const mode of ['keys', 'mouse']) {
+    const bound = config.keys[mode];
+    const missing = ADDED_ACTIONS.filter(action => action in DEFAULT_KEYS[mode] && !validKey(stored.keys?.[mode]?.[action]));
+    const used = new Set([...bound.slots, ...Object.entries(bound).filter(([action]) => action !== 'slots' && !missing.includes(action)).map(([, code]) => code)]);
+    for (const action of missing) {
+      bound[action] = [DEFAULT_KEYS[mode][action], ...SPARE_KEYS].find(code => !used.has(code));
+      used.add(bound[action]);
+    }
   }
   return config;
 }
@@ -871,6 +883,9 @@ function repairPrice(tenths, prices) {
 }
 
 // 這台車可以選的修理：一次修 steps 成血量，缺的不到那麼多就是修滿（full），只收缺的部分。滿血時沒有選項。
+// 把駕駛治滿的價錢：滿血的缺口按比例收，沒受傷是 0。
+export const healCost = (hp, maxHp, price) => Math.ceil(price * Math.max(0, maxHp - hp) / maxHp - 1e-9) || 0;
+
 export function repairOptions(hp, maxHp, prices) {
   const missing = Math.max(0, maxHp - hp) * 10 / maxHp;
   return Array.from({ length: Math.ceil(missing - 1e-9) }, (_, index) => {
