@@ -2,7 +2,7 @@
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
 import { oilSpin } from './battle-hazards.mjs';
 import { CPU_CARS, cpuLevel, driveCpu } from './cpu.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -115,9 +115,9 @@ export class Battle {
     return bossHpMultiplier + bossHpPerExtraPlayer * (this.playerCount - 1);
   }
 
-  // 車的數值 ＝ 數值表中的車種值 ＋ 身上所有裝備的重量（裝甲與電池等級都在預設，不加重量）× 這位玩家的設備與詛咒倍率。
+  // 車的數值 ＝ 數值表中的車種值（套上這位玩家的改造）＋ 身上所有裝備的重量，再乘上設備與詛咒倍率。
   applyCarStats(car) {
-    const profile = this.tuning.cars[car.kind];
+    const profile = car.spec = carSpec(this.tuning, car.kind, car.upgrades);
     const { mods } = car;
     car.weight = profile.weight + car.guns.reduce((total, gun) => total + (gun ? this.tuning.weapons[gun.key].weight : 0), 0);
     car.maxHp = profile.hp * car.hpScale + mods.bonusHp;
@@ -128,9 +128,9 @@ export class Battle {
     car.refSpeed = profile.refSpeed;
   }
 
-  buildCar({ id, name, team, kind, color, x, y, angle, guns, rule, hpScale = 1, mods = {} }) {
+  buildCar({ id, name, team, kind, color, x, y, angle, guns, rule, hpScale = 1, mods = {}, upgrades }) {
     const car = {
-      id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
+      id, name, team, kind, color, rule, hpScale, upgrades: upgrades && { ...upgrades }, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
       input: { ...STOP }, guns, turret: 0, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
       // flash、boost：護盾擋下後的閃光、衝刺火焰還剩幾步。
@@ -157,7 +157,7 @@ export class Battle {
     const car = this.buildCar({
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
       ...this.playerSpot(position, geometry),
-      angle: 0, guns, rule: 'player',
+      angle: 0, guns, rule: 'player', upgrades: player.upgrades,
       mods: { bonusHp, drive: 1 + count('drive') * .20, drag: curses.includes('drag') ? .88 : 1, springs: 1 + count('springs') * .15 },
     });
     Object.assign(car, weaponModifiers(player, this.type === 'boss'), {
@@ -181,6 +181,9 @@ export class Battle {
       if (changed) this.cars.splice(this.cars.indexOf(car), 1);
       this.addPlayer(player);
       const current = this.cars.find(entry => entry.id === player.id);
+      // 改造過的數值直接換上，不用重建車。
+      current.upgrades = player.upgrades && { ...player.upgrades };
+      this.applyCarStats(current);
       if (changed) {
         // 行駛方式一樣才把速度帶過去；不同方式的速度與行進方向意義不同，換過去是停著的。
         const alike = CARS[car.kind].move === CARS[current.kind].move;
@@ -349,7 +352,7 @@ export class Battle {
   // 電池每步充 charge ×（基準速度 − 目前速度）÷ 基準速度，整數運算；到基準速度時不充。
   recharge(car) {
     const share = Math.floor(clamp((car.refSpeed - Math.abs(car.speed)) * 256 / car.refSpeed, 0, 256));
-    car.battery = Math.min(this.tuning.battle.batteryMax, car.battery + Math.floor(this.tuning.cars[car.kind].charge * share / 256));
+    car.battery = Math.min(this.tuning.battle.batteryMax, car.battery + Math.floor(car.spec.charge * share / 256));
   }
 
   // 牽引光束：碰撞圓在吸引點 radius 內的車，往吸引點拉一步（越重拉得越少，不會拉過頭；停頓中拉不動）。
@@ -484,7 +487,7 @@ export class Battle {
 
   // 行駛方式依車種（CARS 的 move）：先各自算出這一步的車頭、速度與行進方向，再一起往前走。
   drive(car, input) {
-    let profile = this.tuning.cars[car.kind];
+    let profile = car.spec;
     const { move } = CARS[car.kind];
     const { maxSpeed } = car;
     const slowed = car.slow > 0;

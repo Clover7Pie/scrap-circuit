@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
-import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
+import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -6428,6 +6428,8 @@ function shopping(size = 1, tuning) {
   return session;
 }
 
+const sumWeight = player => player.slots.reduce((total, item) => total + (item ? defaultTuning().weapons[item.key].weight : 0), 0);
+
 // 商店畫面上的商品鈕：[商品編號, 能不能按]。
 const goodsButtons = (session, id = 'host') => [...campaign(session.view(id), '', uiFor())
   .matchAll(/<button[^>]*data-act="buy" data-index="(\d+)"[^>]*?( disabled)?>/g)].map(match => [Number(match[1]), !match[2]]);
@@ -6595,4 +6597,277 @@ test('神秘人：每人三件裝備選一件放進背包', () => {
   const key = host.options[1];
   session.dispatch('host', { type: 'gift', key });
   assert.deepEqual([host.done, host.bag.map(item => item.key), guest.bag.length], [true, [key], 0]);
+});
+
+// ---- 改造 ----
+
+// 原作各車 1～5 級的數值：[欄位, 由哪些改造項目決定, 五級的值]。由 vehicle_params.csv 轉出來。
+const ORIGINAL_LEVELS = {
+  buggy: [
+    ['armor.front', ['front'], [92, 120, 144, 168, 190]],
+    ['armor.rear', ['rear'], [72, 87, 101, 114, 127]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['suspension'], [31, 33, 36, 38, 39]],
+    ['grip.base', ['tires'], [6, 7, 8, 9, 10]],
+    ['steer.high', [], [38, 38, 38, 38, 38]],
+    ['steer.low', ['suspension'], [57, 61, 64, 69, 73]],
+    ['steer.throttle', ['suspension'], [0.71484375, 0.73046875, 0.75, 0.7734375, 0.79296875]],
+    ['steer.reverse', ['suspension'], [0.58984375, 0.609375, 0.625, 0.640625, 0.66015625]],
+    ['grip.lossSpeed', ['tires'], [416, 464, 512, 560, 608]],
+    ['maxSpeed', ['engine'], [1128, 1164, 1184, 1220, 1256]],
+    ['accel', ['engine'], [37, 31, 23, 21, 19]],
+    ['reverseSpeed', ['engine'], [852, 878, 896, 914, 931]],
+    ['reverseAccel', ['engine'], [90, 81, 72, 64, 59]],
+    ['brake', [], [23, 23, 23, 23, 23]],
+    ['coast', ['engine'], [13, 10, 6, 4, 3]],
+  ],
+  mbt: [
+    ['armor.front', ['front'], [243, 302, 366, 416, 461]],
+    ['armor.rear', ['rear'], [225, 272, 310, 352, 386]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['suspension'], [18, 19, 20, 21, 22]],
+    ['maxSpeed', ['engine'], [752, 770, 788, 806, 824]],
+    ['accel', ['engine'], [72, 64, 56, 48, 40]],
+    ['reverseSpeed', ['engine'], [544, 576, 608, 624, 640]],
+    ['reverseAccel', ['engine'], [137, 122, 107, 92, 77]],
+    ['coast', ['engine'], [44, 40, 36, 32, 28]],
+  ],
+  rally: [
+    ['armor.front', ['front'], [169, 214, 259, 295, 330]],
+    ['armor.rear', ['rear'], [144, 151, 156, 160, 168]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['suspension'], [19, 21, 22, 23, 25]],
+    ['grip.base', ['tires'], [6, 7, 8, 9, 10]],
+    ['steer.high', ['suspension'], [49, 52, 54, 57, 60]],
+    ['steer.low', ['suspension'], [60, 64, 68, 72, 76]],
+    ['steer.throttle', ['suspension'], [0.7421875, 0.76953125, 0.796875, 0.82421875, 0.8515625]],
+    ['steer.reverse', ['suspension'], [0.6875, 0.7109375, 0.734375, 0.7578125, 0.78125]],
+    ['grip.lossSpeed', ['tires'], [832, 872, 912, 952, 992]],
+    ['maxSpeed', ['engine'], [1422, 1435, 1456, 1473, 1492]],
+    ['accel', ['engine'], [29, 25, 21, 19, 17]],
+    ['reverseSpeed', ['engine'], [1108, 1134, 1152, 1170, 1187]],
+    ['reverseAccel', ['engine'], [98, 88, 81, 75, 67]],
+    ['brake', [], [72, 72, 72, 72, 72]],
+    ['coast', ['engine'], [18, 14, 11, 9, 7]],
+  ],
+  mcannon: [
+    ['armor.front', ['front'], [38, 52, 66, 80, 94]],
+    ['armor.rear', ['rear'], [38, 52, 66, 80, 94]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['suspension'], [2, 3, 4, 5, 6]],
+    ['thrust', ['engine', 'tires'], [215, 225, 234, 242, 249]],
+    ['maxSpeed', ['engine'], [976, 984, 992, 1000, 1008]],
+    ['coast', ['engine'], [20, 19, 18, 17, 16]],
+  ],
+  hover: [
+    ['armor.front', ['front'], [18, 33, 48, 63, 78]],
+    ['armor.rear', ['rear'], [8, 14, 18, 24, 31]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['engine'], [2, 3, 4, 5, 6]],
+    ['grip.pull', ['engine'], [6, 4, 3, 3, 2]],
+    ['maxSpeed', ['engine'], [1080, 1092, 1104, 1116, 1128]],
+    ['reverseSpeed', ['engine'], [1080, 1092, 1104, 1116, 1128]],
+    ['accel', ['engine'], [58, 54, 50, 46, 42]],
+    ['reverseAccel', ['engine'], [58, 54, 50, 46, 42]],
+    ['coast', ['engine'], [26, 23, 20, 17, 14]],
+  ],
+  roller: [
+    ['armor.front', ['front'], [249, 330, 404, 488, 550]],
+    ['armor.rear', ['rear'], [168, 209, 256, 298, 340]],
+    ['charge', ['battery'], [16, 20, 24, 28, 32]],
+    ['steer.amount', ['suspension'], [10, 11, 11, 12, 12]],
+    ['grip.base', ['tires'], [5, 6, 7, 8, 9]],
+    ['steer.high', ['suspension'], [66, 71, 76, 81, 86]],
+    ['steer.low', ['suspension'], [73, 79, 85, 91, 97]],
+    ['steer.throttle', ['suspension'], [0.921875, 0.94140625, 0.96484375, 0.98828125, 1.01171875]],
+    ['steer.reverse', ['suspension'], [0.8046875, 0.828125, 0.8515625, 0.875, 0.8984375]],
+    ['grip.lossSpeed', ['tires'], [560, 576, 592, 608, 624]],
+    ['maxSpeed', ['engine'], [1468, 1496, 1536, 1568, 1612]],
+    ['accel', ['engine'], [11, 9, 7, 6, 5]],
+    ['reverseSpeed', ['engine'], [524, 534, 544, 554, 564]],
+    ['reverseAccel', ['engine'], [66, 58, 52, 46, 41]],
+    ['brake', [], [11, 11, 11, 11, 11]],
+    ['coast', ['engine'], [5, 4, 3, 3, 2]],
+  ],
+  tkreis: [
+    ['armor.front', ['front'], [323, 338, 352, 366, 381]],
+    ['armor.rear', ['rear'], [323, 338, 352, 366, 381]],
+    ['charge', ['battery'], [21, 25, 29, 33, 37]],
+    ['steer.amount', ['suspension'], [1, 2, 3, 4, 5]],
+    ['thrust', ['engine', 'tires'], [138, 137, 136, 134, 131]],
+    ['maxSpeed', ['engine'], [1000, 1012, 1024, 1036, 1048]],
+    ['coast', ['engine'], [12, 11, 9, 7, 5]],
+  ],
+  trike: [
+    ['armor.front', ['front'], [192, 216, 240, 264, 288]],
+    ['armor.rear', ['rear'], [384, 408, 432, 456, 480]],
+    ['charge', ['battery'], [21, 25, 29, 33, 37]],
+    ['steer.amount', ['suspension'], [31, 33, 36, 38, 39]],
+    ['grip.base', ['tires'], [6, 7, 8, 9, 10]],
+    ['steer.high', [], [38, 38, 38, 38, 38]],
+    ['steer.low', ['suspension'], [57, 61, 64, 69, 73]],
+    ['steer.throttle', ['suspension'], [0.71484375, 0.73046875, 0.75, 0.7734375, 0.79296875]],
+    ['steer.reverse', ['suspension'], [0.58984375, 0.609375, 0.625, 0.640625, 0.66015625]],
+    ['grip.lossSpeed', ['tires'], [416, 464, 512, 560, 608]],
+    ['maxSpeed', ['engine'], [1128, 1164, 1184, 1220, 1256]],
+    ['accel', ['engine'], [37, 31, 23, 21, 19]],
+    ['reverseSpeed', ['engine'], [852, 878, 896, 914, 931]],
+    ['reverseAccel', ['engine'], [90, 81, 72, 64, 59]],
+    ['brake', [], [23, 23, 23, 23, 23]],
+    ['coast', ['engine'], [13, 10, 6, 4, 3]],
+  ],
+  bus: [
+    ['armor.front', ['front'], [368, 416, 464, 512, 560]],
+    ['armor.rear', ['rear'], [320, 368, 416, 464, 512]],
+    ['charge', ['battery'], [32, 35, 38, 41, 44]],
+    ['steer.amount', ['suspension'], [27, 28, 29, 30, 31]],
+    ['grip.base', ['tires'], [7, 8, 9, 10, 11]],
+    ['steer.high', ['suspension'], [78, 81, 85, 89, 92]],
+    ['steer.low', ['suspension'], [77, 82, 87, 93, 99]],
+    ['steer.throttle', ['suspension'], [0.89453125, 0.91796875, 0.94140625, 0.96484375, 0.98828125]],
+    ['steer.reverse', ['suspension'], [0.8203125, 0.84375, 0.8671875, 0.890625, 0.9140625]],
+    ['grip.lossSpeed', ['tires'], [952, 972, 992, 1012, 1032]],
+    ['maxSpeed', ['engine'], [1040, 1088, 1120, 1152, 1200]],
+    ['accel', ['engine'], [76, 69, 62, 55, 48]],
+    ['reverseSpeed', ['engine'], [796, 816, 832, 848, 864]],
+    ['reverseAccel', ['engine'], [92, 86, 80, 74, 68]],
+    ['brake', [], [148, 148, 148, 148, 148]],
+    ['coast', ['engine'], [21, 20, 18, 17, 16]],
+  ],
+};
+
+const SLOT_IDS = ['front', 'rear', 'engine', 'tires', 'suspension', 'battery'];
+const statOf = (spec, path) => path.split('.').reduce((value, key) => value[key], spec);
+const levelsOf = (drivers, level) => Object.fromEntries(SLOT_IDS.map(id => [id, drivers.includes(id) ? level : 3]));
+
+test('改造：各車各級數值和原作資料一致', () => {
+  const tuning = defaultTuning();
+  for (const [car, rows] of Object.entries(ORIGINAL_LEVELS)) {
+    for (const [path, drivers, values] of rows) {
+      // 原作有、但這台車拿掉的項目（M CANNON、T KREIS 的後裝甲）不比對。
+      if (!drivers.every(id => upgradeSlots(car).some(slot => slot.id === id))) continue;
+      for (let level = 1; level <= 5; level++) {
+        // 沒有任何項目影響的欄位，全部改到 level 也不變。
+        const levels = levelsOf(drivers.length ? drivers : SLOT_IDS, level);
+        assert.equal(statOf(carSpec(tuning, car, levels), path), values[level - 1], `${car} ${path} ${level} 級`);
+      }
+    }
+  }
+});
+
+test('改造：全方向車的推進力是引擎 × 輪胎，25 種組合都和原作一樣', () => {
+  const grids = {
+    mcannon: [[215, 230, 246, 261, 276], [210, 225, 240, 255, 270], [204, 219, 234, 248, 263], [199, 213, 228, 242, 256], [194, 208, 222, 235, 249]],
+    tkreis: [[138, 144, 150, 155, 161], [131, 137, 143, 148, 154], [125, 130, 136, 141, 146], [118, 123, 129, 134, 139], [112, 117, 122, 126, 131]],
+  };
+  for (const [car, grid] of Object.entries(grids)) {
+    grid.forEach((row, engine) => row.forEach((thrust, tires) => {
+      assert.equal(carSpec(defaultTuning(), car, { engine: engine + 1, tires: tires + 1 }).thrust, thrust, `${car} 引擎 ${engine + 1} 輪胎 ${tires + 1}`);
+    }));
+  }
+});
+
+test('改造：裝甲與電池改重量，裝甲越高越重', () => {
+  const tuning = defaultTuning();
+  const weight = (car, levels) => carSpec(tuning, car, levels).weight - tuning.cars[car].weight;
+  const each = (car, slot) => [1, 2, 3, 4, 5].map(level => weight(car, { [slot]: level }));
+  assert.deepEqual(each('buggy', 'front'), [-8, -4, 0, 8, 16]);
+  assert.deepEqual(each('buggy', 'rear'), [-5, -3, 0, 5, 10]);
+  assert.deepEqual(each('mbt', 'rear'), [-10, -5, 0, 5, 10]);
+  for (const car of ALL_CARS) {
+    assert.deepEqual(each(car, 'battery'), [-13, -5, 0, 8, 20], car);
+    for (const { id: slot } of upgradeSlots(car).filter(({ id }) => id === 'front' || id === 'rear')) assert.ok(each(car, slot).every((value, i, all) => !i || value > all[i - 1]), car + ' ' + slot);
+  }
+  assert.equal(weight('buggy', { front: 5, rear: 5, battery: 5 }), 16 + 10 + 20);
+});
+
+test('改造：坦克沒有輪胎，氣墊車沒有懸吊與輪胎，只有前碰撞區的車沒有後裝甲', () => {
+  const slotsOf = car => upgradeSlots(car).map(slot => slot.id);
+  assert.deepEqual(slotsOf('buggy'), SLOT_IDS);
+  assert.deepEqual(slotsOf('mbt'), ['front', 'rear', 'engine', 'suspension', 'battery']);
+  assert.deepEqual(slotsOf('hover'), ['front', 'rear', 'engine', 'battery']);
+  for (const car of ['mcannon', 'tkreis']) assert.deepEqual(slotsOf(car), SLOT_IDS.filter(id => id !== 'rear'), car);
+  const session = new Session({ ...profile, car: 'hover' }, 1, seeded(51));
+  session.start();
+  session.enter(session.route[3][0]);
+  const [player] = session.players;
+  player.money = 99999;
+  for (const slot of ['tires', 'suspension', 'wings', '__proto__', undefined]) session.dispatch('host', { type: 'upgrade', slot, level: 5 });
+  assert.equal(player.money, 99999);
+  const html = campaign(session.view('host'), '', uiFor());
+  assert.deepEqual([...new Set([...html.matchAll(/data-act="upgrade" data-slot="(\w+)"/g)].map(match => match[1]))], slotsOf('hover'));
+});
+
+// 商店畫面上某一項的五顆按鈕：[等級, 文字, 能不能按]。
+const upgradeButtons = (session, slot, id = 'host') => [...campaign(session.view(id), '', uiFor())
+  .matchAll(/<button[^>]*data-act="upgrade" data-slot="(\w+)" data-level="(\d)"[^>]*?( disabled)?><b>\d<\/b><small>([^<]+)</g)]
+  .filter(match => match[1] === slot).map(match => [Number(match[2]), match[4], !match[3]]);
+
+test('改造：照原作價差付錢，降級退錢；錢不夠或等級不對不能改', () => {
+  const session = shopping();
+  const [player] = session.players;
+  const upgrade = (slot, level) => session.dispatch('host', { type: 'upgrade', slot, level });
+  assert.deepEqual(player.upgrades, { front: 3, rear: 3, engine: 3, tires: 3, suspension: 3, battery: 3 });
+  player.money = 1000;
+  assert.deepEqual(upgradeButtons(session, 'front'), [[1, '退 2,500', true], [2, '退 1,000', true], [3, '目前', false], [4, '1,000', true], [5, '5,000', false]]);
+  upgrade('front', 5);
+  for (const level of [0, 6, 3, 4.5, '4', undefined]) upgrade('front', level);
+  assert.deepEqual([player.money, player.upgrades.front], [1000, 3]);
+  upgrade('front', 4);
+  assert.deepEqual([player.money, player.upgrades.front], [0, 4]);
+  upgrade('front', 1);
+  assert.deepEqual([player.money, player.upgrades.front], [3500, 1], '4 級退回 1000，再往下退 2500');
+  for (const slot of ['rear', 'engine', 'tires', 'suspension', 'battery']) upgrade(slot, 1);
+  assert.equal(player.money, 3500 + 2500 + 2000 + 1000 + 2000 + 3000);
+});
+
+test('改造：只能在商店改；跨戰鬥保留，多人各改各的', () => {
+  const session = shopping(2);
+  const [host, guest] = session.players;
+  host.money = 99999;
+  session.dispatch('host', { type: 'upgrade', slot: 'front', level: 5 });
+  session.dispatch('host', { type: 'upgrade', slot: 'engine', level: 5 });
+  assert.deepEqual([guest.upgrades.front, guest.money], [3, 0]);
+  assert.equal(session.view('host').self.upgrades.front, 5);
+  session.dispatch('host', { type: 'leaveShop' });
+  const money = host.money;
+  session.dispatch('host', { type: 'upgrade', slot: 'rear', level: 5 });
+  assert.deepEqual([host.money, host.upgrades.rear], [money, 3], '離開商店就不能改');
+  // 試車場的車立即用改造後的數值。
+  assert.equal(session.mapBattle.cars.find(car => car.id === 'host').armor.front, 190);
+  session.dispatch('guest-1', { type: 'leaveShop' });
+  assert.match(campaign(session.view('host'), '', uiFor()), /改造　前裝甲 5 級・引擎 5 級/);
+
+  for (let round = 0; round < 2; round++) {
+    const battle = fight(session);
+    const [one, two] = battle.cars.filter(car => car.team === 0);
+    const base = defaultTuning().cars.buggy;
+    assert.deepEqual([one.armor.front, one.maxSpeed, two.armor.front, two.maxSpeed], [190, 1256, base.armor.front, base.maxSpeed]);
+    assert.equal(one.weight - two.weight, 16 + sumWeight(host) - sumWeight(guest));
+    for (const car of battle.cars.filter(car => car.team === 1)) assert.equal(car.armor.front, defaultTuning().cars[car.kind].armor.front, '敵車不受影響');
+    winBattle(session);
+  }
+  assert.equal(session.view('host').battle?.cars[0].spec, undefined, '車的整份數值不放進畫面資料');
+  session.dispatch('host', { type: 'exit' });
+  assert.equal(session.players[0].upgrades.front, 3, '回車庫重新開始');
+});
+
+test('改造：電池充電快慢與金手指的調整都算進去', () => {
+  const session = shopping(1, { cars: { buggy: { armor: { front: 200 } } } });
+  const [player] = session.players;
+  player.money = 99999;
+  session.dispatch('host', { type: 'upgrade', slot: 'front', level: 5 });
+  session.dispatch('host', { type: 'upgrade', slot: 'battery', level: 5 });
+  const battle = fight(session);
+  const own = battle.cars.find(car => car.team === 0);
+  assert.equal(own.armor.front, 200 + (190 - 144), '金手指改了車種數值，各級跟著平移');
+  assert.equal(own.spec.charge, 32);
+  const before = own.battery;
+  battle.recharge(own);
+  assert.equal(own.battery - before, 32);
+  session.setTuning({ economy: { upgradePrices: { front: [0, 0, 0, 7, 9] } } });
+  session.enter(session.route[3][0]);
+  const money = player.money;
+  session.dispatch('host', { type: 'upgrade', slot: 'front', level: 4 });
+  assert.equal(player.money, money + 2, '9 換到 7 退 2');
 });

@@ -2,7 +2,7 @@
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
   MAX_WEAPON_LEVEL, SHOP_SIZE, WEAPONS, canAutoFire, canSell, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor,
-  mountProblem, mountsFor, pick, profileFrom, repairOptions, sample, sellPrice, usableWeapon,
+  mountProblem, mountsFor, pick, profileFrom, repairOptions, sample, sellPrice, usableWeapon, defaultUpgrades, upgradeCost, upgradeSlots,
   canCarry,
 } from './catalog.mjs';
 
@@ -108,7 +108,7 @@ export class Session {
       id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: this.tuning.cars[car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
-      slots: [], bag: [], options: [], shop: [], done: false,
+      slots: [], bag: [], options: [], shop: [], done: false, upgrades: defaultUpgrades(),
       intel: false, blessing: null, auto: profile.auto !== false,
     };
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
@@ -211,7 +211,7 @@ export class Session {
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: this.tuning.cars[player.car].hp, money: 0, bonusHp: 0, gear: [], curses: [],
-        bag: [], options: [], shop: [], done: false, intel: false, blessing: null,
+        bag: [], options: [], shop: [], done: false, intel: false, blessing: null, upgrades: defaultUpgrades(),
         giftGroups: null, pendingGift: null,
       });
       this.equipDefaults(player);
@@ -401,6 +401,17 @@ export class Session {
     this.touch();
   }
 
+  // 商店：把一個改造項目換到 level 級，付兩級的差額（降級就退錢）。
+  upgrade(player, slot, level) {
+    if (!upgradeSlots(player.car, this.tuning).some(entry => entry.id === slot)) return;
+    if (!Number.isInteger(level) || level < 1 || level > 5 || level === player.upgrades[slot]) return;
+    const cost = upgradeCost(slot, player.upgrades[slot], level, this.tuning);
+    if (cost > player.money) return;
+    player.money -= cost;
+    player.upgrades = { ...player.upgrades, [slot]: level };
+    this.touch();
+  }
+
   // 把背包或裝備槽裡的裝備賣掉換錢。
   sell(player, id) {
     const slot = player.slots.findIndex(item => item?.id === id);
@@ -584,6 +595,7 @@ export class Session {
         if (validColor(profile.color) && !this.players.some(entry => entry.id !== id && entry.color === profile.color)) player.color = profile.color;
         if (Object.hasOwn(CARS, profile.car) && player.car !== profile.car) {
           player.car = profile.car;
+          player.upgrades = defaultUpgrades();
           this.equipDefaults(player);
         }
         player.hp = this.maxHp(player);
@@ -640,6 +652,7 @@ export class Session {
     if (this.phase === 'shop' && !player.done) {
       if (message.type === 'buy') this.buy(player, message.id);
       if (message.type === 'sell') this.sell(player, message.id);
+      if (message.type === 'upgrade') this.upgrade(player, message.slot, message.level);
       if (message.type === 'leaveShop') this.complete(player);
     }
     if (this.phase === 'traveler' && message.type === 'gift') {

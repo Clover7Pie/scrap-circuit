@@ -76,12 +76,16 @@ const OTHER_FIELDS = {
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
   'economy.normalReward': '普通戰每人拿的錢', 'economy.eliteReward': '菁英戰每人拿的錢', 'economy.treasureMoney': '寶箱每人拿的錢',
   'economy.sellFraction': '裝備賣回拿原價幾成（0.5＝半價）',
+  'economy.upgradePrices.front': '前裝甲 1～5 級價位（換級收差額）', 'economy.upgradePrices.rear': '後裝甲 1～5 級價位',
+  'economy.upgradePrices.engine': '引擎 1～5 級價位', 'economy.upgradePrices.tires': '輪胎 1～5 級價位',
+  'economy.upgradePrices.suspension': '懸吊 1～5 級價位', 'economy.upgradePrices.battery': '電池 1～5 級價位',
   'economy.repairPrices': '一次修 10%～100% 血量的價錢（依序 10 個）',
 };
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車',
+  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
+  front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池',
 };
 const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
@@ -89,6 +93,12 @@ const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
 export function fieldLabel(path) {
   const [section] = path;
   const shared = { cars: CAR_FIELDS, weapons: WEAPON_FIELDS, blasts: BLAST_FIELDS }[section] ?? null;
+  // cars.<車>.upgrades.<項目>.<欄位>：各級數值，名稱沿用車的欄位。
+  if (section === 'cars' && path[2] === 'upgrades') {
+    const field = path.slice(4).join('.');
+    const name = field === 'thrust' ? '推進力係數（引擎×輪胎）' : field === 'weight' ? '加減的重量' : own(CAR_FIELDS, field);
+    return name ? name + '（1～5 級）' : path.at(-1);
+  }
   const label = shared ? own(shared, path.slice(2).join('.')) : own(OTHER_FIELDS, path.join('.'));
   return label ?? path.at(-1);
 }

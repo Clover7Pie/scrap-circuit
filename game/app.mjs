@@ -596,6 +596,7 @@ function actions(button) {
     case 'gift': return send(button.dataset.key ? { type: 'gift', key: button.dataset.key } : { type: 'gift', id: Number(button.dataset.index) });
     case 'buy': return send({ type: 'buy', id: Number(button.dataset.index) });
     case 'leave-shop': return send({ type: 'leaveShop' });
+    case 'upgrade': return send({ type: 'upgrade', slot: button.dataset.slot, level: Number(button.dataset.level) });
     case 'sell':
       ui.selected = null;
       return send({ type: 'sell', id: Number(button.dataset.id) });

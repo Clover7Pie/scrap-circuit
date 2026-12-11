@@ -182,7 +182,17 @@ h3 { font-size: .94rem; }
 .sell-row small { margin-left: .5rem; color: var(--mute); }
 .sell-button { margin-top: .6rem; width: 100%; }
 .shop-leave { margin-top: 1rem; width: 100%; }
-.choice-grid + h3 { margin-top: 1.1rem; }
+.shop-title { margin-top: 1.1rem; }
+.shop-title small { margin-left: .6rem; font-weight: 400; color: var(--mute); }
+.upgrade-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem; padding: .4rem 0; border-bottom: 1px solid #434b3e; font-size: .82rem; }
+.upgrade-row strong { margin-right: .5rem; }
+.upgrade-row small { color: var(--mute); }
+.upgrade-now { display: block; margin-top: .15rem; font-family: var(--mono); }
+.upgrade-options { display: grid; grid-template-columns: repeat(5, 4.1rem); gap: .3rem; }
+.upgrade-option { display: grid; justify-items: center; padding: .25rem 0; }
+.upgrade-option small { font-size: .66rem; }
+.upgrade-option.active { border-color: var(--green); color: var(--green); opacity: 1; }
+@media (max-width: 700px) { .upgrade-row { grid-template-columns: minmax(0, 1fr); } .upgrade-options { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .floor-mark { position: absolute; transform: translateX(-50%); top: 22px; font: .66rem var(--mono); color: #a1a997; }
 .checks { position: absolute; display: flex; top: 101%; font-size: .69rem; gap: .17rem; }
 .node-legend { padding: .47rem .65rem; display: flex; gap: .6rem; flex-wrap: wrap; font-size: .73rem; color: var(--mute); border-top: 1px solid var(--line); }

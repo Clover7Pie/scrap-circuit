@@ -47,6 +47,113 @@ const FIRE = { damage: 0, color: '#ff9a3c' };
 const DEVICE = { size: 0, form: 'hold', cooldown: 25, emptyCooldown: 60 };
 const SPIN = { ...DEVICE, weight: 17, drain: 48, cooldown: 0, emptyCooldown: 0 };
 
+// 各車各改造項目 1～5 級的原作數值（vehicle_params.csv），欄位名稱和車種數值相同；車種數值本身就是等級 3。
+// 裝甲與電池改的重量照原作的重量表（分析報告 9.7），表裡不遞增的兩處（等級 5、主力戰車後裝甲等級 4）沿用前一級的級距補成遞增。
+// 全方向車的推進力是引擎 × 輪胎，這裡放兩邊各自的係數（相乘除以 256 就是原作的值）。
+const BATTERY_WEIGHT = [-13, -5, 0, 8, 20];
+const battery = charge => ({ charge, weight: BATTERY_WEIGHT });
+const CHARGE = [16, 20, 24, 28, 32];
+const CHARGE_HIGH = [21, 25, 29, 33, 37];
+const plate = (side, armor, weight) => ({ armor: { [side]: armor }, weight });
+const WIDE_GRIP = { grip: { base: [6, 7, 8, 9, 10], lossSpeed: [416, 464, 512, 560, 608] } };
+const LIGHT_SUSPENSION = {
+  steer: {
+    amount: [31, 33, 36, 38, 39], low: [57, 61, 64, 69, 73],
+    throttle: [183, 187, 192, 198, 203].map(value => value / 256), reverse: [151, 156, 160, 164, 169].map(value => value / 256),
+  },
+};
+const LIGHT_ENGINE = {
+  maxSpeed: [1128, 1164, 1184, 1220, 1256], accel: [37, 31, 23, 21, 19], reverseSpeed: [852, 878, 896, 914, 931],
+  reverseAccel: [90, 81, 72, 64, 59], coast: [13, 10, 6, 4, 3],
+};
+const UPGRADES = {
+  buggy: {
+    front: plate('front', [92, 120, 144, 168, 190], [-8, -4, 0, 8, 16]), rear: plate('rear', [72, 87, 101, 114, 127], [-5, -3, 0, 5, 10]),
+    engine: LIGHT_ENGINE, tires: WIDE_GRIP, suspension: LIGHT_SUSPENSION, battery: battery(CHARGE),
+  },
+  rally: {
+    front: plate('front', [169, 214, 259, 295, 330], [-10, -5, 0, 13, 26]), rear: plate('rear', [144, 151, 156, 160, 168], [-3, -1, 0, 3, 6]),
+    engine: {
+      maxSpeed: [1422, 1435, 1456, 1473, 1492], accel: [29, 25, 21, 19, 17], reverseSpeed: [1108, 1134, 1152, 1170, 1187],
+      reverseAccel: [98, 88, 81, 75, 67], coast: [18, 14, 11, 9, 7],
+    },
+    tires: { grip: { base: [6, 7, 8, 9, 10], lossSpeed: [832, 872, 912, 952, 992] } },
+    suspension: {
+      steer: {
+        amount: [19, 21, 22, 23, 25], high: [49, 52, 54, 57, 60], low: [60, 64, 68, 72, 76],
+        throttle: [190, 197, 204, 211, 218].map(value => value / 256), reverse: [176, 182, 188, 194, 200].map(value => value / 256),
+      },
+    },
+    battery: battery(CHARGE),
+  },
+  roller: {
+    front: plate('front', [249, 330, 404, 488, 550], [-10, -5, 0, 14, 28]), rear: plate('rear', [168, 209, 256, 298, 340], [-8, -4, 0, 8, 16]),
+    engine: {
+      maxSpeed: [1468, 1496, 1536, 1568, 1612], accel: [11, 9, 7, 6, 5], reverseSpeed: [524, 534, 544, 554, 564],
+      reverseAccel: [66, 58, 52, 46, 41], coast: [5, 4, 3, 3, 2],
+    },
+    tires: { grip: { base: [5, 6, 7, 8, 9], lossSpeed: [560, 576, 592, 608, 624] } },
+    suspension: {
+      steer: {
+        amount: [10, 11, 11, 12, 12], high: [66, 71, 76, 81, 86], low: [73, 79, 85, 91, 97],
+        throttle: [236, 241, 247, 253, 259].map(value => value / 256), reverse: [206, 212, 218, 224, 230].map(value => value / 256),
+      },
+    },
+    battery: battery(CHARGE),
+  },
+  trike: {
+    front: plate('front', [192, 216, 240, 264, 288], [-7, -4, 0, 7, 14]), rear: plate('rear', [384, 408, 432, 456, 480], [-7, -4, 0, 7, 14]),
+    engine: LIGHT_ENGINE, tires: WIDE_GRIP, suspension: LIGHT_SUSPENSION, battery: battery(CHARGE_HIGH),
+  },
+  bus: {
+    front: plate('front', [368, 416, 464, 512, 560], [-10, -5, 0, 10, 20]), rear: plate('rear', [320, 368, 416, 464, 512], [-10, -5, 0, 10, 20]),
+    engine: {
+      maxSpeed: [1040, 1088, 1120, 1152, 1200], accel: [76, 69, 62, 55, 48], reverseSpeed: [796, 816, 832, 848, 864],
+      reverseAccel: [92, 86, 80, 74, 68], coast: [21, 20, 18, 17, 16],
+    },
+    tires: { grip: { base: [7, 8, 9, 10, 11], lossSpeed: [952, 972, 992, 1012, 1032] } },
+    suspension: {
+      steer: {
+        amount: [27, 28, 29, 30, 31], high: [78, 81, 85, 89, 92], low: [77, 82, 87, 93, 99],
+        throttle: [229, 235, 241, 247, 253].map(value => value / 256), reverse: [210, 216, 222, 228, 234].map(value => value / 256),
+      },
+    },
+    battery: battery([32, 35, 38, 41, 44]),
+  },
+  // 履帶車沒有輪胎項目，氣墊車沒有懸吊與輪胎。M CANNON 與 T KREIS 只有前面的碰撞區，後裝甲用不到，沒有後裝甲項目。
+  mbt: {
+    front: plate('front', [243, 302, 366, 416, 461], [-10, -5, 0, 11, 22]), rear: plate('rear', [225, 272, 310, 352, 386], [-10, -5, 0, 5, 10]),
+    engine: {
+      maxSpeed: [752, 770, 788, 806, 824], accel: [72, 64, 56, 48, 40], reverseSpeed: [544, 576, 608, 624, 640],
+      reverseAccel: [137, 122, 107, 92, 77], coast: [44, 40, 36, 32, 28],
+    },
+    suspension: { steer: { amount: [18, 19, 20, 21, 22] } },
+    battery: battery(CHARGE),
+  },
+  hover: {
+    front: plate('front', [18, 33, 48, 63, 78], [-5, -3, 0, 5, 10]), rear: plate('rear', [8, 14, 18, 24, 31], [-2, -1, 0, 2, 4]),
+    engine: {
+      steer: { amount: [2, 3, 4, 5, 6] }, grip: { pull: [6, 4, 3, 3, 2] }, maxSpeed: [1080, 1092, 1104, 1116, 1128],
+      reverseSpeed: [1080, 1092, 1104, 1116, 1128], accel: [58, 54, 50, 46, 42], reverseAccel: [58, 54, 50, 46, 42], coast: [26, 23, 20, 17, 14],
+    },
+    battery: battery(CHARGE),
+  },
+  mcannon: {
+    front: plate('front', [38, 52, 66, 80, 94], [-5, -3, 0, 6, 12]),
+    engine: { thrust: [82, 80, 78, 76, 74], maxSpeed: [976, 984, 992, 1000, 1008], coast: [20, 19, 18, 17, 16] },
+    tires: { thrust: [672, 720, 768, 816, 864] },
+    suspension: { steer: { amount: [2, 3, 4, 5, 6] } },
+    battery: battery(CHARGE),
+  },
+  tkreis: {
+    front: plate('front', [323, 338, 352, 366, 381], [-5, -3, 0, 6, 12]),
+    engine: { thrust: [107, 102, 97, 92, 87], maxSpeed: [1000, 1012, 1024, 1036, 1048], coast: [12, 11, 9, 7, 5] },
+    tires: { thrust: [331, 345, 359, 373, 387] },
+    suspension: { steer: { amount: [1, 2, 3, 4, 5] } },
+    battery: battery(CHARGE_HIGH),
+  },
+};
+
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
 // 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
@@ -342,10 +449,17 @@ const TUNING = {
     normalReward: 3000, eliteReward: 6000, treasureMoney: 3000,
     // 裝備賣回拿原價的幾成。
     sellFraction: .5,
+    // 改造各級相對等級 3 的價位（原作的價差表，攻略標為推論）：換級付兩級的差額，降級就退錢。
+    upgradePrices: {
+      front: [-2500, -1000, 0, 1000, 5000], rear: [-2500, -1000, 0, 1000, 5000], engine: [-2000, -1000, 0, 1500, 3000],
+      tires: [-1000, -500, 0, 500, 1000], suspension: [-2000, -1000, 0, 1000, 2000], battery: [-3000, -1500, 0, 2000, 4000],
+    },
     // 修車一次選 10%、20%…100% 血量的價錢，依序 10 個；一次修越多越便宜。
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
   },
 };
+
+for (const [car, table] of Object.entries(UPGRADES)) TUNING.cars[car].upgrades = structuredClone(table);
 
 export const defaultTuning = () => structuredClone(TUNING);
 
@@ -640,6 +754,48 @@ export const GIFTS = [
 
 // 舊成長系統的神秘人援助（GIFTS 的索引）。停用時神秘人改成直接給三件裝備選一，用不到這份清單。
 export const GIFT_POOL = LEGACY_GROWTH ? GIFTS.map((_, index) => index) : [];
+
+// 改造的六個項目，range 是等級 1 到 5 的意思。
+export const UPGRADE_SLOTS = [
+  { id: 'front', name: '前裝甲', range: '弱 ⟷ 強' }, { id: 'rear', name: '後裝甲', range: '弱 ⟷ 強' },
+  { id: 'engine', name: '引擎', range: '扭力型 ⟷ 高馬力型' }, { id: 'tires', name: '輪胎', range: '低抓地 ⟷ 高抓地' },
+  { id: 'suspension', name: '懸吊', range: '量產型 ⟷ 手工' }, { id: 'battery', name: '電池', range: '充電慢 ⟷ 充電快' },
+];
+export const defaultUpgrades = () => Object.fromEntries(UPGRADE_SLOTS.map(({ id }) => [id, 3]));
+// 這台車能改的項目。
+export const upgradeSlots = (car, tuning = TUNING) => UPGRADE_SLOTS.filter(({ id }) => tuning.cars[car].upgrades?.[id]);
+// 從 from 級換到 to 級要付的錢；負數是退錢。
+export const upgradeCost = (slot, from, to, tuning = TUNING) => {
+  const prices = tuning.economy.upgradePrices[slot];
+  return (prices?.[to - 1] ?? 0) - (prices?.[from - 1] ?? 0);
+};
+
+// 這台車改造後的車種數值（都是等級 3 時就是數值表裡那一份）。改造表裡是原作各級的值，只取它和等級 3 的差加上去，
+// 金手指改了車種數值時各級跟著平移。推進力（thrust）例外：改造表是引擎與輪胎的係數，照原作相乘後除以 256 取整，
+// 再依這個值和等級 3 的比例縮放車種數值。
+export function carSpec(tuning, car, levels) {
+  const base = tuning.cars[car];
+  const changed = upgradeSlots(car, tuning).filter(({ id }) => (levels?.[id] ?? 3) !== 3);
+  if (!changed.length) return base;
+  const spec = structuredClone(base);
+  const apply = (target, table, level) => {
+    for (const [key, value] of Object.entries(table)) {
+      if (!Array.isArray(value)) apply(target?.[key], value, level);
+      else if (key !== 'thrust' && Number.isFinite(value[level - 1]) && Number.isFinite(value[2]) && Number.isFinite(target?.[key])) {
+        target[key] += value[level - 1] - value[2];
+      }
+    }
+  };
+  for (const { id } of changed) apply(spec, base.upgrades[id], levels[id]);
+  const factors = upgradeSlots(car, tuning).filter(({ id }) => base.upgrades[id].thrust).map(({ id }) => [base.upgrades[id].thrust, levels?.[id] ?? 3]);
+  if (factors.length) {
+    const product = at => Math.floor(factors.reduce((total, [table, level]) => total * table[at(level)], 1) / 256 ** (factors.length - 1));
+    const now = product(level => level - 1);
+    const was = product(() => 2);
+    if (Number.isFinite(now) && was > 0) spec.thrust = Math.floor(base.thrust * now / was);
+  }
+  return spec;
+}
 
 export const SHOP_SIZE = 8;
 export const SHOP_FLOORS = [4, 7, 10, 13];

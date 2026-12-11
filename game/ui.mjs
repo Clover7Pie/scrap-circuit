@@ -1,7 +1,7 @@
 ﻿import {
   BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
   MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, canCarry, canSell, defaultTuning, loadTotals, repairOptions, sellPrice,
-  usableWeapon, weaponModifiers, weaponStats,
+  usableWeapon, weaponModifiers, weaponStats, carSpec, upgradeCost, upgradeSlots,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
 import { CAMERA_LABELS, CAMERA_MODES, canvasFit, canvasToClient, worldToCanvas } from './camera.mjs';
@@ -162,6 +162,7 @@ function runSide(state, room, { config, selected }, tuning) {
   const picked = slot >= 0 ? p.slots[slot] : p.bag.find(item => item.id === selected);
   const equipped = panel('裝備區', `<div class="panel-body">
     ${slotButtons(p, config.keys[config.mode].slots, state.phase, selected, tuning)}
+    ${upgradeSummary(p, tuning)}
     ${allowed ? '<p class="hint">先選裝備再選裝備槽，也可以拖放。選起來的裝備可以賣掉。</p>' : ''}
     ${allowed && slot >= 0 ? btn('unequip', '收進背包', 'ghost', `data-index="${slot}"${disabled(last)}`) : ''}
     </div>`);
@@ -173,6 +174,12 @@ function runSide(state, room, { config, selected }, tuning) {
 
 const money = value => `${value.toLocaleString('zh-TW')} 元`;
 
+// 改過的項目列在裝備區下面（都是等級 3 時不顯示）。
+function upgradeSummary(p, tuning) {
+  const changed = upgradeSlots(p.car, tuning).filter(({ id }) => p.upgrades[id] !== 3);
+  return changed.length ? `<p class="hint upgrade-summary">改造　${changed.map(({ id, name }) => `${name} ${p.upgrades[id]} 級`).join('・')}</p>` : '';
+}
+
 // 一件裝備的賣出鈕；不能賣的寫明原因。
 function sellRow(state, item, tuning) {
   const p = state.self;
@@ -183,7 +190,50 @@ function sellRow(state, item, tuning) {
     (blocked ? '<p class="hint">這是身上最後一把能開火的武器。</p>' : '');
 }
 
-// 商店：自己的 8 件商品，加上可以賣掉的裝備。
+// 改造表裡的欄位在畫面上的名字。
+const STAT_NAMES = {
+  'armor.front': '前裝甲', 'armor.rear': '後裝甲', weight: '重量', charge: '充電', maxSpeed: '極速', reverseSpeed: '倒車極速',
+  accel: '加速', reverseAccel: '倒車加速', coast: '滑行減速', thrust: '推進力', 'steer.amount': '轉向量', 'steer.high': '高速轉向',
+  'steer.low': '低速轉向', 'steer.throttle': '踩油門時抓地', 'steer.reverse': '倒車時抓地', 'grip.base': '抓地力',
+  'grip.lossSpeed': '打滑速度', 'grip.pull': '追車頭的力',
+};
+// 每一列平常顯示哪幾個數字（那台車沒有的略過）。
+const ROW_STATS = {
+  front: ['armor.front'], rear: ['armor.rear'], engine: ['maxSpeed', 'accel', 'thrust'], tires: ['grip.base', 'grip.lossSpeed', 'thrust'],
+  suspension: ['steer.amount'], battery: ['charge'],
+};
+const statAt = (spec, path) => path.split('.').reduce((value, key) => value?.[key], spec);
+const leafPaths = (table, prefix = '') => Object.entries(table).flatMap(([key, value]) =>
+  Array.isArray(value) ? [prefix + key] : leafPaths(value, prefix + key + '.'));
+const trim = value => Math.round(value * 100) / 100;
+
+// 商店的改造：六個項目各 1～5 級，按鈕上寫換過去要付（或退回）多少，游標停上去看數值怎麼變。
+function upgradeRows(state, tuning) {
+  const p = state.self;
+  const now = carSpec(tuning, p.car, p.upgrades);
+  const weight = now.weight + p.slots.reduce((total, item) => total + (item ? tuning.weapons[item.key].weight : 0), 0);
+  const rows = upgradeSlots(p.car, tuning).map(({ id, name, range }) => {
+    const level = p.upgrades[id];
+    const paths = leafPaths(tuning.cars[p.car].upgrades[id]);
+    // 全方向車的引擎和輪胎列各只列自己會改到的欄位。
+    const shown = ROW_STATS[id].filter(path => paths.includes(path))
+      .map(path => `${path.startsWith('armor.') ? '裝甲' : STAT_NAMES[path]} ${trim(statAt(now, path))}`).join('・');
+    const buttons = [1, 2, 3, 4, 5].map(target => {
+      const cost = upgradeCost(id, level, target, tuning);
+      const after = carSpec(tuning, p.car, { ...p.upgrades, [id]: target });
+      const changes = paths.filter(path => statAt(after, path) !== statAt(now, path))
+        .map(path => `${STAT_NAMES[path] ?? path} ${trim(statAt(now, path))}→${trim(statAt(after, path))}`).join('、');
+      const price = target === level ? '目前' : cost > 0 ? cost.toLocaleString('zh-TW') : cost < 0 ? '退 ' + (-cost).toLocaleString('zh-TW') : '免費';
+      return btn('upgrade', `<b>${target}</b><small>${price}</small>`, 'upgrade-option' + (target === level ? ' active' : ''),
+        `data-slot="${id}" data-level="${target}" aria-label="${name}改成 ${target} 級，${price}" title="${changes}"${disabled(target === level || cost > p.money || state.paused)}`);
+    }).join('');
+    return `<div class="upgrade-row"><div><strong>${name}</strong><small>${range}</small><small class="upgrade-now">${shown}</small></div>
+      <div class="upgrade-options">${buttons}</div></div>`;
+  }).join('');
+  return `<h3 class="shop-title">改造<small>車重 ${trim(weight)}　裝甲和電池越高越重</small></h3>${rows}`;
+}
+
+// 商店：自己的 8 件商品、改造，加上可以賣掉的裝備。
 function shopContent(state, tuning) {
   const p = state.self;
   const goods = p.shop.map(({ id, key, sold }) => {
@@ -197,7 +247,8 @@ function shopContent(state, tuning) {
     .map(([item, where]) => `<div class="sell-row"><span>${WEAPONS[item.key].name}<small>${where}</small></span>
       ${btn('sell', '賣 ' + money(sellPrice(item.key, tuning)), 'ghost', `data-id="${item.id}"${disabled(state.paused || !canSell(p.slots, item))}`)}</div>`).join('');
   return `<p>你有 ${money(p.money)}。買到的裝備放進背包，離開商店後在路線圖裝上。</p><div class="choice-grid">${goods}</div>
-    <h3>賣掉裝備</h3>${sellable || '<p class="hint">沒有可以賣的裝備（開局裝備不能賣）。</p>'}
+    ${upgradeRows(state, tuning)}
+    <h3 class="shop-title">賣掉裝備</h3>${sellable || '<p class="hint">沒有可以賣的裝備（開局裝備不能賣）。</p>'}
     ${btn('leave-shop', '離開商店　→', 'primary shop-leave', disabled(state.paused))}`;
 }
 
