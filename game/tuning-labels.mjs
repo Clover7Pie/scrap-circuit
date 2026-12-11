@@ -42,6 +42,14 @@ const WEAPON_FIELDS = {
   rings: '後續爆炸三圈的距離', ringGap: '後續爆炸間隔（步）', carries: '空中放出的子彈（chute／bird）', climb: '升到頂要幾步', apex: '最高高度',
   dropSpeed: '放出子彈的初速', decel: '每步減少的彈速', fall: '每步下降高度', fallRandom: '下降高度的亂數上限', scatter: '散開步數',
   orbit: '繞圈每步幾度', diveGap: '俯衝間隔（步）', diveReach: '俯衝鎖定距離',
+  place: '放到場上後的行為', launch: '出手位置離車身中心的距離', drag: '飛行中每步速度倍率', blastScale: '爆炸半徑倍率', limit: '每格場上最多幾個',
+  fuse: '幾步後爆炸', burn: '燃燒步數', burnTime: '地上的火持續步數', radius: '火團半徑', tip: '火舌第二段再往前多遠',
+  interval: '每幾步留一團火', patches: '一共幾團火', patchLife: '每團火持續步數',
+  creep: '地雷移動速度（每秒距離）', wait: '落地後幾步開始走', turnSteps: '每幾步換方向', sight: '追敵距離', capacity: '吸收多少傷害後引爆',
+  settle: '落地幾步後成為油漬', spin: '打滑持續步數', rate: '打方向時每步多轉幾度', rateStep: '打滑角度每步減少', rateMin: '打滑角度下限',
+  free: '沒打方向時每步亂晃幾度', cloud: '煙幕最大半徑', grow: '長到最大要幾步', fade: '消散步數',
+  hole: '落地後展開黑洞（true）', hold: '黑洞維持步數', shrink: '黑洞縮掉要幾步', pullCap: '吸車力量上限', suction: '子彈與地雷每步被吸多遠',
+  hitRadius: '黑洞攻擊半徑', holeDamage: '黑洞攻擊力', holeStop: '黑洞命中停頓（步）', holeKnockSteps: '黑洞擊退持續（步）', holeKnockForce: '黑洞擊退力',
 };
 
 // blasts.<等級>.<這裡的鍵>
@@ -54,6 +62,7 @@ const BLAST_NAMES = { small: { name: '0 級爆炸' }, medium: { name: '1 級爆�
 // 其他欄位用完整路徑。
 const OTHER_FIELDS = {
   'enemy.color': '敵車顏色', 'enemy.fireAngle': '開火角度（度）', 'enemy.turretFireAngle': '戰車砲塔開火角度（度）', 'enemy.chargeDistance': '對準時超過這距離就衝過去',
+  'battle.burnDamage': '燃燒每步扣血', 'battle.dropRange': '自動放置的距離', 'battle.dropAngle': '自動放置的角度（左右各幾度）',
   'battle.turretTurn': '戰車砲塔每步轉幾度', 'battle.turretReturn': '沒有敵人時砲塔每步轉回幾度',
   'enemy.keepDistance': '超過這距離就靠近', 'enemy.fireRange': '最遠開火距離', 'enemy.firstShot': '開場首次開火延遲（秒）',
   'enemy.turnSlowAngle': '要轉超過幾度時放慢', 'enemy.turnSlowThrottle': '大角度轉向時的油門',

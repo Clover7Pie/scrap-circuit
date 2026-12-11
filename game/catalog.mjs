@@ -32,6 +32,15 @@ const CLUSTER = { ...HOMING, form: 'cluster', split: 38, childSpeed: 248, turn: 
 // form 'rocket' 升 climb 步到 apex 高，放出 carries 指定的 4 顆子彈（chute 降落傘炸彈、bird 神鳥的子彈頭）。
 const ROCKET = { ...WARHEAD, form: 'rocket', climb: 31, apex: 98 };
 
+// 放置型：form 'throw' 從車身中心前（後）launch 點的地方拋出，起始高度 height、往上初速 rise、重力 gravity（每步），
+// 水平速度每步乘 drag；落地後停住。place 是落地後的行為。blast 是爆炸等級、blastScale 是半徑倍率、
+// blastSteps 蓋掉爆炸的有效步數。limit 是同一槽在場上最多幾個。
+const THROWN = { form: 'throw', damage: 0, speed: 142.5, drag: 248 / 256, gravity: .75, height: 24, launch: 46, shotRadius: 8.9, color: '#d8dde0' };
+// 地雷類：碰到車或被打到就爆。
+const LANDMINE = { ...THROWN, rise: 5.5, shotRadius: 5.7, cooldown: 70, blast: 'medium', blastScale: 1.5, blastSteps: 24, limit: 3 };
+// 火焰：burn 是燃燒步數（每步扣 battle.burnDamage、不看裝甲，重複被燒只重設時間）。
+const FIRE = { damage: 0, color: '#ff9a3c' };
+
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
 // 車與武器的數字直接用原作的單位：一次更新（本作一個固定步長，1/60 秒）、速度值 ÷ 256 ＝ 每步移動的像素、1 單位 ＝ 1 像素。
@@ -160,14 +169,34 @@ const TUNING = {
       size: 1, weight: 8, damage: 896, cooldown: 20, burst: 3, burstInterval: 4, ammo: 150, speed: 720, flight: 180, range: 240, shotRadius: 2,
       color: '#ffd9a0', mode: 'auto', hitStop: 1, invuln: 0, knockSteps: 3, knockForce: 160,
     },
-    bomb1lb: { size: 1, weight: 5, ammo: 30 },
-    flameBomb: { size: 1, weight: 8, ammo: 20 },
-    timeBomb: { size: 1, weight: 4, ammo: 15 },
-    mine: { size: 1, weight: 5, ammo: 20 },
-    moveMine: { size: 1, weight: 5, ammo: 15 },
-    reactionBomb: { size: 1, weight: 12, ammo: 1 },
-    oil: { size: 1, weight: 4, ammo: 40 },
-    smoke: { size: 1, weight: 3, ammo: 30 },
+    // 1 磅炸彈：落地會彈跳，飛行中碰到車扣直擊傷害（每台一次）後繼續飛，fuse 步後爆炸。
+    bomb1lb: {
+      size: 1, weight: 5, ammo: 30, ...THROWN, place: 'bomb1lb', damage: 256, hitStop: 1, invuln: 0, knockSteps: 4, knockForce: 160,
+      speed: 135, rise: 4.5, shotRadius: 8.5, cooldown: 30, fuse: 35, blast: 'medium', blastScale: 1.75,
+    },
+    // 火焰炸彈：落點燒起一團半徑 radius 的火，持續 burnTime 步。
+    flameBomb: {
+      size: 1, weight: 8, ammo: 20, ...THROWN, ...FIRE, place: 'firebomb', speed: 108.75, drag: 1, rise: 3.5625, gravity: .25, height: 10,
+      cooldown: 30, burnTime: 72, radius: 20, burn: 240, hitStop: 6, invuln: 20, knockSteps: 8, knockForce: 848,
+    },
+    // 定時炸彈：落地 fuse 步後爆炸，被打中或被火燒到提早爆；車撞到沒事。
+    timeBomb: { size: 1, weight: 4, ammo: 15, ...THROWN, place: 'timed', rise: 5.375, cooldown: 60, fuse: 300, blast: 'medium', blastScale: 2 },
+    mine: { size: 1, weight: 5, ammo: 20, ...LANDMINE, place: 'mine' },
+    // 移動地雷：落地 wait 步後，每 turnSteps 步換個隨機方向以 creep 的速度走；丟出後 life 步自爆。
+    moveMine: { size: 1, weight: 5, ammo: 15, ...LANDMINE, place: 'moveMine', creep: 150, wait: 60, turnSteps: 144, life: 720 },
+    // 反應彈：落地後一直吸收打到它的傷害，累積到 capacity 時像戈爾貢那樣連續爆炸。
+    reactionBomb: {
+      size: 1, weight: 12, ammo: 1, ...THROWN, place: 'reaction', speed: 120, rise: 4.125, cooldown: 90, capacity: 37376,
+      delay: 20, bigRadius: 92.6, ringRadius: 57.9, rings: [100, 150, 200], ringGap: 4,
+    },
+    // 機油：落地 settle 步後成為油漬；壓到的車打滑 spin 步，打方向時每步多轉 rate 度（每步減 rateStep 到 rateMin），
+    // 沒打方向時左右亂晃 free 度。爆炸與火焰會把油漬燒掉。
+    oil: {
+      size: 1, weight: 4, ammo: 40, ...THROWN, place: 'oil', speed: 67.5, drag: 1, rise: 4.5625, gravity: .25, height: 10, shotRadius: 15.4,
+      cooldown: 30, limit: 3, settle: 12, spin: 190, rate: 21, rateStep: 2, rateMin: 9, free: 6, color: '#c9a36a',
+    },
+    // 煙幕：停在放出的地方，grow 步長到半徑 cloud，飛彈與高爆彈進到裡面就爆炸；life 步後花 fade 步散掉。
+    smoke: { size: 1, weight: 3, ammo: 30, form: 'smoke', damage: 0, cooldown: 120, launch: 46, shotRadius: 17.5, cloud: 34, grow: 14, life: 240, fade: 21, color: '#c8c8c8' },
     laserSpear: { size: 1, weight: 1, ...MELEE, damage: 640, drain: 35, cooldown: 8, reach: 84, shotRadius: 9, hitStop: 5, invuln: 4, knockSteps: 10, knockForce: 992 },
     buzzsaw: { size: 1, weight: 8, ...MELEE, damage: 976, drain: 40, cooldown: 6, reach: 72, shotRadius: 7, gap: 45, color: '#d8dde0', hitStop: 6, invuln: 4, knockSteps: 10, knockForce: 1040 },
     // 雷射機槍：按住四發一組（組內隔 burstInterval、組間隔 cooldown）；新按下時可以提早 tapAhead 步，所以連點比按住快。
@@ -175,8 +204,16 @@ const TUNING = {
     // 三向雷射：正前與左右各偏 spread 度。
     triLaser: { size: 1, weight: 3, ...LASER, cooldown: 30, cost: 512, pellets: 3, spread: 20 },
     particleGun: { size: 1, weight: 3, ...BEAM, pierce: true, damage: 1792, cooldown: 18, cost: 512, speed: 705, range: 450, shotRadius: 5, color: '#ffb347', hitStop: 3, knockSteps: 4, knockForce: 160 },
-    fireGun: { size: 1, weight: 6, ammo: 20 },
-    napalm: { size: 2, weight: 9, ammo: 30 },
+    // 火焰槍：每發耗 1 彈，在車身前 reach 到 reach＋tip 點噴 life 步的火舌，跟著車轉；按住噴完接著噴下一發。
+    fireGun: {
+      size: 1, weight: 6, ammo: 20, form: 'flame', ...FIRE, cooldown: 0, mode: 'auto', limit: 1, life: 66, reach: 72, tip: 37, shotRadius: 16,
+      burn: 150, hitStop: 4, invuln: 14, knockSteps: 12, knockForce: 1008,
+    },
+    // 汽油彈砲：火頭往前飛，每 interval 步在地上留一團火（持續 patchLife 步），共 patches 團。
+    napalm: {
+      size: 2, weight: 9, ammo: 30, form: 'napalm', ...FIRE, cooldown: 80, launch: 70, speed: 187.5, interval: 8, patches: 6, patchLife: 24,
+      radius: 12.5, shotRadius: 12.5, burn: 180, hitStop: 5, invuln: 18, knockSteps: 7, knockForce: 256,
+    },
     // 霰彈：一次射 pellets 顆（正前與左右各 spread 度），每顆耗 1 彈。
     shotgun: {
       size: 2, weight: 8, damage: 896, cooldown: 25, pellets: 3, spread: 12, ammo: 150, speed: 675, flight: 130, range: 186, shotRadius: 2,
@@ -185,8 +222,10 @@ const TUNING = {
     firebird: { size: 2, weight: 10, ammo: 16, ...FIREBIRD },
     // 手動導引：form 'guided' 不找目標，跟著發射者的車頭轉，每步最多轉 turn 度。
     seagull: { size: 2, weight: 9, ammo: 12, ...WARHEAD, form: 'guided', speed: 150, accel: 5.625, topSpeed: 303.75, life: 100, turn: 4, cooldown: 100, blast: 'small' },
-    remoteBomb: { size: 2, weight: 4, ammo: 15 },
-    homingMine: { size: 2, weight: 5, ammo: 10 },
+    // 遙控炸彈：一次只能有一顆在場上，再按一次引爆。電腦車的或主人倒下的，有敵車進到爆炸範圍就爆。
+    remoteBomb: { size: 2, weight: 4, ammo: 15, ...THROWN, place: 'remote', rise: 5.375, cooldown: 60, blast: 'large', blastScale: 400 / 256, limit: 1 },
+    // 追蹤地雷：落地後敵車進到 sight 點內就以 creep 的速度爬過去。
+    homingMine: { size: 2, weight: 5, ammo: 10, ...LANDMINE, place: 'homingMine', creep: 75, sight: 130, life: 720 },
     waveSmall: { size: 2, weight: 8, ...WAVE, damage: 6912, cooldown: 60, cost: 16384, speed: 503, range: 387, shotRadius: 12, knockSteps: 13, knockForce: 992 },
     // 電漿火球：每步速度乘 decay 直到 minSpeed，存在 life 步；打中的車減速 slowSteps ＋ 0～slowRandom 步、極速乘 slowFactor。
     // single：自己上一發還在場上就打不出下一發。
@@ -209,7 +248,14 @@ const TUNING = {
     ap105: { size: 2, weight: 10, ...AP_MEDIUM, damage: 2816, cooldown: 40, ammo: 20, speed: 1200, flight: 293, range: 293, muzzle: 11520 },
     he105: { size: 2, weight: 13, ...HE, cooldown: 60, ammo: 15, speed: 1020, flight: 242, range: 242, muzzle: 11520, blast: 'medium' },
     clusterB: { size: 2, weight: 26, ammo: 8, ...CLUSTER, speed: 282.65625, childLife: 50, cone: 95, blast: 'medium', muzzle: 11520 },
-    blackhole: { size: 2, weight: 14, ammo: 2 },
+    // 黑洞彈：拋出的彈著地或打中車後展開黑洞：grow 步長到最大、維持 hold 步、shrink 步縮掉。
+    // 吸引半徑 pullRadius、攻擊半徑 hitRadius（都隨大小縮放）；車每步被吸 pullForce × 距離係數 ÷ 重量（上限 pullCap，
+    // 單位 1/256 點），子彈、炸彈與地雷每步被吸 suction 點。
+    blackhole: {
+      size: 2, weight: 14, ammo: 2, ...WARHEAD, form: 'lob', hole: true, speed: 135, accel: 32.34375, topSpeed: 255, life: 90, height: 10,
+      rise: 4.5, gravity: .195, cooldown: 90, muzzle: 11520, grow: 64, hold: 480, shrink: 40, pullRadius: 420, pullForce: 1008, pullCap: 2496,
+      suction: 9.75, hitRadius: 39, holeDamage: 304, holeStop: 4, holeKnockSteps: 7, holeKnockForce: 832, color: '#c79bff',
+    },
     waveMid: { size: 2, weight: 10, ...WAVE, damage: 8448, cooldown: 90, cost: 24576, speed: 503, flight: 580, range: 647, shotRadius: 21, muzzle: 11520, knockSteps: 16, knockForce: 1088 },
     ap125: { size: 3, weight: 17, ...AP_LARGE, damage: 3584, cooldown: 50, ammo: 30, speed: 1200, flight: 295, range: 295, muzzle: 13056 },
     he125: { size: 3, weight: 20, ...HE, cooldown: 70, ammo: 20, speed: 1020, flight: 243, range: 243, muzzle: 12032, blast: 'large' },
@@ -271,6 +317,10 @@ const TUNING = {
     turretTurn: 2, turretReturn: 1,
     reviveRadius: 74, reviveSeconds: 2.5, reviveHpFraction: .25, reviveShield: 2,
     wallSlowdown: .83, ramStopDivisor: 32,
+    // 被火燒的車每步扣的血量（不看裝甲）。
+    burnDamage: 32,
+    // 自動發射的放置型：敵人在掛載方向左右 dropAngle 度內、dropRange 點內才放（本作補的）。
+    dropRange: 180, dropAngle: 45,
     // 單人一場的敵車數：從 1 台起，樓層每到 enemyCountFloors 的一個門檻多 1 台；菁英戰再加 enemyCountElite；每多一位玩家加 enemyCountPerExtraPlayer。
     enemyCountFloors: [5, 10], enemyCountElite: 1, enemyCountPerExtraPlayer: 1,
     // BOSS 血量 ＝ 車種血量 ×（bossHpMultiplier ＋ 每多一位玩家 bossHpPerExtraPlayer）。
@@ -331,26 +381,26 @@ const WEAPON_INFO = {
   pilebunker: { name: '打樁槍', type: 'small', ready: true, desc: '近身戰用打擊武器：按住每隔一小段時間刺一下，擊退最強，每下耗 1 發。' },
   vulcan: { name: '30mm 火神砲', type: 'small', ready: true, desc: '標準的機槍，連射快。先直飛約 180 點再落下，約 240 點消失；打到車的哪一面就扣那一面的裝甲。' },
   chaingun: { name: '20mm 鏈砲', type: 'small', ready: true, desc: '三連發機砲：按住時三發一組射出，每發耗 1 彈。先直飛約 180 點再落下，約 240 點消失。' },
-  bomb1lb: { name: '1 磅炸彈', type: 'small', desc: '以拋物線射出的炸彈' },
-  flameBomb: { name: '火焰炸彈', type: 'small', desc: '命中後會燃燒的炸彈' },
-  timeBomb: { name: '定時炸彈', type: 'small', desc: '小型自動定時炸彈' },
-  mine: { name: '地雷', type: 'small', desc: '碰到就爆炸的地雷' },
-  moveMine: { name: '移動地雷', type: 'small', desc: '會隨機移動的地雷' },
-  reactionBomb: { name: '反應彈', type: 'small', desc: '吸收攻擊後大爆炸的炸彈' },
-  oil: { name: '機油', type: 'small', desc: '化學合成機油，壓到會打滑' },
-  smoke: { name: '煙幕彈發射器', type: 'small', desc: '煙幕彈，會讓部分攻擊爆炸' },
+  bomb1lb: { name: '1 磅炸彈', type: 'small', ready: true, desc: '拋出會彈跳的小炸彈：飛行中碰到車扣一點血，時間到爆炸，自己也傷得到。' },
+  flameBomb: { name: '火焰炸彈', type: 'small', ready: true, desc: '拋出火焰炸彈，落點燒起一團火；被燒到的車會持續扣血。' },
+  timeBomb: { name: '定時炸彈', type: 'small', ready: true, desc: '放下約 5 秒後爆炸的炸彈，被打中或被火燒到會提早爆。' },
+  mine: { name: '地雷', type: 'small', ready: true, desc: '放下地雷，任何車（含自己）碰到就爆炸；每一格場上最多 3 顆。' },
+  moveMine: { name: '移動地雷', type: 'small', ready: true, desc: '會自己到處亂走的地雷，12 秒後自爆。' },
+  reactionBomb: { name: '反應彈', type: 'small', ready: true, desc: '放下後吸收打到它的攻擊，吸飽了就引發超大範圍的連續爆炸。', scarce: true },
+  oil: { name: '機油', type: 'small', ready: true, desc: '潑出機油，壓到的車會打滑；氣墊車不受影響。' },
+  smoke: { name: '煙幕彈發射器', type: 'small', ready: true, desc: '放出一團煙幕，飛彈與高爆彈進到裡面就爆炸。' },
   laserSpear: { name: '雷射矛', type: 'small', ready: true, battery: true, desc: '小型雷射劍：按住才伸出，射程內的車都打得到。' },
   buzzsaw: { name: '電鋸', type: 'small', ready: true, battery: true, desc: '近身戰用電動圓鋸：按住時左右各伸出一片，側邊的車也鋸得到。' },
   laserVulcan: { name: '雷射機槍', type: 'small', ready: true, battery: true, desc: '中距離連射雷射槍：按住四發一組，連點比按住快。' },
   triLaser: { name: '三向雷射', type: 'small', ready: true, battery: true, desc: '按一下向正前與左右各偏 20 度射出三道雷射。' },
   particleGun: { name: '粒子光束槍', type: 'small', ready: true, battery: true, desc: '中口徑光束槍，貫穿車身：進去、出來各打一次。' },
-  fireGun: { name: '火焰槍', type: 'small', desc: '火焰噴射器' },
-  napalm: { name: '汽油彈砲', type: 'small', desc: '中距離火焰彈' },
+  fireGun: { name: '火焰槍', type: 'small', ready: true, desc: '貼著車身噴出火舌，被燒到的車持續扣血，火不看裝甲。' },
+  napalm: { name: '汽油彈砲', type: 'small', ready: true, desc: '往前鋪出一排火焰，被燒到的車持續扣血。' },
   shotgun: { name: '50mm 霰彈槍', type: 'small', ready: true, desc: '按一下射出三顆（正前與左右各偏 12 度）、耗 3 彈。先直飛約 130 點再落下，約 186 點消失。' },
   firebird: { name: '火鳥飛彈', type: 'small', ready: true, desc: '小型自動追蹤飛彈：追著車頭左右 100 度內最近的敵車，命中扣三次傷害。' },
   seagull: { name: '海鷗飛彈', type: 'small', ready: true, desc: '低速手動導引飛彈：發射後跟著自己的車頭轉，轉車就能引導它。' },
-  remoteBomb: { name: '1kg 遙控炸彈', type: 'small', desc: '小型、可以隨時引爆的炸彈' },
-  homingMine: { name: '追蹤地雷', type: 'small', desc: '會鎖定最近敵車的地雷' },
+  remoteBomb: { name: '1kg 遙控炸彈', type: 'small', ready: true, desc: '放下炸彈，再按一次就引爆。' },
+  homingMine: { name: '追蹤地雷', type: 'small', ready: true, desc: '敵車靠近時會爬過去的地雷，12 秒後自爆。' },
   waveSmall: { name: '小型波導砲', type: 'small', ready: true, battery: true, desc: '威力強大的貫穿光球，要半條以上的電。' },
   plasma: { name: '電漿火球', type: 'small', ready: true, battery: true, desc: '慢慢飄的火球，打中的車會減速；前一顆消失才能再打。' },
   tractor: { name: '牽引光束', type: 'small', ready: true, battery: true, desc: '按住時把車頭前方附近的車吸過來，不造成傷害。' },
@@ -365,7 +415,7 @@ const WEAPON_INFO = {
   ap105: { name: '105mm 穿甲彈', type: 'main', ready: true, desc: '超高速穿甲彈，威力比 88mm 大。按一下射一發，射程約 293 點。' },
   he105: { name: '105mm 高爆彈', type: 'main', ready: true, desc: '打中、撞牆或飛到約 242 點時爆炸，直接打中時爆風扣兩次；自己也傷得到。' },
   clusterB: { name: '多彈頭彈 B', type: 'main', ready: true, desc: '分裂成 3 發追蹤飛彈，爆炸比多彈頭彈 A 大。' },
-  blackhole: { name: '黑洞彈', type: 'main', desc: '爆炸後產生超重力場的炸彈' },
+  blackhole: { name: '黑洞彈', type: 'main', ready: true, desc: '拋出黑洞彈，展開 8 秒的超重力場，把車和彈體吸進去；越輕吸得越快。' },
   waveMid: { name: '中型波導砲', type: 'main', ready: true, battery: true, desc: '貫穿光球，射程長，要四分之三的電。' },
   ap125: { name: '125mm 穿甲彈', type: 'main', ready: true, desc: '威力最大的穿甲彈。按一下射一發，射程約 295 點。' },
   he125: { name: '125mm 高爆彈', type: 'main', ready: true, desc: '大範圍爆炸，打中、撞牆或飛到約 243 點時引爆；自己也傷得到。' },

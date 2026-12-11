@@ -214,6 +214,60 @@ function drawReach(context, key, { x, y, angle, length, color }, upright = true)
   context.restore();
 }
 
+// 原作圖以 (x, y) 為中心畫成 width 寬（沒給就用原本的大小）；圖還沒載到時回傳 false。
+function drawPicture(context, name, x, y, width, angle = 0) {
+  const image = sprite(name);
+  if (!image) return false;
+  const zoom = width ? width / SPRITES[name].width : OBJECT_ZOOM;
+  context.save();
+  context.translate(x, y);
+  context.rotate(angle);
+  context.drawImage(image, -SPRITES[name].width * zoom / 2, -SPRITES[name].height * zoom / 2, SPRITES[name].width * zoom, SPRITES[name].height * zoom);
+  context.restore();
+  return true;
+}
+
+// 煙幕與火舌蓋在車上面，其他放置物在車下面。
+const ABOVE_CARS = ['smoke', 'flame'];
+
+function drawHazard(context, item, time) {
+  const { x, y, form, radius, key, color } = item;
+  context.save();
+  if (form === 'hole') {
+    // 黑洞沒有原作圖：中心一團黑，外面幾圈往內收的環表示吸力範圍。
+    context.lineWidth = 2;
+    for (let ring = 0; ring < 4; ring++) {
+      const share = 1 - (time * .8 + ring / 4) % 1;
+      circle(context, x, y, radius * share, color + '55', true);
+    }
+    circle(context, x, y, radius * .1, '#1b0b2dcc');
+    circle(context, x, y, radius * .05, '#000');
+  } else if (form === 'smoke') {
+    context.globalAlpha = .7;
+    if (!drawPicture(context, 'smokeShot', x, y, radius * 2.2)) circle(context, x, y, radius, color);
+  } else if (form === 'flame') {
+    // 火舌從車頭外伸到打得到的最遠處。
+    const start = 28;
+    drawReach(context, key, {
+      x: x + Math.cos(item.angle) * start, y: y + Math.sin(item.angle) * start, angle: item.angle,
+      length: item.reach + item.tip + item.size - start, color,
+    });
+  } else if (form === 'fire') {
+    if (!drawPicture(context, 'napalmShot', x, y, radius * (2.4 + .3 * Math.sin(time * 30 + item.id)))) circle(context, x, y, radius, color);
+  } else if (form === 'oil' && !item.flying) {
+    circle(context, x, y, item.size, '#14100acc');
+    circle(context, x - item.size * .25, y - item.size * .25, item.size * .3, '#8d7a5a66');
+  } else {
+    // 在空中的畫高一點，地面上的影子才是它實際的位置。
+    const lift = item.height / 2;
+    if (lift > 0) circle(context, x, y, 4, '#0006');
+    // 反應彈越吸越大。
+    const width = form === 'reaction' && radius ? SPRITES.reactionBombShot.width * OBJECT_ZOOM * radius / item.size : 0;
+    if (!drawPicture(context, `${key}Shot`, x, y - lift, width)) circle(context, x, y - lift, item.size, color);
+  }
+  context.restore();
+}
+
 // 打中車的爆炸和在地面、牆上的爆炸用不同的圖；圖還沒載到時畫爆炸範圍的圓。
 function drawBlast(context, effect) {
   const name = `blast${BLAST_ART[effect.level]}${effect.air ? 'air' : 'ground'}`;
@@ -235,6 +289,8 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
   drawBackground(context, arenaById(battle.arena));
   // 畫在車的下面，看起來是從車身伸出去的。
   for (const beam of battle.beams ?? []) drawReach(context, beam.kind, beam);
+  const hazards = battle.hazards ?? [];
+  for (const item of hazards) if (!ABOVE_CARS.includes(item.form)) drawHazard(context, item, battle.time);
   for (const car of battle.cars) {
     if (car.team === 1 && car.hp > 0) {
       context.lineWidth = 2;
@@ -253,6 +309,8 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
       context.restore();
     }
     drawVehicle(context, car, 1, tuning);
+    // 燃燒中的車頭尾冒火。
+    if (car.burn && car.hp > 0 && !drawPicture(context, 'burn', car.x, car.y, car.radius * 3)) circle(context, car.x, car.y, car.radius * .7, '#ff7a2f99');
     context.textAlign = 'center';
     context.font = '600 12px system-ui,sans-serif';
     context.fillStyle = car.color;
@@ -265,6 +323,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     if (car.hp === 0 && battle.type !== 'test') context.fillText('等待救援', car.x, car.y + car.radius + 36);
   }
   for (const shot of battle.shots) drawShot(context, shot);
+  for (const item of hazards) if (ABOVE_CARS.includes(item.form)) drawHazard(context, item, battle.time);
   for (const effect of battle.effects) {
     context.save();
     context.globalAlpha = clamp(effect.life * 4, 0, 1);

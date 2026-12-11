@@ -624,14 +624,14 @@ test('自動開火開關：裝備格與戰鬥 HUD 的每把武器都有開關並
   assert.equal(autoToggle(map, player.slots[1].id), 'true');
   assert.equal(autoToggle(map, front.id), 'true');
   assert.equal(autoToggle(map, back.id), 'false');
-  assert.equal(map.match(/data-act="auto-fire"/g).length, 4);
+  assert.equal(map.match(/data-act="auto-fire"/g).length, 6);
 
   fight(session);
   const hud = battleHUD(session.view('host'), ui.config.keys.keys.slots);
   assert.equal(autoToggle(hud, player.slots[1].id), 'true');
   assert.equal(autoToggle(hud, front.id), 'true');
   assert.equal(autoToggle(hud, back.id), 'false');
-  assert.equal(hud.match(/data-act="auto-fire"/g).length, 4);
+  assert.equal(hud.match(/data-act="auto-fire"/g).length, 6);
   assert.match(hud, /30mm 火神砲<[\s\S]*?<small>∞/);
   assert.match(hud, /30mm 火神砲<[\s\S]*?<small>100/);
 });
@@ -670,8 +670,8 @@ test('大廳的裝備格有自動開火開關，並反映目前的偏好', () =>
   session.dispatch('host', { type: 'profile', profile: { ...profile, auto: false } });
   const html = lobby(session.view('host'), '', ui);
   assert.equal(autoToggle(html, id), 'false');
-  // 越野車能用的是火神砲、多彈頭彈 B 與電鋸。
-  assert.equal(html.match(/data-act="auto-fire"/g).length, 3);
+  // 越野車除了護盾以外都能用。
+  assert.equal(html.match(/data-act="auto-fire"/g).length, 5);
   assert.doesNotMatch(html.match(/<button[^>]*data-act="auto-fire"[^>]*>/)[0], /disabled/);
 });
 
@@ -1753,7 +1753,7 @@ test('名稱與圖像：越野車、30mm 火神砲、原作圖像，沒有圖時
   assert.equal(paletteOf(defaultTuning().enemy.color), 4);
   // 圖示與繪製：沒有圖像載入（Node 測試環境）時退回簡單方塊，不丟錯。
   assert.match(icon('vulcan'), /<img class="bag-icon bag-sprite" src="[^"]*vulcan\.png"/);
-  assert.match(icon('mine', WEAPONS.mine.name), /<span class="bag-icon bag-text"/);
+  assert.match(icon('shield', WEAPONS.shield.name), /<span class="bag-icon bag-text"/);
   const calls = [];
   const context = new Proxy({}, { get: (_, name) => (...args) => { calls.push(name); }, set: () => true });
   assert.doesNotThrow(() => drawVehicle(context, { x: 10, y: 10, angle: 1, color: '#ff716b', radius: 15, hp: 5, maxHp: 10 }));
@@ -4105,7 +4105,7 @@ test('預設裝備：9 台車的原作配置開局就有能用的武器，不用
   });
 });
 
-test('還沒做出行為的裝備：按鍵與自動開火都不會發射，也沒有自動開火開關', () => {
+test('還沒做出行為的裝備（目前只剩特殊裝備）：按鍵與自動開火都不會發射，也沒有自動開火開關', () => {
   const { battle, own, spawn } = lab(undefined, 9, 'buggy', true);
   battle.cars = [own];
   place(own, spawn.x, spawn.y, 0);
@@ -4116,7 +4116,7 @@ test('還沒做出行為的裝備：按鍵與自動開火都不會發射，也�
   const session = mapSession();
   const slots = session.players[0].slots;
   assert.equal(canAutoFire(slots[1]), true);
-  assert.deepEqual(slots.map(item => canAutoFire(item)), [false, true, true, false, true, false]);
+  assert.deepEqual(slots.map(item => canAutoFire(item)), [false, true, true, true, true, true]);
   const html = campaign(session.view('host'), '', uiFor());
   assert.equal(autoToggle(html, slots[0].id), undefined);
   assert.equal(autoToggle(html, slots[1].id), 'true');
@@ -4205,7 +4205,7 @@ test('裝備畫面：大廳與路線圖看得出每件的掛載方式，不能�
     const cells = html.split('class="slot-cell').slice(1, 7);
     assert.equal(cells.length, 6);
     assert.deepEqual(cells.map(cell => cell.match(/class="mount-tag[^"]*"[^>]*>([^<]+)</)?.[1]), ['特殊', '朝前', '主砲', '朝後', '朝前', '朝後']);
-    assert.deepEqual(cells.map(cell => cell.includes('不可用')), [true, false, false, true, false, true]);
+    assert.deepEqual(cells.map(cell => cell.includes('slot-note">不可用')), [true, false, false, false, false, false]);
     assert.deepEqual(cells.map(cell => /data-act="mount"/.test(cell)), [false, true, false, true, true, true]);
     assert.match(html, /朝前 2\/2/);
     assert.match(html, /朝後 2\/2/);
@@ -4245,8 +4245,7 @@ test('換裝不能讓身上一件能用的武器都不剩：不可用的裝備�
   const [player] = session.players;
   const [shield, vulcan] = player.slots;
   session.dispatch('host', { type: 'unequip', slot: 0 });
-  session.dispatch('host', { type: 'unequip', slot: 4 }); // 拿掉電鋸和多彈頭彈 B，只剩火神砲能用
-  session.dispatch('host', { type: 'unequip', slot: 2 });
+  for (const slot of [2, 3, 4, 5]) session.dispatch('host', { type: 'unequip', slot }); // 只剩火神砲能用
   session.dispatch('host', { type: 'equip', id: shield.id, slot: 1 });
   assert.equal(player.slots[1], vulcan);
   assert.ok(player.bag.includes(shield));
@@ -4699,7 +4698,7 @@ test('圖示：機槍與霰彈用子彈圖，主砲用砲彈圖', async () => {
   const { icon } = await import('../game/icons.mjs');
   for (const key of ['vulcan', 'chaingun', 'shotgun']) assert.match(icon(key), /src="[^"]*\/vulcan\.png"/, key);
   for (const key of CANNON_KEYS) assert.match(icon(key), /src="[^"]*\/shell\.png"/, key);
-  assert.match(icon('mine', WEAPONS.mine.name), /bag-text/);
+  assert.match(icon('shield', WEAPONS.shield.name), /bag-text/);
 });
 
 test('砲口伸在車身外面：車身和砲口之間隔著牆就打在牆上，不能跳過牆', () => {
@@ -5404,3 +5403,393 @@ test('追蹤飛彈與多彈頭用原作圖；空中放出的子彈有自己的�
   });
 });
 
+
+// ── 放置型、黑洞與火焰 ──
+
+const onField = (battle, key) => battle.view().hazards.filter(item => !key || item.key === key);
+const press2 = { ...idle, press: 1 << 1 };
+// 從第 1 槽放出一件，靶車在很遠的地方；等 settle 步讓它落地。
+function dropped(key, { settle = 60, ...options } = {}) {
+  const room = duel(key, 900, options);
+  once(room.battle);
+  run(room.battle, settle);
+  return room;
+}
+
+const blasts = battle => battle.effects.filter(effect => effect.kind === 'blast');
+const withGun = (own, slot, key, mount = 'front') => { own.guns[slot] = { id: 900 + slot, key, level: 1, mount, ammo: 40, cd: 0, auto: false }; };
+const tap = (battle, slot) => { battle.setInput('host', { ...idle, press: 1 << slot }); battle.step(); };
+const sum = log => log.reduce((total, amount) => total + amount, 0);
+// 把靶車停在放置物上，回傳每一次扣血。
+function standOn(battle, car, item, steps = 80) {
+  place(car, item.x, item.y, Math.PI);
+  return damageLog(battle, car, steps);
+}
+
+test('地雷：停在車前約 80 點一直等著，任何車（含自己）碰到就爆、扣三次', () => {
+  const { battle, dummy, spawn } = dropped('mine', { settle: 1800 });
+  const [mine] = onField(battle, 'mine');
+  assert.ok(mine.x - spawn.x > 65 && mine.x - spawn.x < 95, `停在 ${mine.x - spawn.x}`);
+  const log = standOn(battle, dummy, mine);
+  assert.deepEqual(log, Array(3).fill(1600 - dummy.armor.rear));
+  assert.equal(onField(battle).length, 0);
+  const mineAgain = dropped('mine');
+  const [second] = onField(mineAgain.battle);
+  place(mineAgain.own, second.x, second.y, 0);
+  run(mineAgain.battle, 40);
+  assert.ok(lostOf(mineAgain.own) > 0, '自己也會被炸');
+});
+
+test('地雷：每一格場上最多 3 顆；子彈打得掉，火燒不爆（定時炸彈會）', () => {
+  const room = duel('mine', 900);
+  for (let i = 0; i < 5; i++) { tap(room.battle, 1); run(room.battle, 80); }
+  assert.equal(onField(room.battle, 'mine').length, 3);
+  assert.equal(room.own.guns[1].ammo, WEAPONS.mine.ammo - 3);
+  const [first] = onField(room.battle);
+  probe(room.battle, room.dummy, first);
+  run(room.battle, 3);
+  assert.ok(onField(room.battle).length < 3);
+
+  for (const [key, left] of [['mine', 1], ['timeBomb', 0]]) {
+    const { battle, own } = dropped(key);
+    withGun(own, 2, 'fireGun');
+    tap(battle, 2);
+    run(battle, 20);
+    assert.equal(onField(battle, key).length, left, key);
+  }
+});
+
+test('定時炸彈：落地約 5 秒後爆炸扣一次；車壓著沒事，被打中提早爆', () => {
+  const timed = dropped('timeBomb');
+  const [bomb] = onField(timed.battle);
+  assert.deepEqual(standOn(timed.battle, timed.dummy, bomb, 200), []);
+  assert.equal(onField(timed.battle).length, 1);
+  run(timed.battle, 40);
+  assert.equal(onField(timed.battle).length, 1);
+  assert.deepEqual(damageLog(timed.battle, timed.dummy, 40), [1600 - timed.dummy.armor.rear]);
+  assert.equal(onField(timed.battle).length, 0);
+
+  const hit = dropped('timeBomb');
+  probe(hit.battle, hit.dummy, onField(hit.battle)[0]);
+  run(hit.battle, 3);
+  assert.equal(onField(hit.battle).length, 0);
+  assert.equal(blasts(hit.battle).length, 1);
+});
+
+test('遙控炸彈：一直留著、場上只有一顆，再按一次引爆扣兩次', () => {
+  const { battle, own, dummy } = dropped('remoteBomb', { settle: 1800 });
+  assert.equal(battle.view().cars.find(car => car.id === 'host').guns[1].followUp, 'detonate');
+  const [bomb] = onField(battle);
+  assert.deepEqual(standOn(battle, dummy, bomb, 30), [], '車壓著不會爆');
+  assert.equal(own.guns[1].ammo, WEAPONS.remoteBomb.ammo - 1);
+  battle.setInput('host', press2);
+  assert.deepEqual(damageLog(battle, dummy, 60), Array(2).fill(2080 - dummy.armor.rear));
+  assert.equal(onField(battle).length, 0);
+  assert.equal(own.guns[1].ammo, WEAPONS.remoteBomb.ammo - 1, '引爆那一下不會順便再放一顆');
+});
+
+test('遙控炸彈：主人離場或是電腦車時，敵車進到爆炸範圍就自己爆', () => {
+  for (const leave of [(battle) => battle.remove('host'), (battle, own) => { Object.assign(own, { team: 1, role: 'dummy' }); }]) {
+    const { battle, own, dummy } = dropped('remoteBomb');
+    const [bomb] = onField(battle);
+    leave(battle, own, dummy);
+    run(battle, 60);
+    assert.equal(onField(battle).length, 1, '沒有敵車在旁邊');
+    place(dummy, bomb.x + 40, bomb.y, Math.PI);
+    run(battle, 3);
+    assert.equal(onField(battle).length, 0);
+  }
+});
+
+test('移動地雷：落地 1 秒後隨機亂走，約 12 秒自爆', () => {
+  const { battle } = dropped('moveMine', { settle: 40 });
+  const [start] = onField(battle);
+  run(battle, 30);
+  assert.deepEqual([onField(battle)[0].x, onField(battle)[0].y], [start.x, start.y]);
+  run(battle, 60);
+  const [moved] = onField(battle);
+  assert.ok(Math.hypot(moved.x - start.x, moved.y - start.y) > 30);
+  run(battle, 570);
+  assert.equal(onField(battle).length, 1);
+  run(battle, 40);
+  assert.equal(onField(battle).length, 0);
+});
+
+test('追蹤地雷：敵車進到 130 點內才爬過去，爬到就爆；沒人理它約 12 秒自爆', () => {
+  const { battle, dummy } = dropped('homingMine');
+  const [start] = onField(battle);
+  place(dummy, start.x + 220, start.y, Math.PI);
+  run(battle, 60);
+  assert.equal(onField(battle)[0].x, start.x, '太遠不動');
+  place(dummy, start.x + 120, start.y, Math.PI);
+  run(battle, 30);
+  assert.ok(onField(battle)[0].x > start.x + 20);
+  const log = damageLog(battle, dummy, 200);
+  assert.equal(log.length, 3);
+  assert.equal(onField(battle).length, 0);
+
+  const idleRoom = dropped('homingMine', { settle: 700 });
+  assert.equal(onField(idleRoom.battle).length, 1);
+  run(idleRoom.battle, 30);
+  assert.equal(onField(idleRoom.battle).length, 0);
+});
+
+test('1 磅炸彈：飛行中碰到車扣一次直擊，之後照樣到時間爆炸', () => {
+  const { battle, dummy } = duel('bomb1lb', 80);
+  once(battle);
+  const log = damageLog(battle, dummy, 28);
+  assert.deepEqual(log, [256 - dummy.armor.rear]);
+  assert.equal(onField(battle).length, 1);
+  assert.deepEqual(damageLog(battle, dummy, 60), [1600 - dummy.armor.rear]);
+  assert.equal(onField(battle).length, 0);
+});
+
+test('火焰炸彈：飛半秒落地燒起一團火，持續約 1.2 秒，火上的車持續扣血', () => {
+  const { battle, own } = duel('flameBomb', 900);
+  once(battle);
+  run(battle, 20);
+  assert.equal(onField(battle)[0].form, 'firebomb');
+  run(battle, 15);
+  const [fire] = onField(battle);
+  assert.equal(fire.form, 'fire');
+  assert.ok(fire.x - own.x > 80 && fire.x - own.x < 120);
+  run(battle, 60);
+  assert.equal(onField(battle).length, 1);
+  run(battle, 15);
+  assert.equal(onField(battle).length, 0);
+
+  const burning = duel('flameBomb', 100);
+  once(burning.battle);
+  const log = damageLog(burning.battle, burning.dummy, 700);
+  assert.deepEqual([...new Set(log)], [32]);
+  assert.ok(sum(log) >= 240 * 32);
+});
+
+test('燃燒：每秒 1920、不看裝甲、燒一次的總量是攻擊值 × 32，重複被燒只重設時間', () => {
+  for (const [key, total] of [['fireGun', 4800], ['napalm', 5760], ['flameBomb', 7680]]) {
+    const { battle, own, dummy } = duel(key, 300);
+    dummy.armor = { front: 9999, rear: 9999 };
+    battle.strike(dummy, battle.tuning.weapons[key], 'front', own);
+    assert.equal(sum(damageLog(battle, dummy, 400)), total, key);
+  }
+  const { battle, own, dummy } = duel('fireGun', 300);
+  const spec = battle.tuning.weapons.fireGun;
+  battle.strike(dummy, spec, 'front', own);
+  run(battle, spec.hitStop);
+  assert.equal(lostOf(dummy), 0, '停頓中不扣');
+  run(battle, 60);
+  assert.equal(lostOf(dummy), 1920);
+  battle.strike(dummy, spec, 'front', own);
+  run(battle, 400);
+  assert.equal(lostOf(dummy), 1920 + 4800, '重新燒滿 150 步，不是疊加');
+});
+
+test('火焰槍：一發噴約 66 步、跟著車頭轉，按住接著噴下一發', () => {
+  const { battle, own } = duel('fireGun', 900);
+  once(battle);
+  own.angle = Math.PI / 2;
+  battle.step();
+  assert.ok(Math.abs(angleGap(onField(battle)[0].angle, Math.PI / 2)) < 1e-9);
+  run(battle, 60);
+  assert.equal(onField(battle).length, 1, '點一下也噴完整的一發');
+  run(battle, 10);
+  assert.equal(onField(battle).length, 0);
+  assert.equal(own.guns[1].ammo, WEAPONS.fireGun.ammo - 1);
+  hold(battle, 150);
+  assert.equal(own.guns[1].ammo, WEAPONS.fireGun.ammo - 4);
+
+  const near = duel('fireGun', 100);
+  once(near.battle);
+  const log = damageLog(near.battle, near.dummy, 500);
+  assert.ok(sum(log) >= 4800);
+  assert.equal(lostOf(near.own), 0, '燒不到自己');
+  const far = duel('fireGun', 180);
+  once(far.battle);
+  assert.deepEqual(damageLog(far.battle, far.dummy, 100), []);
+});
+
+test('汽油彈砲：往前鋪 6 團火，每團持續 24 步', () => {
+  const { battle, own } = duel('napalm', 900);
+  once(battle);
+  const seen = new Map();
+  for (let step = 0; step < 100; step++) {
+    battle.step();
+    for (const item of onField(battle).filter(item => item.form === 'fire')) {
+      const entry = seen.get(item.id) ?? { x: item.x - own.x, steps: 0 };
+      entry.steps++;
+      seen.set(item.id, entry);
+    }
+  }
+  assert.equal(seen.size, 6);
+  const patches = [...seen.values()];
+  assert.ok(patches.every(patch => patch.steps === 24), patches.map(patch => patch.steps).join());
+  assert.deepEqual(patches.map(patch => Math.round(patch.x - patches[0].x)), [0, 25, 50, 75, 100, 125]);
+  assert.equal(onField(battle).length, 0);
+});
+
+test('機油：油漬一直留著，開車壓到會打滑；氣墊車沒事，履帶車壓掉不打滑', () => {
+  const drive = (kind, turn) => {
+    const { battle, own, dummy } = dropped('oil', { settle: 1800, kind });
+    const [oil] = onField(battle, 'oil');
+    assert.ok(oil, kind);
+    place(dummy, oil.x + 400, oil.y + 300, 0);
+    place(own, oil.x - 50, oil.y, 0, 600);
+    battle.setInput('host', { ...idle, throttle: 1, turn });
+    run(battle, 30);
+    return { battle, own };
+  };
+  const slid = drive('buggy', 0);
+  assert.equal(onField(slid.battle).length, 0);
+  assert.ok(slid.own.oil);
+  assert.ok(Math.abs(slid.own.angle) > .05, '沒打方向也會晃');
+  run(slid.battle, 200);
+  assert.equal(slid.own.oil, null);
+
+  const floating = drive('hover', 0);
+  assert.equal(onField(floating.battle).length, 1);
+  assert.equal(floating.own.oil, null);
+  const tank = drive('mbt', 0);
+  assert.equal(onField(tank.battle).length, 0);
+  assert.equal(tank.own.oil, null);
+});
+
+test('機油：打方向時轉得比平常快很多；火燒得掉，子彈不行', () => {
+  const turned = oil => {
+    const { battle, own, spawn } = duel('oil', 900);
+    place(own, spawn.x, spawn.y, 0, 600);
+    if (oil) battle.oil(own, battle.tuning.weapons.oil);
+    battle.setInput('host', { ...idle, throttle: 1, turn: 1 });
+    run(battle, 12);
+    return own.angle;
+  };
+  assert.ok(turned(true) > turned(false) + 1);
+
+  const { battle, own, dummy } = dropped('oil');
+  probe(battle, dummy, onField(battle)[0]);
+  run(battle, 3);
+  assert.equal(onField(battle).length, 1);
+  withGun(own, 2, 'fireGun');
+  tap(battle, 2);
+  run(battle, 5);
+  assert.equal(onField(battle, 'oil').length, 0);
+});
+
+test('煙幕：留約 4 秒後散掉；高爆彈和飛彈進到裡面就爆，機砲子彈穿得過', () => {
+  const { battle } = dropped('smoke', { settle: 240 });
+  assert.equal(Math.round(onField(battle)[0].radius), 34);
+  run(battle, 15);
+  assert.equal(onField(battle).length, 1);
+  run(battle, 10);
+  assert.equal(onField(battle).length, 0);
+
+  for (const [key, stopped] of [['he105', true], ['firebird', true], ['vulcan', false]]) {
+    const room = dropped('smoke', { settle: 20 });
+    const [smoke] = onField(room.battle);
+    withGun(room.own, 2, key);
+    tap(room.battle, 2);
+    run(room.battle, 12);
+    assert.equal(room.battle.shots.length === 0, stopped, key);
+    if (stopped) assert.ok(blasts(room.battle).some(effect => effect.x < smoke.x + 40), key);
+  }
+});
+
+test('反應彈：吸收打到它的攻擊，吸滿了像戈爾貢那樣連炸 13 次', () => {
+  const { battle, dummy } = dropped('reactionBomb', { settle: 1800 });
+  const [bomb] = onField(battle);
+  probe(battle, dummy, bomb, 36000);
+  run(battle, 30);
+  assert.equal(onField(battle).length, 1);
+  probe(battle, dummy, bomb, 2000);
+  const seen = new Set();
+  for (let step = 0; step < 120; step++) {
+    battle.step();
+    for (const effect of blasts(battle)) seen.add(effect);
+  }
+  assert.equal(onField(battle).length, 0);
+  assert.equal([...seen].filter(effect => effect.level === 'huge').length, 13);
+});
+
+test('黑洞：落地展開、持續 8 秒、縮掉；吸引半徑 420，傷害打得到自己人與敵人', () => {
+  const { battle, own, dummy } = duel('blackhole', 900);
+  once(battle);
+  const sizes = [];
+  for (let step = 1; step <= 700; step++) {
+    battle.step();
+    const [hole] = onField(battle).filter(item => item.form === 'hole');
+    if (hole) sizes.push(hole.radius);
+  }
+  assert.equal(Math.max(...sizes), 420);
+  assert.equal(sizes.filter(radius => radius === 420).length, 481);
+  assert.ok(sizes.length > 560 && sizes.length < 600, String(sizes.length));
+  assert.ok(Math.hypot(own.x - dummy.x, own.y - dummy.y) < 900);
+
+  const caught = duel('blackhole', 205);
+  once(caught.battle);
+  const log = damageLog(caught.battle, caught.dummy, 300);
+  assert.ok(log.filter(amount => amount === 304 - caught.dummy.armor.rear || amount === 304 - caught.dummy.armor.front).length > 30);
+});
+
+test('黑洞：越輕的車吸得越快', () => {
+  const pulled = weight => {
+    const { battle, dummy } = duel('blackhole', 900);
+    once(battle);
+    run(battle, 160);
+    const [hole] = onField(battle);
+    place(dummy, hole.x + 300, hole.y, Math.PI);
+    dummy.rule = 'floor';
+    dummy.weight = weight;
+    battle.step();
+    return hole.x + 300 - dummy.x;
+  };
+  assert.ok(pulled(220) > 2);
+  assert.ok(Math.abs(pulled(220) / pulled(440) - 2) < .01);
+});
+
+test('黑洞：同時展開第二個時兩個一起消失', () => {
+  const { battle, own } = duel('blackhole', 900);
+  withGun(own, 2, 'blackhole', 'main');
+  once(battle);
+  run(battle, 100);
+  tap(battle, 2);
+  run(battle, 90);
+  assert.equal(onField(battle).filter(item => item.form === 'hole').length, 2);
+  run(battle, 40);
+  assert.equal(onField(battle).length, 0);
+});
+
+test('降落傘炸彈：在空中被打中就爆，其他幾顆照樣飄', () => {
+  const { battle, dummy } = duel('parachute', 900);
+  once(battle);
+  run(battle, 60);
+  const chutes = () => battle.shots.filter(shot => shot.form === 'chute');
+  assert.equal(chutes().length, 4);
+  probe(battle, dummy, chutes()[0]);
+  battle.step();
+  assert.equal(chutes().length, 3);
+  assert.equal(blasts(battle).length, 1);
+});
+
+test('自動發射的放置型：敵車靠近掛載的那一邊才放', () => {
+  for (const [mount, side] of [['front', 1], ['rear', -1]]) {
+    const { battle, own, dummy, spawn } = duel('mine', 900, { mount });
+    own.guns[1].auto = true;
+    run(battle, 150);
+    assert.equal(onField(battle).length, 0, '沒有敵車靠近');
+    place(dummy, spawn.x - side * 150, spawn.y, 0);
+    run(battle, 5);
+    assert.equal(onField(battle).length, 0, '敵車在另一邊');
+    place(dummy, spawn.x + side * 150, spawn.y, 0);
+    run(battle, 5);
+    assert.equal(onField(battle).length, 1, mount);
+  }
+});
+
+test('放置型、黑洞與火焰：原作圖都有，畫得出來', async () => {
+  const { paintArena } = await import('../game/paint.mjs');
+  for (const key of ['bomb1lb', 'flameBomb', 'timeBomb', 'mine', 'moveMine', 'reactionBomb', 'oil', 'smoke', 'fireGun', 'napalm', 'remoteBomb', 'homingMine', 'blackhole']) {
+    const { battle } = duel(key, 900);
+    once(battle);
+    run(battle, key === 'blackhole' ? 150 : 40);
+    await drawing(async ({ canvas }) => assert.doesNotThrow(() => paintArena(canvas, battle.view(), 'host', 'whole', battle.tuning), key));
+  }
+});

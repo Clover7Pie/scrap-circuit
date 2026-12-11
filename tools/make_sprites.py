@@ -1,5 +1,6 @@
 """Generate the original-art sprites the game uses: the nine cars (32 directions x 6 colours), the main cannons and
-tank turrets that sit on them, the bullet, the shell, the beams, the melee weapons and the explosions.
+tank turrets that sit on them, the bullet, the shell, the beams, the melee weapons, the things dropped on the
+field and the explosions.
 
 Build-time only; the game never needs this at runtime. Usage (run with `python -I`):
 
@@ -20,8 +21,9 @@ Outputs, all in <out> (the one folder to replace when swapping art):
   <weapon>.png  one sheet per main cannon, 32 columns; tank turrets (T) have 6 rows because they take the car's palette
   vulcan.png    the bullet of the 30mm cannon, the 20mm chain gun and the shotgun (the guide's pictures are identical)
   shell.png     the shell of the 88 - 155mm cannons (identical too), pointing up
-  <weapon>Shot.png  what each beam or melee weapon puts on the field, as the guide pictures it (the pile points down,
+  <weapon>Shot.png  what each weapon puts on the field, as the guide pictures it (the pile points down,
                 everything else up; the three wave guns share one ball)
+  burn.png      the flames shown on a car that is on fire
   <weapon>Drop.png  the bomb or warhead released by the two upward-fired missiles
   blast<level><air|ground>.png  the largest frame of each explosion; levels 2 and 3 share their animation
   index.mjs     sheet sizes and each direction's drawing offset; the game reads only this
@@ -49,12 +51,14 @@ VEHICLES = {'buggy': 2, 'rally': 4, 'roller': 7, 'trike': 9, 'bus': 10, 'mbt': 3
 CANNONS = {'ap88': 30, 'he88': 31, 'ap105': 35, 'he105': 36, 'ap125': 40, 'he125': 41,
            'apt120': 45, 'het120': 46, 'apt140': 47, 'het155': 48,
            'neutron': 34, 'waveMid': 39, 'waveLarge': 44, 'waveT': 51,
-           'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'parachute': 42, 'gorgon': 43, 'clusterT': 49, 'godbird': 50}
+           'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'blackhole': 38, 'parachute': 42, 'gorgon': 43, 'clusterT': 49, 'godbird': 50}
 # 光束與近戰武器放到場上的圖：遊戲的武器代號 -> 攻略圖的零件編號。
 SHOTS = {'pilebunker': 1, 'laserSpear': 12, 'buzzsaw': 13, 'laserVulcan': 14, 'triLaser': 15, 'particleGun': 16,
          'waveSmall': 24, 'plasma': 25, 'tractor': 26, 'changeLaser': 27, 'laserBlade': 28, 'neutron': 34,
          'waveMid': 39, 'waveLarge': 44, 'waveT': 51,
-         'firebird': 20, 'seagull': 21, 'albatross': 29, 'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'gorgon': 43, 'clusterT': 49}
+         'firebird': 20, 'seagull': 21, 'albatross': 29, 'albatrossEx': 32, 'clusterA': 33, 'clusterB': 37, 'gorgon': 43, 'clusterT': 49,
+         'bomb1lb': 4, 'flameBomb': 5, 'timeBomb': 6, 'mine': 7, 'moveMine': 8, 'reactionBomb': 9, 'oil': 10, 'smoke': 11,
+         'fireGun': 17, 'napalm': 18, 'remoteBomb': 22, 'homingMine': 23, 'blackhole': 38}
 # 往上射的兩種飛彈，攻略圖是「母彈、放出來的子彈」左右並排：左邊那張存成 <代號>Shot，右邊存成 <代號>Drop。
 PAIRS = {'parachute': 42, 'godbird': 50}
 
@@ -177,7 +181,7 @@ def main():
         entries += sheet_entry(name, cell_w, cell_h, len(palettes), offsets[0])
         print(name, 'sheet', sheet.size, 'cell', (cell_w, cell_h))
 
-    pictures = {'vulcan': 'wpn_2', 'shell': 'wpn_30', **{f'{key}Shot': f'wpn_{part}' for key, part in SHOTS.items()}}
+    pictures = {'vulcan': 'wpn_2', 'shell': 'wpn_30', 'burn': 'hit_burn', **{f'{key}Shot': f'wpn_{part}' for key, part in SHOTS.items()}}
     for level in range(3):
         for kind in ('air', 'ground'):
             pictures[f'blast{level}{kind}'] = f'expl_{level}_{kind}'
@@ -190,7 +194,8 @@ def main():
         print(name, image.size)
 
     lines = [
-        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、爆炸。',
+        '// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、',
+        '// 放到場上的東西、爆炸。',
         '// 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：',
         '// 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。',
         'export const SPRITES = {',

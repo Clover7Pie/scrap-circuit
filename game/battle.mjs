@@ -1,5 +1,6 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
+import { oilSpin } from './battle-hazards.mjs';
 import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
@@ -49,6 +50,9 @@ export class Battle {
       // 打倒的車（含重置過的靶車）身上沒有待處理的受擊，不套減速。
       slow: (car, shot) => { if (car.hp > 0 && car.pending) car.slow = shot.slowSteps + Math.floor(this.random() * (shot.slowRandom + 1)); },
       swap: (ownerId, victim, steps) => this.startSwap(ownerId, victim, steps),
+      gravity: (car, hole, radius) => this.gravity(car, hole, radius),
+      oil: (car, puddle) => this.oil(car, puddle),
+      burnPerStep: () => this.tuning.battle.burnDamage,
       nextId: () => ++this.sequence,
       random: () => this.random(),
       addEffect: effect => this.effects.push(effect),
@@ -126,7 +130,7 @@ export class Battle {
       id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
       input: { ...STOP }, guns, turret: 0, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
-      battery: this.tuning.battle.batteryStart, slow: 0,
+      battery: this.tuning.battle.batteryStart, slow: 0, burn: 0, oil: null,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
     this.applyCarStats(car);
@@ -317,10 +321,16 @@ export class Battle {
         car.pending = null;
       }
     }
+    // 燒傷在停頓中暫停；火不看裝甲，燒到倒下的車這一步不再行動。
+    if (car.burn > 0) {
+      car.burn--;
+      if (this.damage(car, this.tuning.battle.burnDamage, true)) return;
+    }
     this.recharge(car);
     if (car.knock) this.knockback(car);
     else if (car.rule === 'fixed') this.easeHome(car);
     if (car.team === 1) this.think(car, players);
+    if (car.oil) this.spinOnOil(car);
     this.drive(car, car.input);
     this.#equipment.aimAndFire(car, this.cars, this.tuning);
     car.input.press = 0;
@@ -342,6 +352,37 @@ export class Battle {
     const y = car.y + (anchor.y - car.y) * move;
     if (!this.blocked(x, car.y, car.radius)) car.x = x;
     if (!this.blocked(car.x, y, car.radius)) car.y = y;
+  }
+
+  // 黑洞的引力：碰撞圓在 radius 內的車往中心拉一步，越近越用力（有上下限）、越重拉得越少；停頓中拉不動。
+  gravity(car, hole, radius) {
+    if (car.hitStop > 0 || car.frozen || !this.circlesOf(car).some(circle => distance(circle, hole) <= radius)) return;
+    const length = distance(car, hole);
+    if (length < 1e-6) return;
+    const force = Math.min(hole.pullCap, hole.pullForce * clamp(radius - length, 128, 256) / 256 * 256 / car.weight);
+    const move = Math.min(length, force / 256) / length;
+    const x = car.x + (hole.x - car.x) * move;
+    const y = car.y + (hole.y - car.y) * move;
+    if (!this.blocked(x, car.y, car.radius)) car.x = x;
+    if (!this.blocked(car.x, y, car.radius)) car.y = y;
+  }
+
+  // 壓到油漬：回傳 true 表示油漬被壓掉。氣墊車浮在上面沒事；履帶車與全方向車壓掉但不打滑。
+  oil(car, puddle) {
+    const { move } = CARS[car.kind];
+    if (move === 'hover') return false;
+    if (!move) car.oil = { left: puddle.spin, rate: puddle.rate, rateStep: puddle.rateStep, rateMin: puddle.rateMin, free: puddle.free };
+    return true;
+  }
+
+  // 打滑中的車只要在動，車頭每步多轉一下：有打方向（或電腦、滑鼠要轉向）就往那邊猛轉。
+  spinOnOil(car) {
+    const { oil, input } = car;
+    if (--oil.left <= 0) car.oil = null;
+    if (!car.speed) return;
+    const wanted = input.aim === null ? input.turn : angleDelta(input.aim, car.angle);
+    car.angle += oilSpin(oil, Math.abs(wanted) > .01 ? Math.sign(wanted) : 0, this.random);
+    oil.rate = Math.max(oil.rateMin, oil.rate - oil.rateStep);
   }
 
   // 換位雷射打中：兩車停頓 steps 步後互換位置。停頓或無敵中的車打不到。
@@ -399,7 +440,7 @@ export class Battle {
   resetDummy(car) {
     car.hp = car.maxHp;
     car.speed = 0;
-    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, battery: this.tuning.battle.batteryStart });
+    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null, battery: this.tuning.battle.batteryStart });
     const { x, y } = car.home ?? this.arena.spawn;
     Object.assign(car, { x, y, angle: car.team === 1 ? Math.PI : 0 });
     car.moveAngle = car.angle;
@@ -420,7 +461,7 @@ export class Battle {
       car.shield = rules.reviveShield;
       car.revive = 0;
       // 救起來是靜止的：留著倒下前的速度的話，壓路機一復活就會撞傷旁邊救它的人。
-      Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0 });
+      Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null });
       this.effects.push({ kind: 'ring', x: car.x, y: car.y, size: 68, life: .65, color: '#baf18c' });
     }
   }
@@ -585,6 +626,7 @@ export class Battle {
     const reaches = ({ key }) => {
       const spec = this.tuning.weapons[key];
       if (spec.form === 'melee' || spec.form === 'stab') return range <= spec.reach + spec.shotRadius + target.radius;
+      if (spec.form === 'flame') return range <= spec.reach + spec.tip + spec.shotRadius + target.radius;
       return spec.form !== 'tractor' || range <= spec.anchor + spec.pullRadius;
     };
     const slots = pick => car.guns.reduce((mask, gun, index) => gun && usableWeapon(gun) && pick(gun) && reaches(gun) ? mask | 1 << index : mask, 0);
@@ -645,21 +687,26 @@ export class Battle {
 
   // 扣血（含舊成長系統的受傷加成與護罩減傷）；歸零時留下爆炸特效，練習場的靶則直接重置。
   // 回傳 true 表示這次扣血讓車倒下（練習場的靶倒下後已重置，呼叫的人不要再對它套用停頓與擊退）。
-  damage(car, amount) {
+  // quiet 是持續扣血：沒倒下就不留命中特效。
+  damage(car, amount, quiet = false) {
     car.hp = Math.max(0, car.hp - amount * (car.incoming || 1) * (car.shield > 0 ? this.tuning.battle.shieldDamageFactor : 1));
-    this.effects.push({ kind: car.hp ? 'hit' : 'ring', x: car.x, y: car.y, size: car.hp ? 12 : 46, life: car.hp ? .18 : .49, color: car.color });
+    if (!quiet || !car.hp) this.effects.push({ kind: car.hp ? 'hit' : 'ring', x: car.x, y: car.y, size: car.hp ? 12 : 46, life: car.hp ? .18 : .49, color: car.color });
     if (car.hp > 0) return false;
     if (this.type === 'test') this.resetDummy(car);
     return true;
   }
 
   // 一次攻擊命中：傷害 ＝ 攻擊力 － 被打那一面的裝甲，≤ 0 就不受傷、也沒有後續；有傷害則依序停頓、無敵、擊退。
+  // 火焰（有 burn）不直接扣血，改成燃燒，重複被燒只重設時間。
   // 回傳 false 表示車在停頓或無敵、打不到（子彈會穿過）；true 表示這發攻擊已經用掉。
   strike(car, attack, side, from) {
     if (this.immune(car)) return false;
-    const amount = attack.damage - car.armor[side];
-    if (amount <= 0) return true;
-    if (this.damage(car, amount)) return true;
+    if (attack.burn) car.burn = attack.burn;
+    else {
+      const amount = attack.damage - car.armor[side];
+      if (amount <= 0) return true;
+      if (this.damage(car, amount)) return true;
+    }
     const dx = car.x - from.x;
     const dy = car.y - from.y;
     const length = Math.hypot(dx, dy);
@@ -759,9 +806,10 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, battery, slow, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, guns })),
+      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, battery, slow, burn, oil, guns }) =>
+        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), guns })),
       shots: this.#equipment.viewShots(),
+      hazards: this.#equipment.viewHazards(),
       beams: this.#equipment.viewBeams(),
       effects: this.effects,
     };

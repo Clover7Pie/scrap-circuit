@@ -1,4 +1,5 @@
-// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、爆炸。
+// 由 tools/make_sprites.py 產生，請勿手改。原作圖像：9 台車（32 方向 x 6 種配色）、主砲與戰車砲塔、子彈、砲彈、光束與近戰武器、
+// 放到場上的東西、爆炸。
 // 方向 0 是車頭朝上，順時針每格 11.25 度；配色 0-5 是原作的 6 組調色盤。偏移與掛載點的單位都是圖的像素：
 // 車身 offsets 讓每個方向的圖置中，mount 是主砲在這個車身方向的位置，主砲的 offsets 相對於 mount。
 export const SPRITES = {
@@ -193,6 +194,13 @@ export const SPRITES = {
     colors: 1,
     offsets: [[-25, -45], [-46, -45], [-61, -43], [-70, -43], [-83, -39], [-88, -36], [-88, -35], [-88, -52], [-88, -62], [-86, -78], [-86, -83], [-79, -93], [-71, -104], [-56, -103], [-45, -113], [-36, -114], [-17, -112], [-20, -114], [-27, -113], [-32, -103], [-33, -104], [-33, -93], [-34, -83], [-34, -78], [-40, -62], [-40, -52], [-40, -35], [-32, -36], [-29, -39], [-26, -43], [-19, -43], [-18, -45]],
   },
+  blackhole: {
+    image: new URL('./blackhole.png', import.meta.url).href,
+    cell: { width: 72, height: 80 },
+    directions: 32,
+    colors: 1,
+    offsets: [[-8, -62], [-12, -63], [-12, -63], [-17, -57], [-21, -56], [-22, -47], [-20, -46], [-23, -37], [-26, -29], [-22, -29], [-22, -20], [-24, -23], [-18, -18], [-17, -20], [-10, -28], [-7, -26], [-9, -25], [-16, -26], [-21, -28], [-30, -20], [-37, -18], [-40, -23], [-42, -20], [-49, -29], [-45, -29], [-40, -37], [-43, -46], [-33, -47], [-34, -56], [-22, -57], [-18, -63], [-10, -63]],
+  },
   parachute: {
     image: new URL('./parachute.png', import.meta.url).href,
     cell: { width: 56, height: 72 },
@@ -230,6 +238,11 @@ export const SPRITES = {
     image: new URL('./shell.png', import.meta.url).href,
     width: 15,
     height: 26,
+  },
+  burn: {
+    image: new URL('./burn.png', import.meta.url).href,
+    width: 38,
+    height: 39,
   },
   pilebunkerShot: {
     image: new URL('./pilebunkerShot.png', import.meta.url).href,
@@ -343,6 +356,71 @@ export const SPRITES = {
   },
   clusterTShot: {
     image: new URL('./clusterTShot.png', import.meta.url).href,
+    width: 8,
+    height: 50,
+  },
+  bomb1lbShot: {
+    image: new URL('./bomb1lbShot.png', import.meta.url).href,
+    width: 16,
+    height: 11,
+  },
+  flameBombShot: {
+    image: new URL('./flameBombShot.png', import.meta.url).href,
+    width: 20,
+    height: 33,
+  },
+  timeBombShot: {
+    image: new URL('./timeBombShot.png', import.meta.url).href,
+    width: 30,
+    height: 25,
+  },
+  mineShot: {
+    image: new URL('./mineShot.png', import.meta.url).href,
+    width: 16,
+    height: 14,
+  },
+  moveMineShot: {
+    image: new URL('./moveMineShot.png', import.meta.url).href,
+    width: 16,
+    height: 14,
+  },
+  reactionBombShot: {
+    image: new URL('./reactionBombShot.png', import.meta.url).href,
+    width: 34,
+    height: 33,
+  },
+  oilShot: {
+    image: new URL('./oilShot.png', import.meta.url).href,
+    width: 29,
+    height: 29,
+  },
+  smokeShot: {
+    image: new URL('./smokeShot.png', import.meta.url).href,
+    width: 49,
+    height: 44,
+  },
+  fireGunShot: {
+    image: new URL('./fireGunShot.png', import.meta.url).href,
+    width: 46,
+    height: 79,
+  },
+  napalmShot: {
+    image: new URL('./napalmShot.png', import.meta.url).href,
+    width: 26,
+    height: 23,
+  },
+  remoteBombShot: {
+    image: new URL('./remoteBombShot.png', import.meta.url).href,
+    width: 30,
+    height: 25,
+  },
+  homingMineShot: {
+    image: new URL('./homingMineShot.png', import.meta.url).href,
+    width: 16,
+    height: 14,
+  },
+  blackholeShot: {
+    image: new URL('./blackholeShot.png', import.meta.url).href,
     width: 8,
     height: 50,
   },

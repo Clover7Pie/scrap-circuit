@@ -99,7 +99,7 @@ function loadSection(p, keys, tuning) {
   return panel('預設裝備', `<div class="panel-body">
     <div class="slot-heading"><h3>裝備槽</h3>${btn('auto-all', '全部自動開火：' + (allOn ? '開' : '關'), 'auto-all', `aria-pressed="${allOn}"${disabled(p.ready)}`)}</div>
     ${slotButtons(p, keys, 'lobby', null, tuning)}
-    <p class="hint">開局帶這台車的原作裝備。標「不可用」的還沒做出來，只佔重量與容量。</p>
+    <p class="hint">開局帶這台車的原作裝備。標「不可用」的特殊裝備還沒做出來，只佔重量。</p>
     </div>`, 'load-panel', '<span>隨車種更換</span>');
 }
 
@@ -364,6 +364,7 @@ function weaponRows(item, modifiers, tuning) {
   const { damage, cooldown } = weaponStats(item, modifiers, tuning);
   // 牽引光束與換位雷射不傷人。
   if (spec.damage) rows.push(['攻擊力', statNumber.format(damage)]);
+  if (spec.burn) rows.push(['燃燒', `${statNumber.format(spec.burn / 60)} 秒，每秒扣 ${statNumber.format(tuning.battle.burnDamage * 60)}（不看裝甲）`]);
   rows.push(['冷卻時間', statNumber.format((cooldown || 0) / 60) + ' 秒']);
   const cost = powerCost(item.key, tuning);
   if (cost) {
