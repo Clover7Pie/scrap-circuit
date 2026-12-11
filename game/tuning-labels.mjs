@@ -72,7 +72,7 @@ const OTHER_FIELDS = {
   'battle.reviveSeconds': '救援所需時間（秒）', 'battle.reviveHpFraction': '救起後血量比例', 'battle.reviveShield': '救起後護罩時間（秒）',
   'battle.wallSlowdown': '撞牆後保留的速度比例', 'battle.ramStopDivisor': '撞車停頓除數（越大停越短）',
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
-  'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
+  'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.cpuLevelFloors': '電腦每幾層升一級（最高 8 級）', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
   'economy.postBattleHealFraction': '戰後回血比例', 'economy.postBattleMinHpFraction': '戰後血量保底比例',
   'economy.campRepairFraction': '據點維修回血比例',

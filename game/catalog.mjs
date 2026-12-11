@@ -308,7 +308,8 @@ const TUNING = {
     large: { damage: 2080, radius: 42.7, steps: 10, groundSteps: 12, hitStop: 9, invuln: 1, knockSteps: 14, knockForce: 1440 },
     huge: { damage: 5376, radius: 46.3, steps: 10, groundSteps: 12, hitStop: 12, invuln: 1, knockSteps: 20, knockForce: 1712 },
   },
-  // 電腦對手（A 型打法的簡化版）：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
+  // 電腦對手。輪胎車照原作各車的打法（數字在 cpu.mjs），這裡只有共用的 firstShot（開場多久才出手）與 turnSlow（急轉時收油門）。
+  // 其他車與發射靶用簡化版：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
   // fireRange 是本作補的開火距離上限（比子彈射程多一點）。戰車砲塔不看車頭，砲塔和目標差 turretFireAngle 度內就開火。
   enemy: {
     color: '#e5604a', fireAngle: 40, turretFireAngle: 10, chargeDistance: 60, keepDistance: 180, fireRange: 300, firstShot: .8,
@@ -329,6 +330,8 @@ const TUNING = {
     dropRange: 180, dropAngle: 45,
     // 單人一場的敵車數：從 1 台起，樓層每到 enemyCountFloors 的一個門檻多 1 台；菁英戰再加 enemyCountElite；每多一位玩家加 enemyCountPerExtraPlayer。
     enemyCountFloors: [5, 10], enemyCountElite: 1, enemyCountPerExtraPlayer: 1,
+    // 電腦等級：每上這麼多層升 1 級（最高 8 級），等級越高出手與反應的機率越高。
+    cpuLevelFloors: 2,
     // BOSS 血量 ＝ 車種血量 ×（bossHpMultiplier ＋ 每多一位玩家 bossHpPerExtraPlayer）。
     bossHpMultiplier: 3, bossHpPerExtraPlayer: 1,
     practiceRefillSeconds: 2,
@@ -442,7 +445,7 @@ const WEAPON_INFO = {
   reflectShield: { name: '反射護盾', type: 'special', ready: true, desc: '按住時把子彈和光束彈回去，爆炸會擋下；火焰與打樁槍擋不住。' },
   dash: { name: '衝刺裝置', type: 'special', ready: true, desc: '按一下往車頭方向瞬間超級加速，很耗電。' },
   stealth: { name: '隱形裝置', type: 'special', ready: true, desc: '按住時隱形：追蹤武器、自動砲塔和電腦敵人都找不到你。' },
-  heat: { name: '發熱裝置', type: 'special', ready: true, desc: '按住時讓車體變得超高溫。只對電腦敵人有作用（電腦的反應還沒做出來）。' },
+  heat: { name: '發熱裝置', type: 'special', ready: true, desc: '按住時讓車體變得超高溫。只對電腦敵人有作用：附近的電腦輪胎車會以為遭到攻擊而舉盾。' },
   spinLeft: { name: '左旋轉', type: 'special', ready: true, desc: '按住時車頭超高速向左旋轉。' },
   spinRight: { name: '右旋轉', type: 'special', ready: true, desc: '按住時車頭超高速向右旋轉。' },
 };

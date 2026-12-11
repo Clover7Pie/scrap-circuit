@@ -1,5 +1,5 @@
 import { Hazards, LOW_HEIGHT } from './battle-hazards.mjs';
-import { WEAPONS, canAutoFire, clamp, targetable, usableWeapon, weaponStats } from './catalog.mjs';
+import { WEAPONS, canAutoFire, clamp, deviceOn, targetable, usableWeapon, weaponStats } from './catalog.mjs';
 
 export const SHOT_PITCH = 2; // 子彈最多前進這麼遠就檢查一次碰撞，避免穿過碰撞區。
 // 不照射程消失、各有自己飛法的武器形式。
@@ -133,9 +133,29 @@ export class BattleEquipment {
   #remote(car, gun, index) {
     const live = this.#hazards.mine(car.id, index);
     gun.followUp = live.length ? 'detonate' : null;
-    // 電腦車的按鍵不算引爆（它每一步都在按），靠敵車靠近自己爆。
-    if (car.team === 0 && car.input.press & 1 << index) live.forEach(item => this.#hazards.detonate(item));
+    // 簡化版電腦的按鍵不算引爆（它每一步都在按），靠敵車靠近自己爆；照原作打法的電腦自己挑時機按。
+    if ((car.team === 0 || car.cpu) && car.input.press & 1 << index) live.forEach(item => this.#hazards.detonate(item));
     return live.length > 0;
+  }
+
+  // 這一槽放出去的遙控炸彈：還在不在、落地的有沒有敵車進到爆炸範圍。
+  remoteStatus(car, slot, cars) {
+    const live = this.#hazards.mine(car.id, slot);
+    const near = live.some(item => {
+      if (item.flying) return false;
+      const radius = this.#tuning.blasts[item.blast].radius * (item.blastScale ?? 1);
+      return cars.some(other => other.team !== car.team && targetable(other) && distance(other, item) <= radius);
+    });
+    return { live: live.length > 0, near };
+  }
+
+  // 車身中心 radius 內有沒有攻擊：敵方飛行中的彈體、爆風、火焰、還在空中的投擲物，或開著發熱裝置的敵車。
+  threatNear(car, radius, cars) {
+    const close = point => distance(car, point) <= radius;
+    return this.shots.some(shot => shot.team !== car.team && !shot.hidden && close(shot)) ||
+      this.#blasts.some(close) ||
+      this.#hazards.items.some(item => item.team !== car.team && (item.flying || item.kind === 'fire' || item.kind === 'flame') && close(item)) ||
+      cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && deviceOn(other, 'heat') && close(other));
   }
 
   // 依序出發，每顆隔 diveGap 步。

@@ -1518,7 +1518,9 @@ test('電腦敵人：目標不在正前方 40 度內就不開火，剛好在內�
     const [enemy] = battle.cars.filter(car => car.team === 1);
     battle.cars = [own, enemy];
     own.guns[1].auto = false;
-    // 只量火神砲開不開火。
+    // 40 度是簡化版電腦的規則（輪胎車照各車打法），固定成戰車；只量火神砲開不開火。
+    enemy.kind = 'mbt';
+    battle.applyCarStats(enemy);
     enemy.guns = [null, { id: 999, key: 'vulcan', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }];
     const { x, y } = battle.arena.spawn;
     place(own, x, y, 0);
@@ -2585,6 +2587,8 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
       session.battle.started = 0;
       if (realBoss && session.current.type === 'boss') {
         const boss = session.battle.cars.find(entry => entry.team === 1);
+        // 自動駕駛只會直直追著開、不會閃躲，BOSS 在這裡只開車不出手。
+        boss.attack = Infinity;
         seen.boss = { hp: boss.maxHp, kind: boss.kind };
         for (let step = 0; step < 60 * 400 && session.phase === 'battle'; step++) {
           pilot(session);
@@ -4576,7 +4580,7 @@ test('電腦對手：只在新按下才發射的主砲也會開火；戰車砲�
     enemy.attack = 0;
     return { battle, own, enemy };
   };
-  const cannon = room('buggy', [null, 'ap88'], Math.PI);
+  const cannon = room('hover', [null, 'ap88'], Math.PI);
   let fired = 0;
   for (let step = 0; step < 90; step++) {
     const before = cannon.battle.sequence;
@@ -5025,7 +5029,7 @@ test('近戰：電鋸左右各一片，側邊的車也打得到；打樁槍每 1
 test('電腦對手：近戰武器只在搆得到時才伸出來，不會在遠處白白耗電', () => {
   const used = gap => {
     const { battle, own, dummy, spawn } = armed('vulcan', { open: true });
-    const enemy = loose(battle.enemy('buggy', spawn.x + 200, spawn.y, 'floor'));
+    const enemy = loose(battle.enemy('hover', spawn.x + 200, spawn.y, 'floor'));
     enemy.guns = [null, { id: 901, key: 'laserSpear', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }, null, null, null, null];
     enemy.attack = 0;
     battle.cars = [own, enemy];
@@ -6072,9 +6076,11 @@ test('隱形車不被追蹤地雷與電腦敵人找到', () => {
   }
   const { battle, own, dummy } = gadget('stealth');
   const enemy = Object.assign(dummy, { role: null, rule: 'floor', attack: 0 });
+  // 敵車背對玩家：找得到人就掉頭朝他開，找不到就照車頭方向開。
+  enemy.angle = Math.atan2(enemy.y - own.y, enemy.x - own.x);
   const chase = () => {
     battle.think(enemy, [own]);
-    return enemy.input.throttle !== 0 || enemy.input.fire !== 0;
+    return Math.abs(Math.cos(enemy.input.aim - Math.atan2(own.y - enemy.y, own.x - enemy.x)) - 1) < 1e-6;
   };
   assert.equal(chase(), true);
   own.guns[1].active = true;
@@ -6105,4 +6111,206 @@ test('特殊裝備可以使用：戰鬥面板、說明、獎勵與畫面', async
   Object.assign(own, { boost: 5, flash: 3 });
   battle.effects.push({ kind: 'horn', id: 1, x: own.x, y: own.y, size: 15, life: .3, color: own.color });
   await drawing(async ({ canvas }) => assert.doesNotThrow(() => paintArena(canvas, battle.view(), 'host', 'whole', battle.tuning)));
+});
+
+// 一台電腦輪胎車和站著不動的玩家：每一步把兩台車擺回原位，off 是玩家偏離敵車車頭幾度。
+function cpuDuel(kind, { gap = 150, off = 0, level = 8, floor = 1 } = {}) {
+  const battle = new Battle(players4().slice(0, 1), floor, 'battle', 0, seeded(3), undefined, 'wasteland');
+  battle.started = 0;
+  const own = battle.cars.find(car => car.team === 0);
+  for (const gun of own.guns) if (gun) gun.auto = false;
+  const { x, y } = battle.arena.spawn;
+  const enemy = battle.enemy(kind, x + 200, y, 'floor');
+  battle.cars = [own, enemy];
+  battle.blocked = () => false;
+  enemy.attack = 0;
+  if (level !== null) enemy.cpuLevel = level;
+  const state = { gap, off, hp: enemy.maxHp };
+  const reset = () => {
+    place(own, x, y, 0);
+    place(enemy, x + state.gap, y, Math.PI - state.off * Math.PI / 180);
+    own.hp = own.maxHp;
+    enemy.hp = state.hp;
+    enemy.battery = 32768;
+  };
+  // 用過的裝備：冷卻重新起算（出手了），或正開著（近戰與護盾）。
+  const used = new Set();
+  const step = () => {
+    reset();
+    const before = enemy.guns.map(gun => gun?.cd);
+    battle.step();
+    enemy.guns.forEach((gun, slot) => { if (gun && (gun.cd > before[slot] || gun.active)) used.add(gun.key); });
+  };
+  const run = steps => { for (let i = 0; i < steps; i++) step(); return [...used].sort(); };
+  // 想一步，回傳車子打算往玩家開（true）還是往反方向開。
+  const closing = distanceNow => {
+    Object.assign(state, { gap: distanceNow });
+    reset();
+    battle.think(enemy, [own]);
+    return Math.cos(enemy.input.aim - Math.PI) > .99;
+  };
+  return { battle, own, enemy, state, step, run, closing, used };
+}
+
+// 原作各車打法：正面與背面的扇形（度）、衝刺距離與保持距離、等級 8 在各側用得到的裝備（gap 要在射程內）。
+const CPU_CASES = [
+  { kind: 'buggy', front: 40, rear: 135, charge: 60, keep: 180,
+    ahead: [60, ['buzzsaw', 'clusterB', 'vulcan']], behind: [60, ['bomb1lb', 'smoke']] },
+  { kind: 'rally', front: 50, rear: 130, charge: 60, keep: 160,
+    ahead: [40, ['laserBlade', 'neutron', 'vulcan']], behind: [50, ['oil', 'remoteBomb']] },
+  { kind: 'roller', front: 30, rear: 145, charge: 90, keep: 160,
+    ahead: [150, ['dash', 'firebird', 'laserVulcan', 'waveMid']], behind: [150, ['albatross']] },
+  { kind: 'trike', front: 35, rear: 145, charge: 60, keep: 150,
+    ahead: [100, ['chaingun', 'waveMid']], behind: [100, ['moveMine', 'napalm']] },
+  { kind: 'bus', front: 35, rear: 145, charge: 160, keep: 200,
+    ahead: [150, ['albatross', 'particleGun']], behind: [150, ['firebird', 'mine']] },
+];
+
+for (const { kind, front, rear, charge, keep, ahead, behind } of CPU_CASES) {
+  test(`電腦${CARS[kind].name}：照原作的扇形與距離開火和進退，側面不開火`, () => {
+    // 只看武器：護盾（槽 1）另外測。
+    const weapons = options => {
+      const duel = cpuDuel(kind, options);
+      duel.enemy.guns[0] = null;
+      return duel.run(900);
+    };
+    assert.deepEqual(weapons({ gap: ahead[0] }), ahead[1], '正面');
+    assert.deepEqual(weapons({ gap: behind[0], off: 180 }), behind[1], '背面');
+    for (const off of [90, -90]) assert.deepEqual(weapons({ gap: ahead[0], off }), [], '側面');
+    for (const sign of [1, -1]) {
+      assert.ok(weapons({ gap: ahead[0], off: sign * (front - 1) }).length > 0, '正面扇形內側');
+      assert.deepEqual(weapons({ gap: ahead[0], off: sign * (front + 1) }), [], '正面扇形外側');
+      assert.ok(weapons({ gap: behind[0], off: sign * (rear + 1) }).length > 0, '背面扇形內側');
+      assert.deepEqual(weapons({ gap: behind[0], off: sign * (rear - 1) }), [], '背面扇形外側');
+    }
+    // 正面：距離 charge 以上衝過去，更近就開遠。其他方向：超過 keep 才靠近。
+    const forward = cpuDuel(kind);
+    assert.deepEqual([forward.closing(charge + 1), forward.closing(charge - 1)], [true, false], '正面進退');
+    const beside = cpuDuel(kind, { off: 90 });
+    assert.deepEqual([beside.closing(keep + 1), beside.closing(keep - 1)], [true, false], '側面進退');
+  });
+}
+
+test('電腦等級隨樓層從 1 升到 8；高樓層開火機率比低樓層高', () => {
+  const levelAt = floor => new Battle(players4().slice(0, 1), floor, 'battle', 0, seeded(3)).cars.find(car => car.team === 1).cpuLevel;
+  assert.deepEqual(Array.from({ length: 15 }, (_, index) => levelAt(index + 1)), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8]);
+  // 越野車的多彈頭彈：1 級每次輪到只有 25%，8 級 80%，節拍也轉得比較快。
+  const launches = floor => {
+    const duel = cpuDuel('buggy', { floor, level: null });
+    duel.enemy.guns = [null, null, duel.enemy.guns[2], null, null, null];
+    let count = 0;
+    for (let step = 0; step < 3600; step++) {
+      const before = duel.battle.sequence;
+      duel.step();
+      count += duel.battle.view().shots.some(shot => shot.id > before && shot.key === 'clusterB') ? 1 : 0;
+    }
+    return count;
+  };
+  const [low, high] = [launches(1), launches(15)];
+  assert.ok(low > 0 && high > low * 4, `1 層 ${low} 發、15 層 ${high} 發`);
+});
+
+test('電腦輪胎車：開場出手延遲內不開火也不舉盾', () => {
+  const duel = cpuDuel('buggy', { gap: 60 });
+  duel.enemy.attack = 99;
+  assert.deepEqual(duel.run(300), []);
+  assert.equal(duel.enemy.input.fire | duel.enemy.input.press, 0);
+});
+
+test('電腦輪胎車的護盾：附近有攻擊才舉；發熱裝置讓電腦以為在挨打', () => {
+  for (const [kind, radius] of [['buggy', 91], ['rally', 91], ['roller', 91], ['trike', 91], ['bus', 121]]) {
+    const raised = (gap, heat) => {
+      // 玩家在側面：電腦不開火，場上不會有自己的爆炸干擾。
+      const duel = cpuDuel(kind, { gap, off: 90 });
+      duel.own.guns[3] = { id: 950, key: 'heat', mount: 'special', level: 1, ammo: null, cd: 0, auto: false };
+      duel.battle.setInput('p0', { throttle: 0, turn: 0, aim: null, fire: heat ? 1 << 3 : 0, press: 0 });
+      let up = false;
+      for (let step = 0; step < 120; step++) { duel.step(); up ||= duel.enemy.guns[0].active === true; }
+      return up;
+    };
+    assert.deepEqual([raised(radius - 3, true), raised(radius + 3, true), raised(radius - 3, false)], [true, false, false], kind);
+  }
+});
+
+test('電腦拉力車的遙控炸彈：敵人進到爆炸範圍後過一下才引爆，等級越高越快；沒人靠近 20 秒後自己引爆', () => {
+  const dropped = level => {
+    const duel = cpuDuel('rally', { gap: 150, off: 180, level });
+    duel.enemy.guns = [null, null, null, null, null, duel.enemy.guns[5]];
+    const bomb = () => duel.battle.view().hazards.find(item => item.key === 'remoteBomb');
+    for (let step = 0; step < 300 && !bomb(); step++) duel.step();
+    // 等炸彈落地，之後不再放新的。
+    duel.enemy.guns[5].ammo = 0;
+    for (let step = 0; step < 120; step++) duel.step();
+    assert.ok(bomb() && !bomb().flying, '炸彈放在地上沒爆');
+    return { duel, bomb };
+  };
+  const delay = level => {
+    const { duel, bomb } = dropped(level);
+    const { x, y } = bomb();
+    let steps = 0;
+    for (; steps < 100 && bomb(); steps++) {
+      place(duel.own, x, y, 0);
+      place(duel.enemy, x + 300, y, 0);
+      duel.battle.step();
+    }
+    return steps;
+  };
+  const [slow, fast] = [delay(1), delay(8)];
+  assert.ok(slow >= 30 && slow <= 36 && fast >= 2 && fast <= 8, `1 級 ${slow} 步、8 級 ${fast} 步`);
+  const { duel, bomb } = dropped(1);
+  const far = bomb();
+  const wait = () => {
+    let steps = 0;
+    for (; steps < 1400 && bomb(); steps++) {
+      place(duel.own, far.x + 500, far.y, 0);
+      place(duel.enemy, far.x + 300, far.y, 0);
+      duel.battle.step();
+    }
+    return steps;
+  };
+  const left = wait();
+  assert.ok(!bomb() && left > 900 && left < 1300, `等了 ${left} 步`);
+});
+
+test('電腦三輪機車的連發槍：按住一小段就放開，等級越高按得越久', () => {
+  const longest = level => {
+    const duel = cpuDuel('trike', { gap: 100, level });
+    duel.enemy.guns = [null, duel.enemy.guns[1], null, null, null, null];
+    let best = 0;
+    for (let step = 0, held = 0; step < 600; step++) {
+      duel.step();
+      held = duel.enemy.input.fire & 2 ? held + 1 : 0;
+      best = Math.max(best, held);
+    }
+    return best;
+  };
+  assert.deepEqual([longest(1), longest(2), longest(8)], [0, 26, 38]);
+});
+
+test('電腦武裝巴士：血量剩不到一半才用戈爾貢飛彈，出手後倒車拉開', () => {
+  const play = hurt => {
+    const duel = cpuDuel('bus', { gap: 250 });
+    duel.state.hp = duel.enemy.maxHp * (hurt ? .4 : .6);
+    let reversing = 0;
+    for (let step = 0; step < 300; step++) {
+      duel.step();
+      if (duel.enemy.input.throttle < 0) reversing++;
+    }
+    return { fired: duel.used.has('gorgon'), reversing };
+  };
+  assert.deepEqual(play(false), { fired: false, reversing: 0 });
+  const nuke = play(true);
+  assert.equal(nuke.fired, true);
+  assert.ok(nuke.reversing >= 80, `倒車 ${nuke.reversing} 步`);
+});
+
+test('電腦輪胎車找不到人時照車頭開，碰到牆就轉開', () => {
+  const duel = cpuDuel('buggy');
+  const { enemy, battle } = duel;
+  battle.think(enemy, []);
+  assert.deepEqual([enemy.input.throttle, enemy.input.aim, enemy.input.fire], [1, enemy.angle, 0]);
+  battle.blocked = (x, y) => x < enemy.x - 40;
+  enemy.angle = Math.PI;
+  battle.think(enemy, []);
+  assert.ok(Math.abs(Math.cos(enemy.input.aim - enemy.angle)) < .5, '沒有轉向');
 });

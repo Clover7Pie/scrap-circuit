@@ -166,12 +166,12 @@ export class Hazards {
     }
   }
 
-  // 遙控炸彈平常等主人再按一次；電腦車的、或主人倒下的，有敵車進到爆炸範圍就自己爆。
+  // 遙控炸彈平常等主人再按一次；簡化版電腦車的、或主人倒下的，有敵車進到爆炸範圍就自己爆。
   #remote(item, cars) {
     const owner = cars.find(car => car.id === item.owner && alive(car));
     const radius = this.#hooks.radius(item.blast, item.blastScale);
     const near = cars.some(car => targetable(car) && car.team !== item.team && distance(car, item) <= radius);
-    if (near && !item.flying && (!owner || owner.team !== 0)) this.#explode(item);
+    if (near && !item.flying && (!owner || owner.team !== 0 && !owner.cpu)) this.#explode(item);
   }
 
   // 地雷、移動地雷、追蹤地雷：碰到車（含放的人）就爆。後兩種時間到也會爆。

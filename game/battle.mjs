@@ -1,6 +1,7 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
 import { oilSpin } from './battle-hazards.mjs';
+import { CPU_CARS, cpuLevel, driveCpu } from './cpu.mjs';
 import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
@@ -209,7 +210,8 @@ export class Battle {
       }),
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
-    Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random() });
+    Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random(),
+      cpuLevel: cpuLevel(this.floor, this.tuning.battle.cpuLevelFloors) });
     return car;
   }
 
@@ -624,7 +626,7 @@ export class Battle {
     }
   }
 
-  // 電腦車（A 型打法的簡化版）：只打最近、沒隱形的玩家車；目標在正前方 fireAngle 度內才開火；
+  // 輪胎車照原作各車的打法（cpu.mjs）。其他車與練習場的發射靶用簡化版：只打最近、沒隱形的玩家車；目標在正前方 fireAngle 度內才開火；
   // 正前方且距離夠遠時衝過去，其他情況距離大於 keepDistance 就靠近，否則往反方向開拉開距離；要轉很大的角度時只踩一小半油門。
   think(car, players) {
     const rules = this.tuning.enemy;
@@ -632,8 +634,10 @@ export class Battle {
     const input = { ...STOP };
     car.input = input;
     const visible = players.filter(targetable);
-    if (car.role === 'dummy' || !visible.length) return;
-    const target = visible.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest);
+    if (car.role === 'dummy') return;
+    const target = visible.length ? visible.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest) : null;
+    if (!car.role && CPU_CARS[car.kind]) return driveCpu(car, target, input, this.cpuWorld());
+    if (!target) return;
     const range = distance(car, target);
     const toTarget = angleTo(car, target);
     const aligned = Math.abs(angleDelta(toTarget, car.angle)) <= rules.fireAngle * DEG;
@@ -664,6 +668,19 @@ export class Battle {
     // 輪胎車要有速度才轉得動：還沒到最低可轉向速度時踩滿，否則貼著牆的重車（壓路機）會永遠轉不出來。
     const rolling = Math.abs(car.speed) >= (this.tuning.cars[car.kind].steer.minSpeed ?? 0);
     input.throttle = sharp && rolling ? rules.turnSlowThrottle : 1;
+  }
+
+  // 輪胎車的電腦打法看得到的場面。
+  cpuWorld() {
+    return {
+      tuning: this.tuning,
+      random: () => this.random(),
+      blocked: (x, y, pad) => this.blocked(x, y, pad),
+      clearSegment: (from, to) => this.clearSegment(from, to),
+      detour: (car, desired) => this.detour(car, desired),
+      threat: (car, radius) => this.#equipment.threatNear(car, radius, this.cars),
+      bomb: (car, slot) => this.#equipment.remoteStatus(car, slot, this.cars),
+    };
   }
 
   circlesOf(car) {
