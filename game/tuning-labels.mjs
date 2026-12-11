@@ -32,7 +32,7 @@ const WEAPON_FIELDS = {
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',
   burst: '連發數', burstInterval: '連發之間隔幾步', pellets: '一次射幾顆', spread: '左右散開幾度', muzzle: '砲口在車前的距離（原作單位）',
   blast: '爆炸等級（small／medium／large／huge）', blastSteps: '爆風有效步數（蓋掉爆炸等級的值）',
-  form: '武器形式', cost: '每次發射耗電', drain: '伸出時每步耗電', tapAhead: '連點可提早幾步', pierce: '貫穿（true＝穿過車輛）', single: '場上只能有一發',
+  form: '武器形式', cost: '每次發射耗電', drain: '伸出或開著時每步耗電', tapAhead: '連點可提早幾步', pierce: '貫穿（true＝穿過車輛）', single: '場上只能有一發',
   reach: '伸出長度', gap: '左右兩片離車身中心的距離', extendSteps: '伸到底要幾步', anchor: '吸引點在車前的距離', pullRadius: '吸引範圍半徑', pullForce: '吸引力',
   emptyCooldown: '沒電收起後要等幾步', decay: '每步速度倍率', minSpeed: '最低彈速', life: '存在步數',
   slowSteps: '減速持續步數', slowRandom: '減速步數的亂數上限', slowFactor: '減速時的極速倍率', turn: '追蹤時每次最多轉幾度', stopSteps: '換位前停住幾步',
@@ -48,6 +48,7 @@ const WEAPON_FIELDS = {
   creep: '地雷移動速度（每秒距離）', wait: '落地後幾步開始走', turnSteps: '每幾步換方向', sight: '追敵距離', capacity: '吸收多少傷害後引爆',
   settle: '落地幾步後成為油漬', spin: '打滑持續步數', rate: '打方向時每步多轉幾度', rateStep: '打滑角度每步減少', rateMin: '打滑角度下限',
   free: '沒打方向時每步亂晃幾度', cloud: '煙幕最大半徑', grow: '長到最大要幾步', fade: '消散步數',
+  boost: '衝刺速度', duration: '衝刺持續步數', flash: '擋下後幾步內不再扣電', bounceDelay: '彈回後幾步內打不到車', rotate: '開著時每步車頭轉幾度（負的向左）',
   hole: '落地後展開黑洞（true）', hold: '黑洞維持步數', shrink: '黑洞縮掉要幾步', pullCap: '吸車力量上限', suction: '子彈與地雷每步被吸多遠',
   hitRadius: '黑洞攻擊半徑', holeDamage: '黑洞攻擊力', holeStop: '黑洞命中停頓（步）', holeKnockSteps: '黑洞擊退持續（步）', holeKnockForce: '黑洞擊退力',
 };

@@ -149,7 +149,7 @@ export function tuningCategories(defaults = defaultTuning()) {
     const [section, key] = id.split('.');
     if (id === PENDING) return { id, title: '尚未可用的裝備', subtitle: '容量、重量、彈數' };
     if (section === 'cars') return { id, title: CARS[key]?.name ?? key, subtitle: CARS[key]?.role ?? '車' };
-    if (section === 'weapons') return { id, title: WEAPONS[key]?.name ?? key, subtitle: '武器' };
+    if (section === 'weapons') return { id, title: WEAPONS[key]?.name ?? key, subtitle: WEAPONS[key]?.type === 'special' ? '特殊裝備' : '武器' };
     return { id, title: groupLabel([section]), subtitle: SECTION_SUBTITLES[section] ?? '其他' };
   });
 }

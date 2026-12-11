@@ -103,6 +103,7 @@ h3 { font-size: .94rem; }
 .slot-cell > .slot { min-width: 0; }
 :where(div.slot) { border: 1px solid var(--line); border-radius: 3px; background: #202621; }
 .slot.slot-unready { border-style: dashed; }
+.slot.slot-on { border-color: #9cf2c4; background: #25342b; }
 .slot-unready strong { color: var(--mute); }
 .slot .slot-note { font-size: .6rem; }
 .slot-tools { display: flex; align-items: center; justify-content: space-between; gap: .2rem; padding-top: .16rem; }

@@ -1,4 +1,6 @@
 // 放在場上的東西：炸彈、地雷、油漬、煙幕、火焰與黑洞。行為照原作程式（各物件類型的更新函式），參數在數值表。
+import { targetable } from './catalog.mjs';
+
 export const LOW_HEIGHT = 16; // 從空中落下的東西降到這個高度以下才碰得到車。
 const DEG = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -14,7 +16,7 @@ export class Hazards {
   #hooks;
 
   // hooks.blast(point, level, scale, steps)：一次爆炸；hooks.radius(level, scale)：爆炸半徑；
-  // hooks.barrage(item)：反應彈的連續爆炸。
+  // hooks.barrage(item)：反應彈的連續爆炸；hooks.bounce(item, car)：被反射護盾彈回去。
   constructor(world, hooks) {
     this.#world = world;
     this.#hooks = hooks;
@@ -154,10 +156,13 @@ export class Hazards {
   #contactBomb(item, cars) {
     if (item.age >= item.fuse) return this.#explode(item);
     if (item.z > LOW_HEIGHT) return;
+    if (item.deaf) return void item.deaf--;
     item.hits ??= new Set();
     for (const car of cars) {
-      if (!alive(car) || car.id === item.owner || item.hits.has(car.id)) continue;
-      if (this.#world.hit(car, item, item.shotRadius)) item.hits.add(car.id);
+      if (!alive(car) || car.id === item.owner && !item.reflected || item.hits.has(car.id)) continue;
+      const hit = this.#world.hit(car, item, item.shotRadius);
+      if (hit === 'reflect') return this.#hooks.bounce(item, car);
+      if (hit) item.hits.add(car.id);
     }
   }
 
@@ -165,7 +170,7 @@ export class Hazards {
   #remote(item, cars) {
     const owner = cars.find(car => car.id === item.owner && alive(car));
     const radius = this.#hooks.radius(item.blast, item.blastScale);
-    const near = cars.some(car => alive(car) && car.team !== item.team && distance(car, item) <= radius);
+    const near = cars.some(car => targetable(car) && car.team !== item.team && distance(car, item) <= radius);
     if (near && !item.flying && (!owner || owner.team !== 0)) this.#explode(item);
   }
 
@@ -180,7 +185,7 @@ export class Hazards {
       if (walking >= 0 && walking % item.turnSteps === 0) Object.assign(item, { angle: this.#world.random() * Math.PI * 2, step: item.creep / 60 });
       this.#move(item);
     } else if (item.kind === 'homingMine') {
-      const enemies = cars.filter(car => alive(car) && car.team !== item.team && distance(car, item) <= item.sight);
+      const enemies = cars.filter(car => targetable(car) && car.team !== item.team && distance(car, item) <= item.sight);
       item.step = 0;
       if (!enemies.length) return;
       const target = enemies.reduce((closest, next) => distance(item, next) < distance(item, closest) ? next : closest);
@@ -283,7 +288,7 @@ export class Hazards {
     for (const car of cars) {
       if (!alive(car)) continue;
       this.#world.gravity(car, item, item.radius);
-      this.#world.hit(car, { x: item.x, y: item.y, damage: item.holeDamage, hitStop: item.holeStop, invuln: 0, knockSteps: item.holeKnockSteps, knockForce: item.holeKnockForce }, item.hitRadius * share);
+      this.#world.hit(car, { attackKind: 'blast', x: item.x, y: item.y, damage: item.holeDamage, hitStop: item.holeStop, invuln: 0, knockSteps: item.holeKnockSteps, knockForce: item.holeKnockForce }, item.hitRadius * share);
     }
     // 子彈、飛彈、炸彈與地雷很輕，用最大的吸力。
     for (const thing of [...shots, ...this.items]) {

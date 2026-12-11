@@ -99,7 +99,7 @@ function loadSection(p, keys, tuning) {
   return panel('預設裝備', `<div class="panel-body">
     <div class="slot-heading"><h3>裝備槽</h3>${btn('auto-all', '全部自動開火：' + (allOn ? '開' : '關'), 'auto-all', `aria-pressed="${allOn}"${disabled(p.ready)}`)}</div>
     ${slotButtons(p, keys, 'lobby', null, tuning)}
-    <p class="hint">開局帶這台車的原作裝備。標「不可用」的特殊裝備還沒做出來，只佔重量。</p>
+    <p class="hint">開局帶這台車的原作裝備。特殊裝備不佔容量、沒有自動開火：護盾、隱形等按住才開，衝刺與喇叭按一下。</p>
     </div>`, 'load-panel', '<span>隨車種更換</span>');
 }
 
@@ -313,7 +313,8 @@ export function battleHUD(state, keys, tuning = DEFAULTS) {
   const own = state.battle?.cars.find(car => car.id === state.self.id);
   if (!own) return '';
   const status = gun => {
-    if (!usableWeapon(gun)) return '不可用';
+    if (!WEAPONS[gun.key].ready) return '不可用';
+    if (!usableWeapon(gun)) return deviceStatus(gun, tuning.weapons[gun.key], own.battery);
     if (gun.followUp) return gun.followUp === 'dive' ? '再按俯衝' : '再按引爆';
     const wait = gun.cd > 0 ? '　等候 ' + (gun.cd / 60).toFixed(1) + 's' : '　就緒';
     const cost = powerCost(gun.key, tuning);
@@ -322,9 +323,9 @@ export function battleHUD(state, keys, tuning = DEFAULTS) {
     return (gun.ammo === null || gun.auto === true ? '∞' : gun.ammo) + wait;
   };
   const { batteryMax } = tuning.battle;
-  const powered = own.guns.some(gun => gun && usableWeapon(gun) && powerCost(gun.key, tuning));
+  const powered = own.guns.some(gun => gun && WEAPONS[gun.key].ready && powerCost(gun.key, tuning));
   const battery = powered ? `<div class="battery">電池<meter max="${batteryMax}" value="${own.battery}"></meter><span>${own.battery} / ${batteryMax}</span></div>` : '';
-  return battery + own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? usableWeapon(gun) ? '' : ' slot-unready' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
+  return battery + own.guns.map((gun, index) => `<div class="slot-cell"><div class="slot${gun ? WEAPONS[gun.key].ready ? gun.active ? ' slot-on' : '' : ' slot-unready' : ' slot-empty'}"${gun ? ' tabindex="0" ' + weaponTip('battle-weapon', gun.id) : ''}>
     <small><kbd>${keyLabel(keys[index])}</kbd> ${gun ? MOUNT_LABELS[gun.mount] : SLOTS[index]}</small>
     <strong>${gun ? WEAPONS[gun.key].name : '—'}</strong>
     ${gun ? `<small>${status(gun)}</small>` : ''}
@@ -361,6 +362,7 @@ function weaponRows(item, modifiers, tuning) {
     rows.push(['狀態', '不可用（還沒做出行為）']);
     return rows;
   }
+  if (WEAPONS[item.key].type === 'special') return rows.concat(deviceRows(spec, tuning));
   const { damage, cooldown } = weaponStats(item, modifiers, tuning);
   // 牽引光束與換位雷射不傷人。
   if (spec.damage) rows.push(['攻擊力', statNumber.format(damage)]);
@@ -371,6 +373,26 @@ function weaponRows(item, modifiers, tuning) {
     rows.push(['耗電', (spec.drain ? '每步 ' : '每次 ') + statNumber.format(cost) + '（電池上限 ' + statNumber.format(tuning.battle.batteryMax) + '）']);
   } else rows.push(['彈藥', item.ammo === null || item.auto === true ? '無限（自動發射中）' : item.ammo + ' / ' + spec.ammo + ' 發']);
   return rows;
+}
+
+// 特殊裝備的說明列：耗電與多久能再用。
+function deviceRows(spec, tuning) {
+  const max = '（電池上限 ' + statNumber.format(tuning.battle.batteryMax) + '）';
+  const seconds = steps => statNumber.format(steps / 60) + ' 秒';
+  if (spec.form === 'horn') return [['耗電', '不耗電']];
+  if (spec.form === 'dash') return [['耗電', '每次 ' + statNumber.format(spec.cost) + max], ['持續', seconds(spec.duration)]];
+  const rows = [['耗電', '開著時每秒 ' + statNumber.format(spec.drain * 60) + max]];
+  if (spec.cooldown || spec.emptyCooldown) rows.push(['再啟動', `放開後 ${seconds(spec.cooldown)}、電池用完 ${seconds(spec.emptyCooldown)}`]);
+  return rows;
+}
+
+// 特殊裝備在戰鬥面板的狀態。
+function deviceStatus(gun, spec, battery) {
+  if (spec.form === 'horn') return '按一下';
+  if (spec.form === 'dash') return gun.cd > 0 ? '衝刺中' : battery < spec.cost ? '電量不足' : '按一下衝刺';
+  if (gun.active) return '開啟中';
+  if (gun.cd > 0) return '等候 ' + (gun.cd / 60).toFixed(1) + 's';
+  return battery < spec.drain ? '電量不足' : '按住開啟';
 }
 
 export function itemTooltip(state, target, tuning = DEFAULTS) {

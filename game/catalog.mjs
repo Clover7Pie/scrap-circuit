@@ -40,6 +40,12 @@ const THROWN = { form: 'throw', damage: 0, speed: 142.5, drag: 248 / 256, gravit
 const LANDMINE = { ...THROWN, rise: 5.5, shotRadius: 5.7, cooldown: 70, blast: 'medium', blastScale: 1.5, blastSteps: 24, limit: 3 };
 // 火焰：burn 是燃燒步數（每步扣 battle.burnDamage、不看裝甲，重複被燒只重設時間）。
 const FIRE = { damage: 0, color: '#ff9a3c' };
+// 特殊裝備（原作 0x0605E040～0x0605E7EC）。form 'hold' 按住才開，開著時每步耗電 drain（充電照常）；放開後要等 cooldown 步、
+// 電池用完要等 emptyCooldown 步才能再開。'dash' 按一下耗電 cost，速度設成 boost（原作速度值），duration 步後降回基準速度。
+// 'horn' 按一下出聲。flash 是護盾擋下後的閃光步數（期間再擋不另外扣電）；bounceDelay 是被反射的彈體幾步內打不到車；
+// rotate 是開著時每步車頭轉幾度（原作的旋轉裝置沒有再啟動延遲）。
+const DEVICE = { size: 0, form: 'hold', cooldown: 25, emptyCooldown: 60 };
+const SPIN = { ...DEVICE, weight: 17, drain: 48, cooldown: 0, emptyCooldown: 0 };
 
 // 數值表：車、武器、敵人、BOSS 與各種金額、秒數的預設值。純資料，可序列化；
 // 開局時傳入遊戲（Session／Battle），戰鬥與整局邏輯只從傳入的這份表讀取。
@@ -283,15 +289,15 @@ const TUNING = {
       cooldown: 90, dropSpeed: 199, scatter: 24, orbit: 1, diveGap: 12, diveReach: 260, fall: 3.2, muzzle: 13824,
     },
     waveT: { size: 4, weight: 20, ...WAVE_LARGE, muzzle: 13824 },
-    horn: { size: 0, weight: 0 },
-    shield: { size: 0, weight: 5 },
-    energyShield: { size: 0, weight: 10 },
-    reflectShield: { size: 0, weight: 15 },
-    dash: { size: 0, weight: 13 },
-    stealth: { size: 0, weight: 31 },
-    heat: { size: 0, weight: 38 },
-    spinLeft: { size: 0, weight: 17 },
-    spinRight: { size: 0, weight: 17 },
+    horn: { size: 0, weight: 0, form: 'horn' },
+    shield: { ...DEVICE, weight: 5, drain: 32, flash: 7 },
+    energyShield: { ...DEVICE, weight: 10, drain: 24 },
+    reflectShield: { ...DEVICE, weight: 15, drain: 48, bounceDelay: 4 },
+    dash: { size: 0, weight: 13, form: 'dash', cost: 6144, boost: 5632, duration: 8 },
+    stealth: { ...DEVICE, weight: 31, drain: 16 },
+    heat: { ...DEVICE, weight: 38, drain: 80, cooldown: 35 },
+    spinLeft: { ...SPIN, rotate: -15 },
+    spinRight: { ...SPIN, rotate: 15 },
   },
   // 爆炸四個等級（攻擊力、停頓、擊退照原作攻擊資料表 0x0606DF48 起，半徑照爆風碰撞資料 0x060722F0 起），敵我與自己都打得到。
   // 爆風持續 steps 步（砲彈直接打中車）或 groundSteps 步（落地、撞牆），期間車只要停頓和無敵過了就會再扣一次。
@@ -376,6 +382,7 @@ const CAR_INFO = {
 // 裝備的身分（不放進可調的數值表）：type 是種類（small 小型武器、main 主砲、special 特殊裝備）；
 // ready 表示行為已經做出來，沒有的顯示為不可用、不會出現在獎勵。turret 是戰車砲塔（T 級）：自己轉向敵人。
 // scarce 的電腦車只有彈數表上那幾發，不像其他武器用不完。
+// attack 是原作的攻擊種類，決定三種護盾怎麼應對：beam 光學、strike 打擊、沒寫的是 shell 實彈（火焰與爆炸看攻擊本身，見 attackKindOf）。
 const GRADES = { small: '小型武器', main: '主砲', special: '特殊裝備' };
 const WEAPON_INFO = {
   pilebunker: { name: '打樁槍', type: 'small', ready: true, desc: '近身戰用打擊武器：按住每隔一小段時間刺一下，擊退最強，每下耗 1 發。' },
@@ -429,16 +436,20 @@ const WEAPON_INFO = {
   clusterT: { name: '多彈頭砲', type: 'main', ready: true, turret: true, desc: '戰車砲塔自動瞄準，母彈分裂成 4 發追蹤飛彈。' },
   godbird: { name: '神鳥飛彈', type: 'main', ready: true, turret: true, desc: '在空中放出 4 顆子彈頭繞圈，再按一次依序俯衝。' },
   waveT: { name: 'T 型波導砲', type: 'main', ready: true, battery: true, turret: true, desc: '自動瞄準的戰車用波導砲，要充滿電才能發射。' },
-  horn: { name: '喇叭', type: 'special', desc: '喇叭' },
-  shield: { name: '護盾', type: 'special', desc: '開啟時讓所有攻擊無效' },
-  energyShield: { name: '能量護盾', type: 'special', desc: '吸收光束武器的能量' },
-  reflectShield: { name: '反射護盾', type: 'special', desc: '反射部分子彈和光束武器' },
-  dash: { name: '衝刺裝置', type: 'special', desc: '瞬間超級加速' },
-  stealth: { name: '隱形裝置', type: 'special', desc: '電子光學迷彩，讓追蹤無效' },
-  heat: { name: '發熱裝置', type: 'special', desc: '讓車體變得超高溫' },
-  spinLeft: { name: '左旋轉', type: 'special', desc: '超高速向左旋轉' },
-  spinRight: { name: '右旋轉', type: 'special', desc: '超高速向右旋轉' },
+  horn: { name: '喇叭', type: 'special', ready: true, desc: '按一下發出喇叭聲。' },
+  shield: { name: '護盾', type: 'special', ready: true, desc: '按住時讓所有攻擊無效，被擋下時改扣電池。' },
+  energyShield: { name: '能量護盾', type: 'special', ready: true, desc: '按住時吸收光束武器的能量，替電池充電；其他攻擊照樣受傷。' },
+  reflectShield: { name: '反射護盾', type: 'special', ready: true, desc: '按住時把子彈和光束彈回去，爆炸會擋下；火焰與打樁槍擋不住。' },
+  dash: { name: '衝刺裝置', type: 'special', ready: true, desc: '按一下往車頭方向瞬間超級加速，很耗電。' },
+  stealth: { name: '隱形裝置', type: 'special', ready: true, desc: '按住時隱形：追蹤武器、自動砲塔和電腦敵人都找不到你。' },
+  heat: { name: '發熱裝置', type: 'special', ready: true, desc: '按住時讓車體變得超高溫。只對電腦敵人有作用（電腦的反應還沒做出來）。' },
+  spinLeft: { name: '左旋轉', type: 'special', ready: true, desc: '按住時車頭超高速向左旋轉。' },
+  spinRight: { name: '右旋轉', type: 'special', ready: true, desc: '按住時車頭超高速向右旋轉。' },
 };
+for (const key of ['laserSpear', 'laserBlade', 'laserVulcan', 'triLaser', 'particleGun', 'waveSmall', 'plasma', 'changeLaser', 'neutron', 'waveMid', 'waveLarge', 'waveT']) {
+  WEAPON_INFO[key].attack = 'beam';
+}
+WEAPON_INFO.pilebunker.attack = 'strike';
 for (const entry of Object.values(WEAPON_INFO)) entry.grade = GRADES[entry.type];
 
 // BOSS 是一台強化過的原作車，車種每次從現有的車隨機挑一種。
@@ -519,6 +530,18 @@ export function mountProblem(car, slots, slot, mount, tuning = TUNING) {
   next[slot] = { ...item, mount };
   return loadProblem(car, next, tuning, slots);
 }
+
+// 一次攻擊屬於哪一類：fire 火焰、blast 爆炸（含車身衝撞與黑洞）、beam 光學、strike 打擊、shell 實彈。
+export function attackKindOf(attack) {
+  if (attack.burn) return 'fire';
+  if (attack.blasting) return 'blast';
+  return attack.attackKind ?? WEAPONS[attack.key]?.attack ?? 'shell';
+}
+
+// 這台車的 key 這種特殊裝備此刻開著嗎。
+export const deviceOn = (car, key) => car.guns.some(gun => gun?.key === key && gun.active === true);
+// 追蹤武器、自動砲塔與電腦找得到的車：活著、沒開隱形。
+export const targetable = car => car.hp > 0 && !car.removed && !deviceOn(car, 'stealth');
 
 // 做出行為、能開火的武器。
 export const usableWeapon = item => item != null && WEAPONS[item.key]?.ready === true && WEAPONS[item.key].type !== 'special';

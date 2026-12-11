@@ -93,6 +93,8 @@ let toastTimeout;
 let audioContext;
 let lastCountdown = 0;
 let lastShotTime = 0;
+// 播過的最後一聲喇叭（效果的編號）。
+let lastHorn = 0;
 let lastMessage = 0;
 let confirmAbandon = false;
 
@@ -291,6 +293,7 @@ function render(force = false) {
     routeDraft = null;
     phaseClock = performance.now();
     lastShotTime = -1;
+    lastHorn = 0;
     buttons.clear();
     if (state.phase !== 'lobby' && state.phase !== 'battle') down.clear();
   }
@@ -1132,6 +1135,12 @@ function frame(now) {
     if (state.battle.time > lastShotTime + .13 && state.battle.effects.some(effect => effect.kind === 'flash')) {
       lastShotTime = state.battle.time;
       sound(112 + Math.random() * 42, .075, .07, 'triangle');
+    }
+    for (const effect of state.battle.effects) {
+      if (effect.kind !== 'horn' || effect.id <= lastHorn) continue;
+      lastHorn = effect.id;
+      sound(330, .3, .2, 'square');
+      sound(415, .3, .2, 'square');
     }
   }
   requestAnimationFrame(frame);

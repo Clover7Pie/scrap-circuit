@@ -1,5 +1,5 @@
 import { Hazards, LOW_HEIGHT } from './battle-hazards.mjs';
-import { WEAPONS, canAutoFire, clamp, usableWeapon, weaponStats } from './catalog.mjs';
+import { WEAPONS, canAutoFire, clamp, targetable, usableWeapon, weaponStats } from './catalog.mjs';
 
 export const SHOT_PITCH = 2; // 子彈最多前進這麼遠就檢查一次碰撞，避免穿過碰撞區。
 // 不照射程消失、各有自己飛法的武器形式。
@@ -26,6 +26,7 @@ export class BattleEquipment {
       blast: (point, level, scale, steps) => this.#blastAt(point, level, scale, steps),
       radius: (level, scale = 1) => this.#tuning.blasts[level].radius * scale,
       barrage: item => this.shots.push({ ...item, id: this.#world.nextId(), form: 'fuse', age: 0, z: 0, flown: 0, range: Infinity }),
+      bounce: (item, car) => this.#bounce(item, car),
     });
   }
 
@@ -38,11 +39,12 @@ export class BattleEquipment {
     const { input } = car;
     this.#aimTurret(car, cars, tuning);
     car.guns.forEach((gun, index) => {
-      // 還沒做出行為的裝備只佔重量與容量。
-      if (!usableWeapon(gun)) return;
-      gun.cd = Math.max(0, gun.cd - 1);
+      if (!gun || !WEAPONS[gun.key].ready) return;
       const spec = tuning.weapons[gun.key];
       const bit = 1 << index;
+      // 特殊裝備不是武器：沒有自動發射，只照按鍵。
+      if (!usableWeapon(gun)) return this.#device(car, gun, spec, bit);
+      gun.cd = Math.max(0, gun.cd - 1);
       const auto = gun.auto === true && canAutoFire(gun, tuning);
       // 自動的近戰武器等敵人搆得到才出手，不對著空氣耗電；放置型等敵人靠近掛載的那一邊才放。
       const autoNow = auto && (!['melee', 'stab', ...PLACED].includes(spec.form) || this.#inReach(car, cars, gun, spec));
@@ -64,6 +66,50 @@ export class BattleEquipment {
     });
   }
 
+  // 按住類：開著時每步先扣電，放開或電池用完就關；沒開時倒數再啟動延遲（原作 0x0605E040 起各裝置共用的寫法）。
+  #device(car, gun, spec, bit) {
+    const held = Boolean(car.input.fire & bit);
+    const pressed = Boolean(car.input.press & bit);
+    if (spec.form === 'horn') {
+      if (pressed) this.#world.addEffect({ kind: 'horn', id: this.#world.nextId(), x: car.x, y: car.y, size: car.radius, life: .3, color: car.color });
+      return;
+    }
+    if (spec.form === 'dash') return this.#dash(car, gun, spec, pressed);
+    if (gun.active) {
+      car.battery = Math.max(0, car.battery - spec.drain);
+      if (!held || !car.battery) {
+        Object.assign(gun, { active: false, cd: car.battery ? spec.cooldown : spec.emptyCooldown });
+        return;
+      }
+    } else {
+      gun.cd = Math.max(0, gun.cd - 1);
+      if (!held || gun.cd > 0 || !this.#powered(car, spec.drain)) return;
+      gun.active = true;
+      car.battery -= spec.drain;
+    }
+    if (spec.rotate) car.angle += spec.rotate * DEG;
+  }
+
+  // 衝刺：速度直接設成 boost、行進方向改成車頭；duration 步後降回基準速度，這之前不能再按。
+  #dash(car, gun, spec, pressed) {
+    if (gun.cd > 0) {
+      if (--gun.cd > 0) return;
+      car.speed = car.refSpeed;
+    }
+    if (!pressed || !this.#powered(car, spec.cost)) return;
+    car.battery -= spec.cost;
+    gun.cd = spec.duration;
+    Object.assign(car, { speed: spec.boost, moveAngle: car.angle, boost: 16 });
+  }
+
+  // 反射護盾彈回：以車中心到命中點的方向做鏡面反射。之後幾步打不到車，而且打得到原本的射手。
+  #bounce(item, car) {
+    const normal = Math.atan2(item.y - car.y, item.x - car.x);
+    item.angle = angleDelta(2 * normal + Math.PI - item.angle, 0);
+    item.reflected = true;
+    item.deaf = this.#tuning.weapons.reflectShield.bounceDelay;
+  }
+
   // 降落傘炸彈與神鳥的子彈還在場上時：再按一次引爆一顆／叫它們俯衝。自動發射的神鳥在敵人進入俯衝範圍時才俯衝。
   // gun.followUp 給戰鬥面板顯示現在按下去會做什麼。回傳 true 表示這一槽這一步不能發射。
   #command(car, cars, gun, spec, index, tuning, autoNow) {
@@ -78,7 +124,7 @@ export class BattleEquipment {
       this.#explode(picked, true, tuning);
       picked.range = 0;
     }
-    const inReach = () => waiting.some(bird => cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && distance(bird, other) <= bird.diveReach));
+    const inReach = () => waiting.some(bird => cars.some(other => other.team !== car.team && targetable(other) && distance(bird, other) <= bird.diveReach));
     if (waiting.length && (pressed || autoNow && inReach())) this.#dive(waiting);
     return true;
   }
@@ -124,7 +170,8 @@ export class BattleEquipment {
 
   // 打擊線上碰得到的每一台車打一次；牆後面打不到。
   #strikeAhead(car, cars, gun, spec, tuning) {
-    const attack = { ...spec, damage: weaponStats(gun, car, tuning).damage };
+    // 近戰被反射護盾「彈回」只是擋掉，沒有彈體可以彈。
+    const attack = { ...spec, key: gun.key, damage: weaponStats(gun, car, tuning).damage };
     for (const other of cars) {
       if (other === car || other.hp <= 0 || other.removed) continue;
       const side = this.#reachedSide(car, other, gun, spec);
@@ -163,7 +210,7 @@ export class BattleEquipment {
 
   #inReach(car, cars, gun, spec) {
     const near = PLACED.includes(spec.form) ? other => this.#inDropRange(car, other, gun, spec) : other => this.#reachedSide(car, other, gun, spec);
-    return cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && near(other));
+    return cars.some(other => other.team !== car.team && targetable(other) && near(other));
   }
 
   // 敵人在掛載方向左右 dropAngle 度內、而且夠近（火焰槍看火舌搆得到的距離）。
@@ -218,7 +265,7 @@ export class BattleEquipment {
     const slot = car.guns.findIndex(gun => gun && WEAPONS[gun.key].turret);
     if (slot < 0) { car.turret = 0; return; }
     if (car.input.fire & 1 << slot) return;
-    const enemies = cars.filter(other => other.team !== car.team && other.hp > 0 && !other.removed);
+    const enemies = cars.filter(other => other.team !== car.team && targetable(other));
     const target = enemies.length ? enemies.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest) : null;
     const { turretTurn, turretReturn } = tuning.battle;
     const rate = (target ? turretTurn : turretReturn) * DEG;
@@ -311,6 +358,7 @@ export class BattleEquipment {
     for (const shot of this.shots) {
       // 同一步裡被引爆的彈體不再飛。
       if (!shot.range) continue;
+      if (shot.deaf) shot.deaf--;
       if (shot.form === 'missile' || shot.form === 'guided') this.#fly(shot, cars, tuning);
       else if (shot.form === 'cluster') this.#carry(shot, cars, born);
       else if (shot.form === 'lob') this.#lob(shot, cars);
@@ -358,8 +406,10 @@ export class BattleEquipment {
     return touched;
   }
 
+  // 剛彈回來的彈體暫時打不到車；彈回過的打得到射手自己。
   #contact(shot, cars) {
-    return cars.some(car => car.id !== shot.owner && car.hp > 0 && !car.removed && this.#strikeWith(shot, car));
+    if (shot.deaf) return false;
+    return cars.some(car => (car.id !== shot.owner || shot.reflected) && car.hp > 0 && !car.removed && this.#strikeWith(shot, car));
   }
 
   // 子彈、砲彈與光束：直線飛到射程盡頭。
@@ -531,11 +581,19 @@ export class BattleEquipment {
       return false;
     }
     if (shot.form === 'swap') {
-      return this.#world.touch(car, shot.x, shot.y, shot.shotRadius) !== null && this.#world.swap(shot.owner, car, shot.stopSteps);
+      // 換位雷射只怕反射護盾；彈回來打到射手自己也換不了位。
+      if (car.id === shot.owner || this.#world.touch(car, shot.x, shot.y, shot.shotRadius) === null) return false;
+      if (!this.#world.reflects(car)) return this.#world.swap(shot.owner, car, shot.stopSteps);
+      this.#bounce(shot, car);
+      return false;
     }
     const hit = this.#world.hit(car, shot, shot.shotRadius);
-    if (hit && shot.form === 'plasma') this.#world.slow(car, shot);
-    return hit;
+    if (hit === 'reflect') {
+      this.#bounce(shot, car);
+      return false;
+    }
+    if (hit === 'hurt' && shot.form === 'plasma') this.#world.slow(car, shot);
+    return Boolean(hit);
   }
 
   // 貫穿光束對每台車最多打兩次：進去時打碰到的那一面，飛過車身中心後再打另一面（原作量到的是正背面各一次）。
@@ -544,20 +602,28 @@ export class BattleEquipment {
     if (mark === 'done') return;
     const side = this.#world.touch(car, shot.x, shot.y, shot.shotRadius);
     if (!side) return;
+    // 被彈回去的貫穿光束重新算：對同一台車又能打兩次。
+    const strike = (face, from) => {
+      const result = this.#world.strike(car, shot, face, from);
+      if (result !== 'reflect') return result;
+      this.#bounce(shot, car);
+      shot.marks = {};
+      return false;
+    };
     if (!mark) {
-      if (this.#world.strike(car, shot, side, shot)) shot.marks[car.id] = side;
+      if (strike(side, shot)) shot.marks[car.id] = side;
       return;
     }
     const [ux, uy] = [Math.cos(shot.angle), Math.sin(shot.angle)];
     if ((shot.x - car.x) * ux + (shot.y - car.y) * uy <= 0) return;
     // 穿出時的擊退照樣往光束飛的方向。
     const from = { x: car.x - ux, y: car.y - uy };
-    if (this.#world.strike(car, shot, mark === 'front' ? 'rear' : 'front', from)) shot.marks[car.id] = 'done';
+    if (strike(mark === 'front' ? 'rear' : 'front', from)) shot.marks[car.id] = 'done';
   }
 
   // cars 裡離彈體最近的活著的敵車；沒有是 null。
   #nearest(shot, cars) {
-    const enemies = cars.filter(car => car.team !== shot.team && car.hp > 0 && !car.removed);
+    const enemies = cars.filter(car => car.team !== shot.team && targetable(car));
     return enemies.length ? enemies.reduce((closest, next) => distance(shot, next) < distance(shot, closest) ? next : closest) : null;
   }
 

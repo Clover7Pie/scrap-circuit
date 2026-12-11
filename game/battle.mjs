@@ -1,13 +1,14 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
 import { oilSpin } from './battle-hazards.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, clamp, defaultLoadout, defaultTuning, mergeTuning, pick, usableWeapon, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 const STEP = 1 / 60; // 原作的一次更新 ＝ 本作的一步（1/60 秒）；速度值 ÷ 256 ＝ 每步移動的像素
 const ENEMY_SPAWN_DISTANCE = 400;
 const EASE_HOME = 2; // 固定靶每步回原位的距離
+const ROLL_STEP = 8; // 一次最多前進這麼遠就檢查一次牆（衝刺時一步超過 20 點，不分段會穿牆）。
 // rotate 只有鍵盤模式會給（全方向車的轉車頭鍵）；null 表示滑鼠或電腦，全方向車照車頭前進後退。
 const STOP = { throttle: 0, turn: 0, aim: null, rotate: null, fire: 0, press: 0 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -45,6 +46,7 @@ export class Battle {
         return side !== null && this.strike(car, attack, side, attack);
       },
       touch: (car, x, y, radius) => this.touchSide(car, x, y, radius),
+      reflects: car => !this.immune(car) && deviceOn(car, 'reflectShield'),
       strike: (car, attack, side, from) => this.strike(car, attack, side, from),
       pull: (car, anchor, radius, force) => this.pull(car, anchor, radius, force),
       // 打倒的車（含重置過的靶車）身上沒有待處理的受擊，不套減速。
@@ -130,7 +132,8 @@ export class Battle {
       id, name, team, kind, color, rule, hpScale, x, y, angle, moveAngle: angle, speed: 0, hp: 0, maxHp: 0,
       input: { ...STOP }, guns, turret: 0, shield: 0, revive: 0, removed: false, power: 1, cooldown: 1,
       hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null,
-      battery: this.tuning.battle.batteryStart, slow: 0, burn: 0, oil: null,
+      // flash、boost：護盾擋下後的閃光、衝刺火焰還剩幾步。
+      battery: this.tuning.battle.batteryStart, slow: 0, burn: 0, oil: null, flash: 0, boost: 0,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
     this.applyCarStats(car);
@@ -286,7 +289,10 @@ export class Battle {
     const players = alive.filter(car => car.team === 0);
     for (const car of this.cars) {
       car.shield = Math.max(0, car.shield - STEP);
+      car.flash = Math.max(0, car.flash - 1);
+      car.boost = Math.max(0, car.boost - 1);
       if (car.hp <= 0) {
+        this.switchOff(car);
         if (this.type === 'test' && !car.removed) this.resetDummy(car);
         if (this.type !== 'test' && car.team === 0 && !car.removed) this.tryRevive(car, players);
         continue;
@@ -440,13 +446,19 @@ export class Battle {
   resetDummy(car) {
     car.hp = car.maxHp;
     car.speed = 0;
-    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null, battery: this.tuning.battle.batteryStart });
+    this.switchOff(car);
+    Object.assign(car, { hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null, flash: 0, boost: 0, battery: this.tuning.battle.batteryStart });
     const { x, y } = car.home ?? this.arena.spawn;
     Object.assign(car, { x, y, angle: car.team === 1 ? Math.PI : 0 });
     car.moveAngle = car.angle;
     if (car.team === 0) {
       for (const gun of car.guns.filter(Boolean)) gun.ammo = this.tuning.weapons[gun.key].ammo ?? null;
     }
+  }
+
+  // 倒下的車：開著的裝置全部關掉，再啟動延遲也歸零。
+  switchOff(car) {
+    for (const gun of car.guns) if (gun) Object.assign(gun, { active: false, cd: 0 });
   }
 
   tryRevive(car, teammates) {
@@ -594,28 +606,34 @@ export class Battle {
 
   // 沿行進方向走一步，兩個軸分開試，才能貼著牆滑；撞牆時速度打折，wallPull 度內把行進方向轉回車頭。
   roll(car, wallPull = 0) {
-    const step = car.speed / 256;
-    const x = car.x + Math.cos(car.moveAngle) * step;
-    const y = car.y + Math.sin(car.moveAngle) * step;
-    const safeX = !this.blocked(x, car.y, car.radius);
-    if (safeX) car.x = x;
-    const safeY = !this.blocked(car.x, y, car.radius);
-    if (safeY) car.y = y;
-    if (!safeX || !safeY) {
+    const count = Math.max(1, Math.ceil(Math.abs(car.speed) / 256 / ROLL_STEP));
+    const step = car.speed / 256 / count;
+    let bumped = false;
+    for (let part = 0; part < count; part++) {
+      const x = car.x + Math.cos(car.moveAngle) * step;
+      const y = car.y + Math.sin(car.moveAngle) * step;
+      const safeX = !this.blocked(x, car.y, car.radius);
+      if (safeX) car.x = x;
+      const safeY = !this.blocked(car.x, y, car.radius);
+      if (safeY) car.y = y;
+      bumped ||= !safeX || !safeY;
+    }
+    if (bumped) {
       car.speed *= this.tuning.battle.wallSlowdown;
       car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -wallPull * DEG, wallPull * DEG);
     }
   }
 
-  // 電腦車（A 型打法的簡化版）：只打最近的玩家車；目標在正前方 fireAngle 度內才開火；
+  // 電腦車（A 型打法的簡化版）：只打最近、沒隱形的玩家車；目標在正前方 fireAngle 度內才開火；
   // 正前方且距離夠遠時衝過去，其他情況距離大於 keepDistance 就靠近，否則往反方向開拉開距離；要轉很大的角度時只踩一小半油門。
   think(car, players) {
     const rules = this.tuning.enemy;
     car.attack -= STEP;
     const input = { ...STOP };
     car.input = input;
-    if (car.role === 'dummy' || !players.length) return;
-    const target = players.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest);
+    const visible = players.filter(targetable);
+    if (car.role === 'dummy' || !visible.length) return;
+    const target = visible.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest);
     const range = distance(car, target);
     const toTarget = angleTo(car, target);
     const aligned = Math.abs(angleDelta(toTarget, car.angle)) <= rules.fireAngle * DEG;
@@ -696,25 +714,56 @@ export class Battle {
     return true;
   }
 
+  // 開著的護盾怎麼應對這一擊（原作 0x060456F4 的判斷順序）：'reflect' 彈回去、'absorb' 吸收成電力、'block' 擋下並扣電；
+  // 擋不住是 null。扣的電是攻擊力原值（火焰是燃燒步數）。
+  guard(car, attack, side) {
+    const kind = attackKindOf(attack);
+    const reflect = deviceOn(car, 'reflectShield');
+    const drain = () => { car.battery = Math.max(0, car.battery - (attack.burn || attack.damage)); };
+    if (reflect && (kind === 'shell' || kind === 'beam')) return 'reflect';
+    if (kind === 'beam' && deviceOn(car, 'energyShield')) {
+      const gain = Math.max(0, attack.damage - car.armor[side]);
+      car.battery = Math.min(this.tuning.battle.batteryMax, car.battery + gain);
+      return 'absorb';
+    }
+    const shield = deviceOn(car, 'shield');
+    // 護盾閃光期間再被擋下不另外扣電。
+    if (shield && !car.flash) {
+      drain();
+      car.flash = this.tuning.weapons.shield.flash;
+      return 'block';
+    }
+    if (reflect && (shield || kind === 'blast')) {
+      drain();
+      return 'block';
+    }
+    return shield ? 'block' : null;
+  }
+
   // 一次攻擊命中：傷害 ＝ 攻擊力 － 被打那一面的裝甲，≤ 0 就不受傷、也沒有後續；有傷害則依序停頓、無敵、擊退。
-  // 火焰（有 burn）不直接扣血，改成燃燒，重複被燒只重設時間。
-  // 回傳 false 表示車在停頓或無敵、打不到（子彈會穿過）；true 表示這發攻擊已經用掉。
+  // 火焰（有 burn）不直接扣血，改成燃燒，重複被燒只重設時間。護盾擋下的照樣停頓與無敵；彈回與吸收的不擊退。
+  // 回傳 false 表示車在停頓或無敵、打不到（子彈會穿過）；'reflect' 表示彈體要彈回去；'hurt' 表示真的傷到了；
+  // true 表示這發攻擊用掉了但沒傷到。
   strike(car, attack, side, from) {
     if (this.immune(car)) return false;
-    if (attack.burn) car.burn = attack.burn;
+    const guard = this.guard(car, attack, side);
+    if (guard) this.effects.push({ kind: 'ring', x: car.x, y: car.y, size: car.radius + 16, life: .2, color: '#9cf2c4' });
+    else if (attack.burn) car.burn = attack.burn;
     else {
       const amount = attack.damage - car.armor[side];
       if (amount <= 0) return true;
-      if (this.damage(car, amount)) return true;
+      if (this.damage(car, amount)) return 'hurt';
     }
+    const knocked = guard !== 'reflect' && guard !== 'absorb';
     const dx = car.x - from.x;
     const dy = car.y - from.y;
     const length = Math.hypot(dx, dy);
     const [ux, uy] = length > 1e-6 ? [dx / length, dy / length] : [Math.cos(car.angle), Math.sin(car.angle)];
     car.hitStop = attack.hitStop;
     car.recover = car.hitStop <= 0; // 沒有停頓時，下一步直接開始無敵與擊退
-    car.pending = { invuln: attack.invuln, knockSteps: attack.knockSteps, force: attack.knockForce, dx: ux, dy: uy };
-    return true;
+    car.pending = { invuln: attack.invuln, knockSteps: knocked ? attack.knockSteps : 0, force: attack.knockForce, dx: ux, dy: uy };
+    if (guard) return guard === 'reflect' ? 'reflect' : true;
+    return 'hurt';
   }
 
   // 車身此刻是不是武器（壓路機高速時）：回傳要打出去的攻擊，不是就回傳 null。
@@ -722,7 +771,7 @@ export class Battle {
     const { body } = this.tuning.cars[car.kind];
     if (!body || car.speed < body.lowSpeed) return null;
     const { hitStop, invuln, knockSteps, knockForce } = body;
-    return { damage: car.speed >= body.highSpeed ? body.highDamage : body.lowDamage, hitStop, invuln, knockSteps, knockForce };
+    return { attackKind: 'blast', damage: car.speed >= body.highSpeed ? body.highDamage : body.lowDamage, hitStop, invuln, knockSteps, knockForce };
   }
 
   // 車撞車：每一對車在剛接觸的那一步算一次（黏在一起推擠不重複算）。
@@ -806,8 +855,8 @@ export class Battle {
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, battery, slow, burn, oil, guns }) =>
-        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), guns })),
+      cars: this.cars.filter(car => !car.removed && (car.team === 0 || car.hp > 0)).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns }) =>
+        ({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, revive, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), flash: flash > 0, boost, guns })),
       shots: this.#equipment.viewShots(),
       hazards: this.#equipment.viewHazards(),
       beams: this.#equipment.viewBeams(),

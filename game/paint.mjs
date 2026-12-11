@@ -1,6 +1,6 @@
 ﻿import { arenaById } from './arena.mjs';
 import { battleCamera, DEFAULT_CAMERA, worldToCanvas } from './camera.mjs';
-import { CARS, COLORS, WEAPONS, clamp } from './catalog.mjs';
+import { CARS, COLORS, WEAPONS, clamp, deviceOn } from './catalog.mjs';
 import { SPRITES } from './sprites/index.mjs';
 
 const TAU = Math.PI * 2;
@@ -96,7 +96,8 @@ export function drawVehicle(context, car, scale = 1, tuning) {
   const wreck = car.hp <= 0;
   const kind = Object.hasOwn(CARS, car.kind) ? car.kind : 'buggy';
   context.save();
-  context.globalAlpha = wreck ? .47 : 1;
+  // 隱形的車半透明。
+  context.globalAlpha = wreck ? .47 : car.guns && deviceOn(car, 'stealth') ? .35 : 1;
   const sheet = sprite(kind);
   if (!sheet) drawPlainCar(context, car);
   else {
@@ -111,6 +112,39 @@ export function drawVehicle(context, car, scale = 1, tuning) {
     context.drawImage(sheet, direction * cell.width, row * cell.height, cell.width, cell.height,
       origin.x + left * zoom * scale, origin.y + top * zoom * scale, cell.width * zoom * scale, cell.height * zoom * scale);
     drawCannon(context, car, scale, origin, zoom);
+  }
+  context.restore();
+}
+
+// 特殊裝備開著時罩在車上的樣子：三種護盾是不同顏色的球（護盾擋下時變亮）、發熱是橘色火罩、旋轉是兩道弧、衝刺在車尾噴火。
+const BUBBLES = { shield: '#7fe0a0', energyShield: '#ff8fd0', reflectShield: '#8cc8ff', heat: '#ff7a2f' };
+function drawDevices(context, car, time) {
+  if (car.hp <= 0 || !car.guns) return;
+  context.save();
+  context.lineWidth = 2;
+  if (car.boost) {
+    for (let puff = 0; puff < 3; puff++) {
+      const back = car.radius + 6 + puff * 11;
+      circle(context, car.x - Math.cos(car.angle) * back, car.y - Math.sin(car.angle) * back, 9 - puff * 2, ['#ffe27a', '#ff9a3c', '#ff5a2a88'][puff]);
+    }
+  }
+  let ring = car.radius + 9;
+  for (const [key, color] of Object.entries(BUBBLES)) {
+    if (!deviceOn(car, key)) continue;
+    circle(context, car.x, car.y, ring, color + (key === 'shield' && car.flash ? '88' : '33'));
+    circle(context, car.x, car.y, ring, color + 'dd', true);
+    ring += 4;
+  }
+  for (const [key, way] of [['spinLeft', -1], ['spinRight', 1]]) {
+    if (!deviceOn(car, key)) continue;
+    context.strokeStyle = '#a6f27acc';
+    context.lineWidth = 4;
+    for (const half of [0, Math.PI]) {
+      const from = time * 18 * way + half;
+      context.beginPath();
+      context.arc(car.x, car.y, car.radius + 7, from, from + 1.9);
+      context.stroke();
+    }
   }
   context.restore();
 }
@@ -309,6 +343,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
       context.restore();
     }
     drawVehicle(context, car, 1, tuning);
+    drawDevices(context, car, battle.time);
     // 燃燒中的車頭尾冒火。
     if (car.burn && car.hp > 0 && !drawPicture(context, 'burn', car.x, car.y, car.radius * 3)) circle(context, car.x, car.y, car.radius * .7, '#ff7a2f99');
     context.textAlign = 'center';
@@ -330,6 +365,9 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     context.lineWidth = 2;
     if (effect.kind === 'blast') drawBlast(context, effect);
     else if (effect.kind === 'stab') drawReach(context, effect.key, effect, false);
+    else if (effect.kind === 'horn') {
+      for (const grow of [8, 18]) circle(context, effect.x, effect.y, effect.size + grow + (.3 - effect.life) * 60, effect.color, true);
+    }
     else circle(context, effect.x, effect.y, effect.kind === 'ring' ? effect.size * (1 - effect.life) : effect.size * .42, effect.color, effect.kind === 'ring');
     context.restore();
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, worldToCanvas } from '../game/camera.mjs';
-import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
+import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -3540,7 +3540,8 @@ test('金手指畫面：表單包含每個欄位，改過的欄位有標示並�
 test('金手指分類：每台車、每把能用的武器各一顆按鈕，其他裝備合成一類，加上電腦敵車、戰鬥規則、回復，每個欄位組都歸得到類', async () => {
   const { tuningCategories, tuningFormHtml, tuningTabsHtml } = await tuningData();
   const defaults = defaultTuning();
-  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).filter(key => WEAPONS[key].ready).map(key => 'weapons.' + key), 'weapons.pending', 'blasts', 'enemy', 'battle', 'economy'];
+  // 裝備全部做出行為後沒有「尚未可用」這一類。
+  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'blasts', 'enemy', 'battle', 'economy'];
   assert.deepEqual(tuningCategories(defaults).map(category => category.id), ids);
   assert.deepEqual(tuningCategories(defaults)[0], { id: 'cars.buggy', title: '越野車', subtitle: '輪胎車' });
   for (const { title, subtitle } of tuningCategories(defaults)) assert.match(title + subtitle, /[一-鿿]/);
@@ -4105,7 +4106,7 @@ test('預設裝備：9 台車的原作配置開局就有能用的武器，不用
   });
 });
 
-test('還沒做出行為的裝備（目前只剩特殊裝備）：按鍵與自動開火都不會發射，也沒有自動開火開關', () => {
+test('特殊裝備不是武器：按鍵不會發射彈體，也沒有自動開火開關', () => {
   const { battle, own, spawn } = lab(undefined, 9, 'buggy', true);
   battle.cars = [own];
   place(own, spawn.x, spawn.y, 0);
@@ -4198,14 +4199,15 @@ test('彈藥每場重置：下一場戰鬥是滿的，沒有通用彈藥包', ()
   assert.equal(session.players[0].ammo, undefined);
 });
 
-test('裝備畫面：大廳與路線圖看得出每件的掛載方式，不能用的標示不可用', () => {
+test('裝備畫面：大廳與路線圖看得出每件的掛載方式，特殊裝備沒有自動開火', () => {
   const lobbyHtml = lobby(new Session(profile, 1, seeded(51)).view('host'), '', uiFor());
   const mapHtml = campaign(mapSession().view('host'), '', uiFor());
   for (const html of [lobbyHtml, mapHtml]) {
     const cells = html.split('class="slot-cell').slice(1, 7);
     assert.equal(cells.length, 6);
     assert.deepEqual(cells.map(cell => cell.match(/class="mount-tag[^"]*"[^>]*>([^<]+)</)?.[1]), ['特殊', '朝前', '主砲', '朝後', '朝前', '朝後']);
-    assert.deepEqual(cells.map(cell => cell.includes('slot-note">不可用')), [true, false, false, false, false, false]);
+    assert.deepEqual(cells.map(cell => cell.includes('slot-note">不可用')), [false, false, false, false, false, false]);
+    assert.deepEqual(cells.map(cell => /data-act="auto-fire"/.test(cell)), [false, true, true, true, true, true]);
     assert.deepEqual(cells.map(cell => /data-act="mount"/.test(cell)), [false, true, false, true, true, true]);
     assert.match(html, /朝前 2\/2/);
     assert.match(html, /朝後 2\/2/);
@@ -4240,7 +4242,7 @@ test('大廳：換車換成那台車的預設裝備；自動開火可整組開�
   assert.equal(session.lobbyBattle.cars.find(car => car.id === 'host').guns[2].auto, true);
 });
 
-test('換裝不能讓身上一件能用的武器都不剩：不可用的裝備蓋不掉唯一的火神砲', () => {
+test('換裝不能讓身上一件能用的武器都不剩：特殊裝備蓋不掉唯一的火神砲', () => {
   const session = mapSession();
   const [player] = session.players;
   const [shield, vulcan] = player.slots;
@@ -5792,4 +5794,315 @@ test('放置型、黑洞與火焰：原作圖都有，畫得出來', async () =>
     run(battle, key === 'blackhole' ? 150 : 40);
     await drawing(async ({ canvas }) => assert.doesNotThrow(() => paintArena(canvas, battle.view(), 'host', 'whole', battle.tuning), key));
   }
+});
+
+// ── 護盾與特殊裝置 ──
+const device = (key, id = 950) => ({ id, key, level: 1, mount: 'special', cd: 0, auto: false });
+// 槽 1 放特殊裝備的練習場；之後用 held(battle, n) 按住它 n 步。
+const gadget = (key, options) => {
+  const room = armed(key, { open: true, ...options });
+  room.own.guns[1] = device(key, 900);
+  return room;
+};
+const held = (battle, steps = 1, press = false) => {
+  for (let step = 0; step < steps; step++) {
+    battle.setInput('host', { ...idle, fire: 1 << 1, press: press && !step ? 1 << 1 : 0 });
+    battle.step();
+  }
+};
+const released = (battle, steps = 1) => {
+  battle.setInput('host', idle);
+  run(battle, steps);
+};
+// 靶車的按鍵每一步被電腦蓋掉；讓它一直按著槽 1 的裝置。
+const holding = (battle, car, key) => {
+  car.guns[1] = device(key);
+  const think = battle.think.bind(battle);
+  battle.think = (subject, players) => {
+    think(subject, players);
+    if (subject === car) car.input.fire = 1 << 1;
+  };
+  run(battle, 1);
+  assert.equal(car.guns[1].active, true, key);
+};
+
+test('攻擊種類照原作：實彈、光學、打擊分開，火焰與爆炸看攻擊本身', () => {
+  const { weapons } = defaultTuning();
+  const kinds = Object.keys(weapons).filter(key => WEAPONS[key].type !== 'special')
+    .reduce((groups, key) => ({ ...groups, [WEAPONS[key].attack ?? 'shell']: [...groups[WEAPONS[key].attack ?? 'shell'] ?? [], key] }), {});
+  assert.deepEqual(kinds.beam.sort(), ['changeLaser', 'laserBlade', 'laserSpear', 'laserVulcan', 'neutron', 'particleGun', 'plasma', 'triLaser', 'waveLarge', 'waveMid', 'waveSmall', 'waveT']);
+  assert.deepEqual(kinds.strike, ['pilebunker']);
+  for (const key of ['vulcan', 'buzzsaw', 'bomb1lb', 'ap88', 'he125', 'firebird', 'godbird']) assert.ok(kinds.shell.includes(key), key);
+  assert.equal(attackKindOf({ ...weapons.fireGun, key: 'fireGun' }), 'fire');
+  assert.equal(attackKindOf({ ...defaultTuning().blasts.small, blasting: true }), 'blast');
+});
+
+test('三種護盾對五類攻擊的結果照原作', () => {
+  const { weapons, blasts: levels } = defaultTuning();
+  const attacks = {
+    shell: { ...weapons.vulcan, key: 'vulcan' },
+    beam: { ...weapons.laserVulcan, key: 'laserVulcan' },
+    blast: { ...levels.small, blasting: true },
+    fire: { ...weapons.fireGun, key: 'fireGun' },
+    strike: { ...weapons.pilebunker, key: 'pilebunker' },
+  };
+  const expected = {
+    shield: { shell: 'block', beam: 'block', blast: 'block', fire: 'block', strike: 'block' },
+    energyShield: { shell: 'hurt', beam: 'absorb', blast: 'hurt', fire: 'hurt', strike: 'hurt' },
+    reflectShield: { shell: 'reflect', beam: 'reflect', blast: 'block', fire: 'hurt', strike: 'hurt' },
+  };
+  for (const [key, row] of Object.entries(expected)) {
+    for (const [kind, outcome] of Object.entries(row)) {
+      const { battle, own, spawn } = gadget(key);
+      own.guns[1].active = true;
+      own.battery = 20000;
+      const attack = { ...attacks[kind], x: spawn.x + 30, y: spawn.y };
+      const power = attack.burn || attack.damage;
+      const result = battle.strike(own, attack, 'front', attack);
+      const label = key + ' × ' + kind;
+      assert.equal(result, outcome === 'reflect' ? 'reflect' : outcome === 'hurt' ? 'hurt' : true, label);
+      assert.equal(lostOf(own), outcome === 'hurt' && !attack.burn ? attack.damage - own.armor.front : 0, label);
+      assert.equal(own.burn, outcome === 'hurt' ? attack.burn ?? 0 : 0, label);
+      const charge = { block: -power, absorb: attack.damage - own.armor.front, hurt: 0, reflect: 0 }[outcome];
+      assert.equal(own.battery, 20000 + charge, label);
+      // 擋下、彈回、吸收的照樣停頓與無敵；彈回與吸收的不擊退。
+      assert.equal(own.hitStop, attack.hitStop, label);
+      assert.equal(own.pending.invuln, attack.invuln, label);
+      assert.equal(own.pending.knockSteps, ['reflect', 'absorb'].includes(outcome) ? 0 : attack.knockSteps, label);
+    }
+  }
+});
+
+test('護盾閃光期間再擋不另外扣電；反射護盾擋爆炸每次都扣；兩種都開時照原作順序', () => {
+  const { battle, own, spawn } = gadget('shield');
+  own.guns[2] = device('reflectShield', 951);
+  const strike = attack => {
+    own.hitStop = 0;
+    const before = own.battery;
+    const result = battle.strike(own, { x: spawn.x + 30, y: spawn.y, ...attack }, 'front', { x: spawn.x + 30, y: spawn.y });
+    return [result, before - own.battery];
+  };
+  const { weapons, blasts: levels } = battle.tuning;
+  const shell = { ...weapons.vulcan, key: 'vulcan' };
+  const blast = { ...levels.small, blasting: true };
+  own.battery = 30000;
+  own.guns[1].active = true;
+  assert.deepEqual(strike(blast), [true, 1152]);
+  assert.equal(own.flash, 7);
+  assert.deepEqual(strike(shell), [true, 0], '閃光中');
+  own.flash = 0;
+  assert.deepEqual(strike(shell), [true, 896]);
+  own.guns[2].active = true;
+  assert.deepEqual(strike(shell), ['reflect', 0], '反射排在護盾前面');
+  assert.deepEqual(strike(blast), [true, 1152], '護盾閃光中換反射護盾扣');
+  own.guns[1].active = false;
+  assert.deepEqual(strike(blast), [true, 1152]);
+  assert.deepEqual(strike(blast), [true, 1152]);
+  // 電不夠付攻擊力時扣到 0。
+  own.battery = 100;
+  assert.deepEqual(strike(blast), [true, 100]);
+});
+
+test('反射護盾：子彈彈回去打到射手自己，靶車沒事', () => {
+  const { battle, own, dummy } = duel('vulcan', 100);
+  holding(battle, dummy, 'reflectShield');
+  once(battle);
+  run(battle, 30);
+  assert.equal(lostOf(dummy), 0);
+  assert.equal(lostOf(own), 896 - own.armor.front);
+});
+
+test('反射護盾：貫穿光束彈回去，換位雷射彈回來不會跟自己換位', () => {
+  const wave = duel('waveSmall', 150);
+  holding(wave.battle, wave.dummy, 'reflectShield');
+  once(wave.battle);
+  run(wave.battle, 60);
+  assert.equal(lostOf(wave.dummy), 0);
+  assert.ok(lostOf(wave.own) > 0);
+
+  const swap = duel('changeLaser', 120);
+  holding(swap.battle, swap.dummy, 'reflectShield');
+  const before = [swap.own.x, swap.dummy.x];
+  once(swap.battle);
+  run(swap.battle, 90);
+  assert.deepEqual([swap.own.x, swap.dummy.x], before);
+});
+
+test('護盾擋下電漿火球不會減速；能量護盾吸成電力也不會', () => {
+  for (const key of ['shield', 'energyShield']) {
+    const { battle, dummy } = duel('plasma', 100);
+    holding(battle, dummy, key);
+    dummy.battery = 20000;
+    once(battle);
+    run(battle, 30);
+    assert.equal(dummy.slow, 0, key);
+    assert.equal(lostOf(dummy), 0, key);
+    assert.ok(key === 'shield' ? dummy.battery < 20000 : dummy.battery > 20000 + 2000, key);
+  }
+});
+
+test('按住類裝置：每步扣電（充電照常），放開要等 25 步（發熱 35 步）才能再開', () => {
+  for (const [key, drain, wait] of [['shield', 32, 25], ['energyShield', 24, 25], ['reflectShield', 48, 25], ['heat', 80, 35]]) {
+    const { battle, own } = gadget(key);
+    held(battle, 10);
+    assert.equal(own.guns[1].active, true, key);
+    assert.equal(own.battery, 8192 + 10 * (24 - drain), key);
+    released(battle);
+    assert.equal(own.guns[1].active, false, key);
+    assert.equal(own.guns[1].cd, wait, key);
+    held(battle, wait - 1);
+    assert.equal(own.guns[1].active, false, key);
+    held(battle);
+    assert.equal(own.guns[1].active, true, key);
+  }
+  // 隱形耗得比充得少，停著開不會掉電。
+  const { battle, own } = gadget('stealth');
+  held(battle, 10);
+  assert.equal(own.battery, 8192 + 10 * (24 - 16));
+});
+
+test('電池用完裝置自動關閉，60 步後還按著就再開', () => {
+  const { battle, own } = gadget('shield');
+  own.battery = 100;
+  held(battle);
+  assert.equal(own.guns[1].active, true);
+  let steps = 0;
+  while (own.guns[1].active && steps++ < 50) held(battle);
+  assert.equal(own.battery, 0);
+  assert.equal(own.guns[1].cd, 60);
+  held(battle, 59);
+  assert.equal(own.guns[1].active, false);
+  held(battle);
+  assert.equal(own.guns[1].active, true);
+});
+
+test('停頓中裝置維持開著、不扣電；倒下就全部關掉', () => {
+  const { battle, own } = gadget('reflectShield');
+  held(battle, 3);
+  own.hitStop = 5;
+  const before = own.battery;
+  held(battle, 5);
+  assert.equal(own.battery, before);
+  assert.equal(own.guns[1].active, true);
+  battle.type = 'normal';
+  own.hp = 0;
+  held(battle);
+  assert.equal(own.guns[1].active, false);
+});
+
+test('旋轉裝置：按住時車頭每步轉 15 度，放開馬上能再開', () => {
+  for (const [key, way] of [['spinLeft', -1], ['spinRight', 1]]) {
+    const { battle, own } = gadget(key);
+    held(battle, 4);
+    assert.ok(angleGap(own.angle, way * 60 * Math.PI / 180) < 1e-9, key);
+    released(battle);
+    assert.equal(own.guns[1].cd, 0);
+    held(battle);
+    assert.equal(own.guns[1].active, true);
+  }
+});
+
+test('衝刺：按一下速度跳到 5632、8 步後降回基準速度；按住不會連發，電不夠沒反應', () => {
+  const { battle, own, spawn } = gadget('dash');
+  held(battle, 1, true);
+  assert.equal(own.speed, 5632);
+  assert.equal(own.battery, 8192 + 24 - 6144);
+  const from = own.x;
+  held(battle, 7);
+  assert.ok(own.x - from > 7 * 20);
+  assert.ok(own.speed > own.refSpeed);
+  held(battle);
+  assert.equal(own.speed, own.refSpeed);
+  held(battle, 20);
+  assert.ok(own.speed < own.refSpeed, '按住不會再衝');
+  const poor = gadget('dash');
+  poor.own.battery = 6000;
+  held(poor.battle, 1, true);
+  assert.equal(poor.own.speed, 0);
+  assert.ok(spawn);
+});
+
+test('衝刺撞不穿薄牆', () => {
+  const { battle, own, spawn } = gadget('dash');
+  battle.blocked = x => x > spawn.x + 100 && x < spawn.x + 110;
+  held(battle, 1, true);
+  run(battle, 20);
+  assert.ok(own.x <= spawn.x + 100, String(own.x - spawn.x));
+});
+
+test('喇叭：新按下出一聲，不耗電', () => {
+  const { battle, own } = gadget('horn');
+  const horns = () => battle.effects.filter(effect => effect.kind === 'horn');
+  held(battle, 1, true);
+  held(battle, 3);
+  assert.equal(horns().length, 1);
+  assert.equal(own.battery, 8192 + 4 * 24);
+  held(battle, 1, true);
+  assert.equal(new Set(horns().map(effect => effect.id)).size, 2);
+});
+
+test('隱形車不被追蹤飛彈與砲塔找到', () => {
+  for (const cloaked of [false, true]) {
+    const missile = duel('firebird', 220, { side: 80 });
+    if (cloaked) holding(missile.battle, missile.dummy, 'stealth');
+    once(missile.battle);
+    run(missile.battle, 12);
+    assert.equal(angleGap(missile.battle.shots[0].angle, 0) < 1e-9, cloaked, '火鳥飛彈');
+
+    const turret = duel('apt120', 220, { side: 120, kind: 'mbt' });
+    if (cloaked) holding(turret.battle, turret.dummy, 'stealth');
+    turret.own.turret = 0;
+    run(turret.battle, 10);
+    assert.equal(Math.abs(turret.own.turret) < 1e-9, cloaked, '砲塔');
+  }
+});
+
+test('隱形車不被追蹤地雷與電腦敵人找到', () => {
+  for (const cloaked of [false, true]) {
+    const room = duel('homingMine', 900);
+    const { battle, dummy, spawn } = room;
+    if (cloaked) holding(battle, dummy, 'stealth');
+    once(battle);
+    run(battle, 60);
+    const [mine] = onField(battle);
+    place(dummy, mine.x + 100, mine.y, Math.PI);
+    run(battle, 20);
+    assert.equal(Math.abs(onField(battle)[0].x - mine.x) < 1e-9, cloaked, '追蹤地雷');
+    assert.ok(spawn);
+  }
+  const { battle, own, dummy } = gadget('stealth');
+  const enemy = Object.assign(dummy, { role: null, rule: 'floor', attack: 0 });
+  const chase = () => {
+    battle.think(enemy, [own]);
+    return enemy.input.throttle !== 0 || enemy.input.fire !== 0;
+  };
+  assert.equal(chase(), true);
+  own.guns[1].active = true;
+  assert.equal(chase(), false);
+});
+
+test('特殊裝備可以使用：戰鬥面板、說明、獎勵與畫面', async () => {
+  assert.ok(Object.values(WEAPONS).every(weapon => weapon.ready));
+  const { battle, own } = gadget('shield');
+  assert.match(battleHUDFor(own), /按住開啟/);
+  assert.match(battleHUDFor(own), /電池/);
+  held(battle);
+  assert.match(battleHUDFor(own), /開啟中/);
+  assert.match(battleHUDFor(own), /slot-on/);
+  released(battle);
+  assert.match(battleHUDFor(own), /等候/);
+
+  const session = mapSession();
+  const tip = itemTooltip(session.view('host'), { dataset: { tooltip: 'weapon', item: String(session.players[0].slots[0].id) } });
+  assert.match(tip, /每秒 1,920|每秒 1920/);
+  assert.match(tip, /再啟動/);
+  assert.doesNotMatch(tip, /不可用/);
+
+  const { paintArena } = await import('../game/paint.mjs');
+  for (const [index, key] of ['shield', 'energyShield', 'reflectShield', 'heat', 'spinLeft', 'stealth'].entries()) {
+    own.guns[index] = { ...device(key, 960 + index), active: true };
+  }
+  Object.assign(own, { boost: 5, flash: 3 });
+  battle.effects.push({ kind: 'horn', id: 1, x: own.x, y: own.y, size: 15, life: .3, color: own.color });
+  await drawing(async ({ canvas }) => assert.doesNotThrow(() => paintArena(canvas, battle.view(), 'host', 'whole', battle.tuning)));
 });
