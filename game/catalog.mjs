@@ -1,4 +1,6 @@
-﻿export const COLORS = [
+﻿import { TERRAIN_FACTORS } from './terrain-factors.mjs';
+
+export const COLORS = [
   ['紅', '#ff716b'], ['藍', '#68b9ff'], ['綠', '#91de8a'],
   ['黃', '#f5cc68'], ['紫', '#c9a2ff'], ['棕', '#ca9674'],
 ];
@@ -219,7 +221,6 @@ const TUNING = {
     // 履帶、氣墊、全方向車：原作用另外三支行駛程式（0x06039908、0x060396C8、0x06039B54），欄位和輪胎車不同。
     // 原作 0x060453FA 讓碰撞圓繞物件類型表 +8 資料指定的位置轉；pivot 是那份資料兩組 y 的和（本作換算），
     // 圓的位置原始值先扣掉它，才是相對車的轉動中心。前 5 台輪胎車沒有扣（沿用原本的算法）。
-    // 速度倍率沒有算地形（和輪胎車一樣當作 100%）。
     mbt: {
       hp: 32768, front: 4, rear: 0, main: 4, weight: 512,
       armor: { front: 366, rear: 310 },
@@ -496,6 +497,7 @@ const TUNING = {
 };
 
 for (const [car, table] of Object.entries(UPGRADES)) TUNING.cars[car].upgrades = structuredClone(table);
+for (const [car, factors] of Object.entries(TERRAIN_FACTORS)) TUNING.cars[car].terrain = factors;
 
 export const defaultTuning = () => structuredClone(TUNING);
 

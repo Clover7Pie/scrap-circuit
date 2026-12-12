@@ -44,7 +44,7 @@
       const raw = new URLSearchParams(location.search).get('v') || '';
       const version = /^[\w.-]{1,24}$/.test(raw) ? raw : '';
       const suffix = version ? `?v=${version}` : '';
-      const files = ['catalog', 'tuning-data', 'tuning-labels', 'tuning-page'];
+      const files = ['catalog', 'terrain-factors', 'tuning-data', 'tuning-labels', 'tuning-page'];
       const map = document.createElement('script');
       map.type = 'importmap';
       map.textContent = JSON.stringify({ imports: Object.fromEntries(files.map(name => [`./${name}.mjs`, `./${name}.mjs${suffix}`])) });

@@ -17,6 +17,9 @@ const CAR_FIELDS = {
   'steer.throttle': '前進時的轉向與抓地倍率', 'steer.reverse': '倒車時的轉向與抓地倍率', 'steer.minSpeed': '最低可轉向速度',
   'grip.base': '抓地力（每步追車頭幾度）', 'grip.lossSpeed': '開始打滑的速度', 'grip.lossStep': '每超過多少速度抓地少 1 度',
   'grip.wall': '撞牆時行進方向轉回幾度',
+  'terrain.drive': '各地形的驅動與抓地倍率（256＝100%）',
+  'terrain.decel': '各地形的滑行減速與煞車倍率（256＝100%）',
+  'terrain.speed': '各地形的前進與倒車極速倍率（256＝100%）',
   refSpeed: '撞擊與擊退的基準速度', ramPower: '衝撞力', charge: '電池每步充電量（靜止時）',
   // 車身本身是武器的車（壓路機）才有。
   'body.lowSpeed': '車身傷人的最低速度', 'body.lowDamage': '車身攻擊力（第一段）',
@@ -92,7 +95,7 @@ const OTHER_FIELDS = {
 };
 
 const GROUPS = {
-  cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
+  cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊', terrain: '地形',
   blasts: '爆炸', obstacles: '障礙物', drops: '掉落道具', vehicleBias: '車種的電池傾向',
   enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
   front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池',

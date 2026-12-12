@@ -2954,6 +2954,70 @@ test('場地資料：格表 128×128、保留全部地形種類字元，外框�
   assert.equal(arenaById('不存在').id, 'wasteland');
 });
 
+function terrainTrial(kind, arena, surface) {
+  const [player] = players4();
+  const battle = new Battle([{ ...player, car: kind }], 1, 'test', 0, seeded(19));
+  const [car] = battle.cars;
+  battle.cars = [car];
+  battle.arena = arena;
+  const cell = [...arena.terrain].findIndex((value, index) => {
+    const x = (index % GRID + .5) * CELL;
+    const y = (Math.floor(index / GRID) + .5) * CELL;
+    return parseInt(value, 32) === surface && !arenaBlocked(arena, x, y, car.radius + CELL);
+  });
+  assert.ok(cell >= 0, arena.id);
+  const x = (cell % GRID + .5) * CELL;
+  const y = (Math.floor(cell / GRID) + .5) * CELL;
+  return { battle, car, x, y };
+}
+
+test('地形：拉力車進深雪只有 100/256 極速，壓路機在深水保留完整極速', () => {
+  for (const [kind, arena, surface, multiplier] of [
+    ['rally', ARENAS.snowfield, 29, 100], ['roller', ARENAS.atoll, 23, 256],
+  ]) {
+    const { battle, car, x, y } = terrainTrial(kind, arena, surface);
+    place(car, x, y, 0);
+    battle.setInput(car.id, { ...neutralInput, aim: null, throttle: 1 });
+    for (let frame = 0; frame < 600; frame++) {
+      // 留在同一種真實地形上，量到極速時不會因為駛入別格而換倍率。
+      Object.assign(car, { x, y });
+      battle.step();
+    }
+    assert.equal(car.speed, car.maxSpeed * multiplier / 256, kind);
+  }
+});
+
+test('地形：冰面使越野車的轉向和滑行減速都變為柏油路的四分之一', () => {
+  const step = (arena, terrain) => {
+    const { battle, car, x, y } = terrainTrial('buggy', arena, terrain);
+    place(car, x, y, 0, 64);
+    battle.setInput(car.id, { ...neutralInput, aim: null, turn: 1 });
+    battle.step();
+    return [car.angle, 64 - car.speed];
+  };
+  const normal = step(ARENAS.city, 2);
+  const ice = step(ARENAS.snowfield, 31);
+  ice.forEach((amount, index) => assert.ok(Math.abs(amount / normal[index] - .25) < 1e-8));
+});
+
+test('地形：九車各 32 格的三個原始倍率與光碟抽取結果一致', async () => {
+  const { createHash } = await import('node:crypto');
+  const bytes = Buffer.alloc(9 * 32 * 3 * 2);
+  let offset = 0;
+  const tuning = defaultTuning();
+  for (const kind of ['buggy', 'rally', 'roller', 'trike', 'bus', 'mbt', 'hover', 'mcannon', 'tkreis']) {
+    const { drive, decel, speed } = tuning.cars[kind].terrain;
+    assert.deepEqual([drive.length, decel.length, speed.length], [32, 32, 32], kind);
+    for (let index = 0; index < 32; index++) {
+      for (const factor of [drive[index], decel[index], speed[index]]) {
+        offset = bytes.writeInt16BE(factor, offset);
+      }
+    }
+  }
+  // 0VTL.BIN 的車種表 +16 指標。依上面的車種順序串起每台 192 個原始位元組。
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'a8673c64cdeac7b2543a27d77196c6964da2c70d8c9d384cc21f80302084c2a6');
+});
+
 const arenaIds = ORIGINAL_ARENAS.map(([id]) => id).sort();
 
 test('抽場：BOSS 固定機場、試車場固定競技場，不消耗亂數', () => {
@@ -4103,12 +4167,16 @@ const sameAngle = (actual, expected, message = '') => assert.ok(angleGap(actual,
 const pad = (throttle, turn, extra = {}) => ({ throttle, turn, aim: null, rotate: 0, fire: 0, press: 0, ...extra });
 const point = (throttle, aim) => ({ throttle, turn: 0, aim, rotate: null, fire: 0, press: 0 });
 
-// 一台車單獨在荒野練習場的出生點，面朝東。
+// 保留荒野的牆面，將地形倍率固定為 100%，單獨量基準行駛公式。
 function alone(kind, patch) {
-  const session = new Session({ ...profile, car: kind }, 1, seeded(9), patch);
+  const unit = Array(32).fill(256);
+  const tuning = { ...patch, cars: {
+    ...patch?.cars, [kind]: { ...patch?.cars?.[kind], terrain: { drive: unit, decel: unit, speed: unit } },
+  } };
+  const session = new Session({ ...profile, car: kind }, 1, seeded(9), tuning);
   bare(session);
   for (const item of session.players[0].slots) if (item) item.auto = false;
-  const battle = new Battle(session.players, 1, 'test', 0, seeded(9), patch, 'wasteland');
+  const battle = new Battle(session.players, 1, 'test', 0, seeded(9), tuning, 'wasteland');
   const own = battle.cars.find(car => car.team === 0);
   battle.cars = [own];
   place(own, battle.arena.spawn.x, battle.arena.spawn.y, 0);

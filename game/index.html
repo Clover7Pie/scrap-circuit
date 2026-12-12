@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-icon" aria-hidden="true">▰</span><div>廢鐵戰鬥車<small>SCRAP CIRCUIT · <span id="game-version">v0.24.0</span></small></div></div>
+    <div class="brand"><span class="brand-icon" aria-hidden="true">▰</span><div>廢鐵戰鬥車<small>SCRAP CIRCUIT · <span id="game-version">v0.25.0</span></small></div></div>
     <div id="top-middle" class="top-middle"></div>
     <div class="top-actions"><button id="top-cheat" type="button" hidden>作弊背包</button><button id="top-quick" type="button" hidden>快捷訊息</button><button id="top-settings" type="button" aria-label="遊戲設定">⚙ <span>設定</span><kbd>ESC</kbd></button></div>
   </header>
@@ -30,7 +30,7 @@
     // 每個程式檔的網址都帶上版本號，換版本時瀏覽器一定會重新下載，不會混用快取裡的舊檔。
     (() => {
       const version = document.getElementById('game-version').textContent.trim();
-      const files = ['app', 'arena', 'arenas/airport', 'arenas/atoll', 'arenas/city', 'arenas/construction', 'arenas/fortress', 'arenas/snowfield', 'arenas/spaceport', 'arenas/stadium', 'arenas/wasteland', 'battle', 'battle-drops', 'battle-equipment', 'battle-hazards', 'battle-obstacles', 'camera', 'catalog', 'cpu', 'driver', 'icons', 'music', 'network', 'paint', 'session', 'sprites/index', 'tuning-data', 'tuning-labels', 'ui'];
+      const files = ['app', 'arena', 'arenas/airport', 'arenas/atoll', 'arenas/city', 'arenas/construction', 'arenas/fortress', 'arenas/snowfield', 'arenas/spaceport', 'arenas/stadium', 'arenas/wasteland', 'battle', 'battle-drops', 'battle-equipment', 'battle-hazards', 'battle-obstacles', 'camera', 'catalog', 'cpu', 'driver', 'icons', 'music', 'network', 'paint', 'session', 'sprites/index', 'terrain-factors', 'tuning-data', 'tuning-labels', 'ui'];
       const map = document.createElement('script');
       map.type = 'importmap';
       map.textContent = JSON.stringify({ imports: Object.fromEntries(files.map(name => [`./${name}.mjs`, `./${name}.mjs?v=${version}`])) });
