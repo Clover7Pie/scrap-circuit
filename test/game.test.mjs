@@ -1560,18 +1560,13 @@ test('電腦敵人：朝玩家開過來並開火，玩家不還手就會被打�
   assert.equal(battle.result, 'loss');
 });
 
-test('電腦敵人：目標不在正前方 40 度內就不開火，剛好在內側與外側各測一次', () => {
+test('試車場發射靶：目標不在正前方 40 度內就不開火，內外側各測一次', () => {
   const shotsWhenOff = offset => {
-    const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), undefined, 'wasteland');
-    battle.started = 0;
+    const battle = new Battle(players4().slice(0, 1), 1, 'test', 0, seeded(3), undefined, 'wasteland');
     const own = battle.cars.find(car => car.team === 0);
-    const [enemy] = battle.cars.filter(car => car.team === 1);
+    const enemy = battle.cars.find(car => car.role === 'turret');
     battle.cars = [own, enemy];
     own.guns[1].auto = false;
-    // 40 度是簡化版電腦的規則（輪胎車照各車打法），固定成戰車；只量火神砲開不開火。
-    enemy.kind = 'mbt';
-    battle.applyCarStats(enemy);
-    enemy.guns = [null, { id: 999, key: 'vulcan', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }];
     const { x, y } = battle.arena.spawn;
     place(own, x, y, 0);
     // 敵車在玩家東邊，車頭正對玩家是朝西（π）；再偏 offset 度。
@@ -4492,7 +4487,8 @@ test('電腦敵人：9 種車當敵人都開得到站著不動的玩家旁邊並
       battle.cars.push(enemy);
       let nearest = Infinity;
       // 帶飛彈的車在遠處就可能把站著不動的玩家打倒，打倒了也算打得到。
-      const arrived = () => own.hp <= 0 || own.hp < own.maxHp && nearest < 200;
+      const engagementRange = kind === 'mcannon' ? 368 : 200;
+      const arrived = () => own.hp <= 0 || own.hp < own.maxHp && nearest < engagementRange;
       for (let step = 0; step < 60 * 30 && !arrived(); step++) {
         battle.step();
         nearest = Math.min(nearest, Math.hypot(enemy.x - own.x, enemy.y - own.y));
@@ -5061,9 +5057,10 @@ test('電腦對手：只在新按下才發射的主砲也會開火；戰車砲�
     place(enemy, spawn.x + 200, spawn.y, angle);
     enemy.guns = guns.map((key, index) => key && { id: 800 + index, key, level: 1, mount: 'main', ammo: null, cd: 0, auto: false });
     enemy.attack = 0;
+    battle.random = () => 0;
     return { battle, own, enemy };
   };
-  const cannon = room('hover', [null, 'ap88'], Math.PI);
+  const cannon = room('hover', [null, null, 'ap88'], Math.PI - 25 * DEG);
   let fired = 0;
   for (let step = 0; step < 90; step++) {
     const before = cannon.battle.sequence;
@@ -5073,8 +5070,8 @@ test('電腦對手：只在新按下才發射的主砲也會開火；戰車砲�
   assert.ok(fired >= 2, `88mm 開了 ${fired} 發`);
 
   // 車頭背對玩家：靠砲塔轉過去打。
-  const tank = room('mbt', [null, 'apt120'], 0);
-  tank.enemy.turret = Math.PI;
+  const tank = room('mbt', [null, null, 'apt120'], 20 * DEG);
+  tank.enemy.turret = 160 * DEG;
   tank.enemy.speed = 0;
   let hit = false;
   for (let step = 0; step < 30 && !hit; step++) {
@@ -5511,17 +5508,15 @@ test('近戰：電鋸左右各一片，側邊的車也打得到；打樁槍每 1
 
 test('電腦對手：近戰武器只在搆得到時才伸出來，不會在遠處白白耗電', () => {
   const used = gap => {
-    const { battle, own, dummy, spawn } = armed('vulcan', { open: true });
-    const enemy = loose(battle.enemy('hover', spawn.x + 200, spawn.y, 'floor'));
-    enemy.guns = [null, { id: 901, key: 'laserSpear', level: 1, mount: 'front', ammo: null, cd: 0, auto: false }, null, null, null, null];
-    enemy.attack = 0;
-    battle.cars = [own, enemy];
-    place(own, spawn.x, spawn.y, 0);
-    place(enemy, spawn.x + gap, spawn.y, Math.PI);
-    battle.step();
-    return enemy.battery < 8192;
+    const duel = cpuDuel('hover', { gap, off: 30 });
+    duel.battle.random = () => 0;
+    duel.enemy.guns = duel.enemy.guns.map(gun => gun?.key === 'laserSpear' ? gun : null);
+    duel.run(8); // 從側面鎖定，之後即使目標移進近處的車頭窄角也保持鎖定。
+    duel.state.off = 0;
+    duel.run(8);
+    return duel.used.has('laserSpear');
   };
-  assert.deepEqual([used(250), used(100)], [false, true]);
+  assert.deepEqual([used(250), used(90)], [false, true]);
 });
 
 test('多人：換位與牽引之後，房主和隊友看到的車位置一致', () => {
@@ -6621,6 +6616,108 @@ function cpuDuel(kind, { gap = 150, off = 0, level = 8, floor = 1 } = {}) {
   };
   return { battle, own, enemy, state, step, run, closing, used };
 }
+
+test('電腦 B 型：主力戰車背向中距離的目標開走，同時用砲塔往後打', () => {
+  const duel = cpuDuel('mbt', { gap: 180, off: 160 });
+  duel.battle.random = () => 0;
+  duel.enemy.turret = 160 * DEG;
+  duel.run(16);
+  assert.ok(duel.enemy.x > duel.own.x + 180, '車身往遠離玩家的方向走');
+  assert.ok(duel.used.has('het155'), '砲塔朝後開砲');
+});
+
+test('電腦 B 型：T KREIS 近距離背向移動，車頭仍朝著目標', () => {
+  const duel = cpuDuel('tkreis', { gap: 85 });
+  duel.battle.random = () => .99;
+  duel.run(8);
+  sameAngle(duel.enemy.angle, Math.PI);
+  assert.ok(duel.enemy.x > duel.own.x + 85);
+});
+
+test('電腦 B 型：氣墊車先排除車頭窄角，新目標在側面才鎖住，從不開隱形', () => {
+  const duel = cpuDuel('hover', { gap: 110 });
+  duel.battle.random = () => 0;
+  duel.run(16);
+  assert.deepEqual([...duel.used], []);
+  duel.state.off = 35;
+  duel.run(16);
+  assert.ok(duel.used.has('chaingun'));
+  assert.ok(!duel.used.has('stealth'));
+});
+
+test('電腦 B 型：M CANNON 半血才用戈爾貢，貼近時先噴火再旋轉', () => {
+  const duel = cpuDuel('mcannon', { gap: 160 });
+  duel.battle.random = () => 0;
+  duel.run(16);
+  assert.ok(!duel.used.has('gorgon'));
+  duel.state.hp = duel.enemy.maxHp / 2;
+  duel.run(16);
+  assert.ok(duel.used.has('gorgon'));
+  duel.state.gap = 80;
+  duel.run(16);
+  assert.ok(duel.battle.view().hazards.some(item => item.form === 'flame'));
+  assert.ok(duel.used.has('spinRight'));
+});
+
+test('電腦 B 型：T KREIS 對雷射開能量護盾，對實彈開護盾，低等級機率較低', () => {
+  const reacts = (key, level) => {
+    const duel = cpuDuel('tkreis', { level });
+    duel.battle.random = () => .4;
+    const { battle, own, enemy } = duel;
+    battle.shots.push({ ...battle.tuning.weapons[key], id: ++battle.sequence, key, owner: own.id, team: 0,
+      x: own.x + 90, y: own.y, angle: 0, pitch: 0, flown: 0 });
+    duel.step();
+    return enemy.guns.filter(gun => gun?.active).map(gun => gun.key);
+  };
+  assert.deepEqual(reacts('triLaser', 8), ['energyShield']);
+  assert.deepEqual(reacts('vulcan', 8), ['shield']);
+  assert.deepEqual(reacts('triLaser', 1), []);
+  assert.deepEqual(reacts('vulcan', 1), []);
+});
+
+test('電腦 B 型：發熱裝置會讓氣墊車張盾，步行駕駛也在搜尋範圍內', () => {
+  const duel = cpuDuel('hover', { gap: 86, off: 35 });
+  const { battle, own, enemy } = duel;
+  battle.random = () => 0;
+  Object.assign(own.guns[0], { key: 'heat', ammo: null });
+  battle.setInput(own.id, { ...neutralInput, aim: null, fire: 1, press: 1 });
+  duel.step();
+  assert.equal(enemy.guns[0].active, true);
+  battle.setInput(own.id, { ...neutralInput, aim: null, board: true });
+  duel.step();
+  const driver = battle.driverOf(own.id);
+  assert.ok(driver);
+  place(driver, own.x, own.y - 24, 0);
+  duel.run(8);
+  assert.ok(angleGap(enemy.input.aim, Math.atan2(driver.y - enemy.y, driver.x - enemy.x)) < 1e-8);
+});
+
+test('電腦 B 型：主力戰車的反應彈要等開場約 46 秒，即使沒有目標也會放', () => {
+  const duel = cpuDuel('mbt', { gap: 520 });
+  const { battle, own } = duel;
+  battle.random = () => 0;
+  Object.assign(own.guns[0], { key: 'stealth', ammo: null });
+  battle.setInput(own.id, { ...neutralInput, aim: null, fire: 1, press: 1 });
+  duel.run(2700);
+  assert.ok(!duel.used.has('reactionBomb'));
+  duel.run(60);
+  assert.ok(duel.used.has('reactionBomb'));
+});
+
+test('電腦 B 型：T KREIS 在雪原會繞過隔開出生點的峽谷並打到玩家', () => {
+  const obstacles = { orangeBarrel: { radius: 0 }, deadTree: { radius: 0 } };
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(3), { obstacles }, 'snowfield');
+  battle.started = 0;
+  const [own] = battle.cars;
+  for (const gun of own.guns) if (gun) gun.auto = false;
+  battle.cars = [own];
+  const enemy = battle.enemy('tkreis', undefined, undefined, 'floor');
+  battle.cars.push(enemy);
+  assert.equal(battle.clearSegment(enemy, own), false);
+  for (let frame = 0; frame < 1800 && own.hp === own.maxHp; frame++) battle.step();
+  assert.ok(own.hp < own.maxHp);
+  assert.ok(!arenaBlocked(battle.arena, enemy.x, enemy.y, enemy.radius));
+});
 
 // 原作各車打法：正面與背面的扇形（度）、衝刺距離與保持距離、等級 8 在各側用得到的裝備（gap 要在射程內）。
 const CPU_CASES = [

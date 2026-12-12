@@ -109,13 +109,18 @@ export function recoverCpu(car, input, blocked) {
   }
 }
 
-// 這一槽現在按得出去：裝著能按的東西、冷卻好了、有彈藥、電夠。
-function loaded(car, slot, tuning) {
+// 這一槽裝備已就緒，且有足夠電力與彈藥。
+export function cpuSlotReady(car, slot, tuning) {
   const gun = car.guns[slot];
   if (!gun || !WEAPONS[gun.key]?.ready) return false;
   const spec = tuning.weapons[gun.key];
-  if (!usableWeapon(gun) && spec.form !== 'dash') return false;
   return gun.cd === 0 && gun.ammo !== 0 && car.battery >= (spec.cost ?? spec.drain ?? 0);
+}
+
+function loaded(car, slot, tuning) {
+  if (!cpuSlotReady(car, slot, tuning)) return false;
+  const gun = car.guns[slot];
+  return usableWeapon(gun) || tuning.weapons[gun.key].form === 'dash';
 }
 
 // rule 的條件是否成立。target 是 { range, off（目標偏離車頭或車尾幾度）, sight（中間沒有牆）}。

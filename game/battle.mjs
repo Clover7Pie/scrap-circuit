@@ -4,6 +4,7 @@ import { BattleDrops } from './battle-drops.mjs';
 import { oilSpin } from './battle-hazards.mjs';
 import { BattleObstacles } from './battle-obstacles.mjs';
 import { CPU_CARS, cpuLevel, driveCpu, recoverCpu } from './cpu.mjs';
+import { TYPE_B_CARS, driveTypeB } from './cpu-type-b.mjs';
 import { fleeInput, footGeometry, footSpot, makeDriver, walk } from './driver.mjs';
 import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, seededRandom, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
@@ -254,12 +255,13 @@ export class Battle {
     [x, y] = x === undefined ? this.farSpot(this.largestRadius(), shape)
       : this.openSpot(x, y, Math.max(geometry.front.radius, geometry.rear.radius), shape, accept);
     const loadout = rule === 'fixed' ? [null, { key: 'vulcan', mount: 'front' }, null, null, null, null] : defaultLoadout(kind);
+    const usesAmmo = !role && TYPE_B_CARS.has(kind);
     const car = this.buildCar({
       id: 'e' + ++this.sequence, name: role === 'dummy' ? '測試靶' : role === 'turret' ? '發射靶' : '',
       team: 1, kind, color: this.tuning.enemy.color, x, y, angle: Math.PI, rule,
-      // 電腦車的彈藥暫時不會用完（ammo: null ＝ 不計；戈爾貢飛彈例外）；撿補給與電腦補彈等 23、25 再做。
+      // B 型會用完彈藥並能補給。A 型沿用原本的無限彈藥，戈爾貢飛彈例外。
       guns: loadout.map(entry => entry && {
-        ...entry, id: ++this.sequence, level: 1, ammo: WEAPONS[entry.key].scarce ? this.tuning.weapons[entry.key].ammo : null, cd: 0, auto: false,
+        ...entry, id: ++this.sequence, level: 1, ammo: usesAmmo || WEAPONS[entry.key].scarce ? this.tuning.weapons[entry.key].ammo ?? null : null, cd: 0, auto: false,
       }),
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
@@ -524,6 +526,7 @@ export class Battle {
     delete car.wreck;
     Object.assign(car, { team: 0, role: null, captured: true });
     delete car.cpu;
+    delete car.cpuB;
     delete car.cpuRecovery;
     // 裝備換成負的編號，才不會和玩家身上裝備的編號撞在一起。
     for (const gun of car.guns.filter(Boolean)) Object.assign(gun, { id: -(++this.sequence), ammo: this.tuning.weapons[gun.key].ammo ?? null, cd: 0 });
@@ -880,7 +883,7 @@ export class Battle {
     const throttle = clamp(input.throttle, -1, 1);
     const side = screen ? clamp(input.turn, -1, 1) : 0;
     const amount = Math.min(1, Math.hypot(throttle, side));
-    const direction = screen ? Math.atan2(-throttle, side) : car.angle + (throttle < 0 ? Math.PI : 0);
+    const direction = screen ? Math.atan2(-throttle, side) : input.moveAim ?? car.angle + (throttle < 0 ? Math.PI : 0);
     const cap = forward * amount;
     // 比目前能推到的極速還快（沒有推力、油門放小或剛調低極速）時只滑行減速，方向不變。
     if (!amount || car.speed > cap) {
@@ -910,14 +913,14 @@ export class Battle {
       else this.#obstacles.bump(car.x, y, car.radius, this.tuning.obstacles.trees);
       bumped ||= !safeX || !safeY;
     }
+    car.bumped = bumped;
     if (bumped) {
       car.speed *= this.tuning.battle.wallSlowdown;
       car.moveAngle += clamp(angleDelta(car.angle, car.moveAngle), -wallPull * DEG, wallPull * DEG);
     }
   }
 
-  // 輪胎車照原作各車的打法（cpu.mjs）。其他車與練習場的發射靶用簡化版：只打最近、沒隱形的玩家車；目標在正前方 fireAngle 度內才開火；
-  // 正前方且距離夠遠時衝過去，其他情況距離大於 keepDistance 就靠近，否則往反方向開拉開距離；要轉很大的角度時只踩一小半油門。
+  // 正式敵車依車種用 A 型或 B 型打法。練習場的發射靶仍原地轉向並對準玩家開火。
   think(car, players) {
     const rules = this.tuning.enemy;
     car.attack -= STEP;
@@ -925,6 +928,7 @@ export class Battle {
     car.input = input;
     const visible = players.filter(targetable);
     if (car.role === 'dummy') return;
+    if (!car.role && TYPE_B_CARS.has(car.kind)) return driveTypeB(car, visible.filter(unit => !unit.air), input, this.cpuWorld());
     const target = visible.length ? visible.reduce((closest, next) => distance(car, next) < distance(car, closest) ? next : closest) : null;
     if (!car.role && CPU_CARS[car.kind]) return driveCpu(car, target, input, this.cpuWorld());
     if (!target) return;
@@ -964,15 +968,18 @@ export class Battle {
     recoverCpu(car, input, (x, y, pad) => this.blocked(x, y, pad));
   }
 
-  // 輪胎車的電腦打法看得到的場面。
+  // 電腦打法看得到的場面。
   cpuWorld() {
     return {
       tuning: this.tuning,
+      size: this.arena.size,
       random: () => this.random(),
       blocked: (x, y, pad) => this.blocked(x, y, pad),
       clearSegment: (from, to) => this.clearSegment(from, to),
       detour: (car, desired) => this.detour(car, desired),
       threat: (car, radius) => this.#equipment.threatNear(car, radius, this.cars),
+      incomingThreat: (car, radius, accepts) => this.#equipment.incomingThreat(car, radius, this.cars, accepts),
+      supplies: () => this.#drops?.view(this.tuning.drops) ?? [],
       bomb: (car, slot) => this.#equipment.remoteStatus(car, slot, this.cars),
     };
   }

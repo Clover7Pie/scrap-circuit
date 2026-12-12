@@ -1,5 +1,5 @@
 import { Hazards, LOW_HEIGHT } from './battle-hazards.mjs';
-import { WEAPONS, canAutoFire, clamp, deviceOn, targetable, usableWeapon, weaponStats } from './catalog.mjs';
+import { WEAPONS, attackKindOf, canAutoFire, clamp, deviceOn, targetable, usableWeapon, weaponStats } from './catalog.mjs';
 
 export const SHOT_PITCH = 2; // 子彈最多前進這麼遠就檢查一次碰撞，避免穿過碰撞區。
 // 不照射程消失、各有自己飛法的武器形式。
@@ -167,6 +167,33 @@ export class BattleEquipment {
       cars.some(other => other.team !== car.team && other.hp > 0 && !other.removed && deviceOn(other, 'heat') && close(other));
   }
 
+  // B 型要辨識攻擊種類，並知道往哪邊閃躲。
+  incomingThreat(car, radius, cars, accepts = _kind => true) {
+    let closest = null;
+    let range = radius;
+    const consider = (point, kind, gap = distance(car, point)) => {
+      if (gap > range || !accepts(kind)) return;
+      closest = { x: point.x, y: point.y, kind };
+      range = gap;
+    };
+    for (const shot of this.shots) {
+      if (shot.team !== car.team && !shot.hidden && shot.range > 0) consider(shot, attackKindOf(shot));
+    }
+    for (const blast of this.#blasts) consider(blast, 'blast');
+    for (const item of this.#hazards.items) {
+      if (item.team !== car.team && !item.gone && (item.blast || item.burn || item.kind === 'hole')) consider(item, attackKindOf(item));
+    }
+    for (const beam of this.#beams) {
+      if (beam.team === car.team || beam.team === undefined) continue;
+      const end = { x: beam.x + Math.cos(beam.angle) * beam.length, y: beam.y + Math.sin(beam.angle) * beam.length };
+      consider(beam, attackKindOf({ key: beam.kind }), segmentDistance(car, beam, end));
+    }
+    for (const other of cars) {
+      if (other.team !== car.team && other.hp > 0 && !other.removed && deviceOn(other, 'heat')) consider(other, 'heat');
+    }
+    return closest;
+  }
+
   // 依序出發，每顆隔 diveGap 步。
   #dive(birds) {
     birds.forEach((bird, order) => { bird.wait = order * bird.diveGap; });
@@ -185,7 +212,7 @@ export class BattleEquipment {
     gun.active = true;
     car.battery -= spec.drain;
     for (const { x, y, angle } of this.#strikeLines(car, gun, spec)) {
-      this.#beams.push({ kind: gun.key, x, y, angle, length: spec.reach, color: spec.color });
+      this.#beams.push({ kind: gun.key, x, y, angle, length: spec.reach, color: spec.color, team: car.team });
     }
     this.#strikeAhead(car, cars, gun, spec, tuning);
   }
@@ -269,7 +296,7 @@ export class BattleEquipment {
   }
 
   viewBeams() {
-    return this.#beams;
+    return this.#beams.map(({ team, ...beam }) => beam);
   }
 
   advance(cars, tuning) {
