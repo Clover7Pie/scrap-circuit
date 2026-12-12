@@ -94,12 +94,13 @@ function drawCannon(context, car, scale, origin, zoom) {
 
 export function drawVehicle(context, car, scale = 1, tuning) {
   const wreck = car.hp <= 0;
+  scale *= car.wreckScale ?? 1;
   const kind = Object.hasOwn(CARS, car.kind) ? car.kind : 'buggy';
   context.save();
   // 隱形的車半透明。
   context.globalAlpha = wreck ? .47 : car.guns && deviceOn(car, 'stealth') ? .35 : 1;
   const sheet = sprite(kind);
-  if (!sheet) drawPlainCar(context, car);
+  if (!sheet) drawPlainCar(context, { ...car, radius: car.radius * (car.wreckScale ?? 1) });
   else {
     const { cell, offsets } = SPRITES[kind];
     // 圖置中在兩個碰撞圓的中心，看到的車身就是打得到、撞得到的範圍。
@@ -349,6 +350,62 @@ function drawBlast(context, effect) {
   context.drawImage(image, effect.x - width / 2, effect.y - height / 2, width, height);
 }
 
+function drawObstacle(context, obstacle, time) {
+  const { kind, x, y, radius, damaged, shake, blink, burning } = obstacle;
+  circle(context, x + 3, y + 4, radius, '#16171480');
+  context.save();
+  context.translate(x + (shake ? Math.sin(shake) * 2 : 0), y);
+  context.scale(radius, radius);
+  if (blink && Math.floor(time * 20) % 2) context.globalAlpha = .5;
+  if (kind.endsWith('Barrel')) {
+    const orange = kind === 'orangeBarrel';
+    rectangle(context, -.72, -.85, 1.44, 1.7, orange ? '#8a4927' : '#54606a');
+    rectangle(context, -.62, -.68, 1.24, 1.36, orange ? '#db722f' : '#a1aab2');
+    rectangle(context, -.72, -.38, 1.44, .15, '#293035');
+    rectangle(context, -.72, .31, 1.44, .15, '#293035');
+    circle(context, .3, -.56, .12, '#2e3030');
+  } else if (kind === 'tank') {
+    circle(context, 0, 0, 1, '#4a5659');
+    circle(context, -.08, -.08, .86, '#b1c2bd');
+    circle(context, -.27, -.24, .57, '#d6ddcf');
+    rectangle(context, -.95, .25, 1.87, .1, '#69847b');
+    rectangle(context, .18, .42, .15, .6, '#424b50');
+  } else if (kind === 'torch') {
+    rectangle(context, -.73, -.73, 1.46, 1.46, '#403b31');
+    rectangle(context, -.53, -.53, 1.06, 1.06, '#a17847');
+    circle(context, 0, 0, .47, '#353333');
+    circle(context, 0, 0, .24 + .06 * Math.sin(time * 18), '#e8943c');
+  } else if (kind === 'missile') {
+    context.rotate(-Math.PI / 4);
+    rectangle(context, -.72, -.41, 1.44, .82, '#4e5555');
+    rectangle(context, -.29, -.9, .58, 1.6, '#c7cebd');
+    circle(context, 0, -.82, .29, '#d66b3a');
+    rectangle(context, -.32, .13, .64, .16, '#af6447');
+    rectangle(context, -.73, .45, 1.46, .27, '#838f86');
+  } else {
+    const leaf = damaged && !shake && !blink ? '#503b2f' : kind === 'palm' ? '#437948' : '#527842';
+    rectangle(context, -.18, -.65, .36, 1.4, '#79563a');
+    if (kind === 'deadTree') {
+      context.rotate(.65);
+      rectangle(context, -.78, -.16, 1.56, .29, '#765c47');
+      context.rotate(-1.3);
+      rectangle(context, -.75, -.29, 1.46, .23, '#84644a');
+    } else if (kind === 'palm') {
+      for (let branch = 0; branch < 5; branch++) {
+        context.rotate(TAU / 5);
+        rectangle(context, -.16, -1, .32, .92, leaf);
+      }
+    } else {
+      circle(context, 0, -.27, .73, leaf);
+      circle(context, -.4, .16, .54, leaf);
+      circle(context, .38, .14, .51, leaf);
+    }
+  }
+  if (damaged && !shake && !blink) circle(context, .24, .22, .28, '#31221f9c');
+  if (burning) circle(context, 0, -.18, .39 + .13 * Math.sin(time * 22), '#e97639cc');
+  context.restore();
+}
+
 export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
@@ -358,6 +415,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
   context.save();
   context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
   drawBackground(context, arenaById(battle.arena));
+  for (const obstacle of battle.obstacles ?? []) drawObstacle(context, obstacle, battle.time);
   // 畫在車的下面，看起來是從車身伸出去的。
   for (const beam of battle.beams ?? []) drawReach(context, beam.kind, beam);
   const hazards = battle.hazards ?? [];

@@ -416,6 +416,21 @@ const TUNING = {
     large: { damage: 2080, radius: 42.7, steps: 10, groundSteps: 12, hitStop: 9, invuln: 1, knockSteps: 14, knockForce: 1440 },
     huge: { damage: 5376, radius: 46.3, steps: 10, groundSteps: 12, hitStop: 12, invuln: 1, knockSteps: 20, knockForce: 1712 },
   },
+  // 障礙物圓半徑取原作場地物件的大小 512，部分場地的大小 384 在擺放時換算。
+  obstacles: {
+    silverBarrel: { name: '銀色油桶', radius: 17.875, hp: 2048, damagedHp: 768 },
+    orangeBarrel: { name: '橘色油桶', radius: 17.875, hp: 2048, damagedHp: 768, blast: 'medium' },
+    tank: { name: '球形儲槽', radius: 32.5, hp: 6144, damagedHp: 1024, blast: 'large' },
+    torch: { name: '火炬塔', radius: 21.125, hp: 7168, damagedHp: 1024, blast: 'medium',
+      fireRadius: 22.34375, burn: 240, hitStop: 6, invuln: 20, knockSteps: 8, knockForce: 848 },
+    missile: { name: '飛彈', radius: 16.25, hp: 12288, damagedHp: 1024, blast: 'huge',
+      delay: 6, ringGap: 4, rings: [90, 120, 150], centerScale: 320 / 256 },
+    tree: { name: '樹', radius: 14.625 },
+    palm: { name: '棕櫚樹', radius: 13 },
+    deadTree: { name: '枯樹', radius: 13 },
+    trees: { name: '樹木受擊', hits: 2, shakeSteps: 40, blinkSteps: 60, fireSteps: 120 },
+    wreck: { name: '敵車殘骸', minSize: 128, hitDivisor: 4, burnLoss: 2, blast: 'small' },
+  },
   // 電腦對手。輪胎車照原作各車的打法（數字在 cpu.mjs），這裡只有共用的 firstShot（開場多久才出手）與 turnSlow（急轉時收油門）。
   // 其他車與發射靶用簡化版：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
   // fireRange 是本作補的開火距離上限（比子彈射程多一點）。戰車砲塔不看車頭，砲塔和目標差 turretFireAngle 度內就開火。

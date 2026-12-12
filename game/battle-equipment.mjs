@@ -21,6 +21,8 @@ export class BattleEquipment {
   // 這一步伸著的近戰光束與牽引光束，只給畫面用。
   #beams = [];
   #blasts = [];
+  #barrages = [];
+  #step = 0;
   #world;
   #hazards;
   // 這一步的數值表。
@@ -29,19 +31,20 @@ export class BattleEquipment {
   constructor(world) {
     this.#world = world;
     this.#hazards = new Hazards({ ...world, wallBetween: (from, to) => this.#wallBetween(from, to) }, {
-      blast: (point, level, scale, steps) => this.#blastAt(point, level, scale, steps),
+      blast: (point, level, scale, steps) => this.blastAt(point, level, scale, steps),
       radius: (level, scale = 1) => this.#tuning.blasts[level].radius * scale,
       barrage: item => this.shots.push({ ...item, id: this.#world.nextId(), form: 'fuse', age: 0, z: 0, flown: 0, range: Infinity }),
       bounce: (item, car) => this.#bounce(item, car),
     });
   }
 
-  begin() {
+  begin(tuning) {
     this.#beams = [];
+    this.#tuning = tuning;
+    this.#step++;
   }
 
   aimAndFire(car, cars, tuning) {
-    this.#tuning = tuning;
     const { input } = car;
     this.#aimTurret(car, cars, tuning);
     car.guns.forEach((gun, index) => {
@@ -270,7 +273,10 @@ export class BattleEquipment {
   }
 
   advance(cars, tuning) {
-    this.#tuning = tuning;
+    for (const burst of this.#barrages) {
+      if (burst.created < this.#step) this.#barrage(burst, tuning);
+    }
+    this.#barrages = this.#barrages.filter(burst => burst.range > 0);
     this.#advanceShots(cars, tuning);
     this.#hazards.advance(cars, this.shots);
     this.#advanceBlasts(cars);
@@ -333,8 +339,9 @@ export class BattleEquipment {
       }
       return;
     }
-    // 車身和砲口之間隔著牆時打在牆上。車輛的命中判定從砲口開始。
-    const wall = this.#wallBetween(car, { x, y });
+    // 砲口和車身之間的牆或低空障礙物先吃掉這一擊。
+    const clearsCover = spec.form === 'rocket' || spec.form === 'swap' || (spec.height ?? 0) > LOW_HEIGHT;
+    const wall = this.#wallBetween(car, { x, y }, clearsCover ? undefined : spec.shotRadius);
     // 自動發射與電腦車（ammo: null）彈藥無限；霰彈一顆耗 1 彈，剩不到一整組就射剩下的。
     const spends = gun.ammo != null && gun.auto !== true;
     const pellets = Math.min(spec.pellets ?? 1, spends ? gun.ammo : Infinity);
@@ -344,6 +351,14 @@ export class BattleEquipment {
       const turned = angle + (pellet ? (pellet % 2 ? -1 : 1) * Math.ceil(pellet / 2) * spec.spread * DEG : 0);
       // marks 記下貫穿光束打過誰、打的哪一面。
       const shot = { ...spec, id: this.#world.nextId(), owner: car.id, team: car.team, key: gun.key, slot: index, x, y, angle: turned, damage, pitch: spec.speed / 60, flown: 0, marks: {} };
+      if (wall?.obstacle) {
+        this.#world.hitObstacles(wall.x, wall.y, shot.shotRadius, shot, shot);
+        if (shot.pierce) {
+          Object.assign(shot, { x: wall.x, y: wall.y });
+          this.shots.push(shot);
+          continue;
+        }
+      }
       if (FLIGHTS.includes(spec.form)) {
         Object.assign(shot, { range: Infinity, flight: Infinity, age: 0, z: spec.height ?? 0, vz: spec.rise ?? 0, lead: angle - car.angle });
         // 母彈和往上射的飛彈貼著牆射：母彈直接撞壞，往上射的改從車身中心升空。
@@ -372,12 +387,13 @@ export class BattleEquipment {
   }
 
   // from 走到 to（含 to）路上第一個在牆裡的點；沒有牆是 null。
-  #wallBetween(from, to) {
+  #wallBetween(from, to, obstacleRadius = undefined) {
     const count = Math.ceil(distance(from, to) / SHOT_PITCH);
     for (let i = 1; i <= count; i++) {
       const x = from.x + (to.x - from.x) * i / count;
       const y = from.y + (to.y - from.y) * i / count;
       if (this.#world.blocked(x, y)) return { x, y };
+      if (obstacleRadius !== undefined && this.#world.obstacleAt(x, y, obstacleRadius)) return { x, y, obstacle: true };
     }
     return null;
   }
@@ -425,6 +441,7 @@ export class BattleEquipment {
   // 一次攻擊掃到的放置物與降落傘炸彈。爆風和火焰不引爆降落傘炸彈（同一批才不會互相引爆）。
   #disturb(x, y, radius, attack, source) {
     let touched = this.#hazards.disturb(x, y, radius, attack, source);
+    touched = this.#world.hitObstacles(x, y, radius, attack, attack) || touched;
     if (attack.blasting || attack.burn) return touched;
     for (const shot of this.shots) {
       if (shot.form !== 'chute' || !shot.range || Math.hypot(shot.x - x, shot.y - y) > radius + shot.shotRadius) continue;
@@ -516,7 +533,8 @@ export class BattleEquipment {
     const count = shot.rings.length * 4;
     if (step < 0 || step % shot.ringGap) return;
     const index = step / shot.ringGap - 1;
-    const huge = tuning.blasts.huge;
+    const level = shot.blastLevel ?? 'huge';
+    const blast = tuning.blasts[level];
     let { x, y } = shot;
     if (index >= 0) {
       const ring = Math.floor(index / 4);
@@ -525,10 +543,22 @@ export class BattleEquipment {
       y += Math.sin(angle) * shot.rings[ring];
     }
     const radius = index < 0 ? shot.bigRadius : shot.ringRadius;
-    this.#blasts.push({ ...huge, radius, x, y, left: huge.groundSteps, blasting: true });
-    this.#world.addEffect({ kind: 'blast', level: 'huge', air: false, x, y, size: radius, zoom: radius / huge.radius, life: .35, color: '#ffb347' });
+    this.#blasts.push({ ...blast, radius, x, y, left: blast.groundSteps, blasting: true });
+    this.#world.addEffect({ kind: 'blast', level, air: false, x, y, size: radius, zoom: blast.radius ? radius / blast.radius : 1, life: .35, color: '#ffb347' });
     shot.hidden = true;
     if (index >= count - 1) shot.range = 0;
+  }
+
+  arenaBarrage({ x, y }, { rings, delay, ringGap, centerScale, blast }) {
+    const spec = this.#tuning.blasts[blast];
+    if (!spec) return;
+    this.#barrages.push({ x, y, rings, delay: Math.max(1, Math.round(delay)), ringGap: Math.max(1, Math.round(ringGap)),
+      angle: 0, bigRadius: spec.radius * centerScale, ringRadius: spec.radius, blastLevel: blast,
+      created: this.#step, age: 0, range: Infinity });
+  }
+
+  fireAt(point, spec) {
+    this.#hazards.fireAt(point, spec);
   }
 
   // 往上射的飛彈：升到頂點後往車頭的 X 字 4 個方向放出子彈。升空中碰不到任何東西；水平方向碰到牆就停住。
@@ -560,8 +590,8 @@ export class BattleEquipment {
     const y = shot.y + Math.sin(shot.angle) * shot.pitch;
     if (!this.#world.blocked(x, y)) Object.assign(shot, { x, y });
     shot.z -= shot.sink;
-    const touched = shot.z <= LOW_HEIGHT && cars.some(car =>
-      car.id !== shot.owner && car.hp > 0 && !car.removed && this.#world.touch(car, shot.x, shot.y, shot.shotRadius) !== null);
+    const touched = shot.z <= LOW_HEIGHT && (this.#world.hitObstacles(shot.x, shot.y, shot.shotRadius, shot, shot) || cars.some(car =>
+      car.id !== shot.owner && car.hp > 0 && !car.removed && this.#world.touch(car, shot.x, shot.y, shot.shotRadius) !== null));
     if (!touched && shot.z > 0) return;
     this.#explode(shot, touched, tuning);
     shot.range = 0;
@@ -678,11 +708,17 @@ export class BattleEquipment {
   }
 
   // 放置物的爆炸：半徑乘上倍率，steps 沒給時用落地的有效步數。
-  #blastAt({ x, y }, level, scale, steps) {
+  blastAt({ x, y }, level, scale = 1, steps = undefined) {
     const blast = this.#tuning.blasts[level];
+    if (!blast) return;
     const radius = blast.radius * scale;
     this.#blasts.push({ ...blast, radius, x, y, left: steps ?? blast.groundSteps, blasting: true });
-    this.#world.addEffect({ kind: 'blast', level, air: false, x, y, size: radius, zoom: scale, life: .35, color: '#ffb347' });
+    this.blastEffect({ x, y }, level, scale);
+  }
+
+  blastEffect({ x, y }, level, scale = 1) {
+    const size = this.#tuning.blasts[level].radius * scale;
+    this.#world.addEffect({ kind: 'blast', level, air: false, x, y, size, zoom: scale, life: .35, color: '#ffb347' });
   }
 
   // 爆風在有效期間每一步打所有碰到的活車，包含隊友和射手。

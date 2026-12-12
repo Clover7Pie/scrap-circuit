@@ -88,11 +88,11 @@ export const CPU_CARS = {
   },
 };
 
-const fresh = () => ({ counter: 0, sector: null, held: 0, last: 0, holding: 0, follow: null, remote: null, gorgon: null, shield: false,
-  mark: null, since: 0, reversing: 0, side: 1 });
+const fresh = () => ({ counter: 0, sector: null, held: 0, last: 0, holding: 0, follow: null, remote: null, gorgon: null, shield: false });
 
 // 繞路方向在左右之間來回跳時車子會原地抖動，倒出去換個角度。
-function unstick(car, state, input, world) {
+export function recoverCpu(car, input, blocked) {
+  const state = car.cpuRecovery ??= { mark: null, since: 0, reversing: 0, side: 1 };
   if (state.reversing > 0) {
     state.reversing--;
     input.throttle = -1;
@@ -100,7 +100,7 @@ function unstick(car, state, input, world) {
     return;
   }
   if (!state.mark || ++state.since >= STUCK_CHECK) {
-    if (state.mark && distance(car, state.mark) < STUCK_MOVE && world.blocked(car.x, car.y, car.radius + 12)) {
+    if (state.mark && distance(car, state.mark) < STUCK_MOVE && blocked(car.x, car.y, car.radius + 12)) {
       state.reversing = STUCK_REVERSE;
       state.side = -state.side;
     }
@@ -275,7 +275,7 @@ export function driveCpu(car, aimAt, input, world) {
   }
 
   // 戈爾貢飛彈那一套本來就要停車、倒車，不算卡住。
-  if (!state.gorgon) unstick(car, state, input, world);
+  if (!state.gorgon) recoverCpu(car, input, world.blocked);
 
   const held = state.held | (armed ? guard(config, car, state, level, world) : 0);
   input.fire = held | tap;

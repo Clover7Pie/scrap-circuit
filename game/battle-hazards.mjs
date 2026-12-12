@@ -45,6 +45,12 @@ export class Hazards {
     this.items.push({ ...shot, id: this.#world.nextId(), kind: 'hole', form: 'hole', age: 0, z: 0, radius: 0, gone: false });
   }
 
+  fireAt({ x, y }, { fireRadius, burn, hitStop, invuln, knockSteps, knockForce }) {
+    // 先讓火炬塔爆炸，下一步火堆才開始燒。
+    this.items.push({ id: this.#world.nextId(), kind: 'fire', x, y, z: 0, age: -1, left: Infinity,
+      radius: fireRadius, shotRadius: fireRadius, color: '#ff823b', burn, hitStop, invuln, knockSteps, knockForce });
+  }
+
   // 遙控炸彈：按下就引爆。
   detonate(item) {
     item.struck = true;
@@ -157,6 +163,7 @@ export class Hazards {
     if (item.age >= item.fuse) return this.#explode(item);
     if (item.z > LOW_HEIGHT) return;
     if (item.deaf) return void item.deaf--;
+    this.#world.hitObstacles(item.x, item.y, item.shotRadius, item, item);
     item.hits ??= new Set();
     for (const car of cars) {
       if (!alive(car) || car.id === item.owner && !item.reflected || item.hits.has(car.id)) continue;
@@ -243,6 +250,7 @@ export class Hazards {
   }
 
   #burn(item, cars) {
+    if (item.age <= 0) return;
     this.#scorch(item, [item], cars);
     if (item.age >= item.left) item.gone = true;
   }
@@ -251,6 +259,7 @@ export class Hazards {
   #scorch(item, points, cars, owner = null) {
     for (const point of points) {
       this.disturb(point.x, point.y, item.shotRadius, item, item);
+      this.#world.hitObstacles(point.x, point.y, item.shotRadius, item, item);
       for (const car of cars) {
         if (!alive(car) || car === owner) continue;
         const side = this.#world.touch(car, point.x, point.y, item.shotRadius);
@@ -285,10 +294,13 @@ export class Hazards {
       }
     }
     item.radius = item.pullRadius * share;
+    const attack = { attackKind: 'blast', x: item.x, y: item.y, damage: item.holeDamage, hitStop: item.holeStop,
+      invuln: 0, knockSteps: item.holeKnockSteps, knockForce: item.holeKnockForce };
+    this.#world.hitObstacles(item.x, item.y, item.hitRadius * share, attack, item);
     for (const car of cars) {
       if (!alive(car)) continue;
       this.#world.gravity(car, item, item.radius);
-      this.#world.hit(car, { attackKind: 'blast', x: item.x, y: item.y, damage: item.holeDamage, hitStop: item.holeStop, invuln: 0, knockSteps: item.holeKnockSteps, knockForce: item.holeKnockForce }, item.hitRadius * share);
+      this.#world.hit(car, attack, item.hitRadius * share);
     }
     // 子彈、飛彈、炸彈與地雷很輕，用最大的吸力。
     for (const thing of [...shots, ...this.items]) {

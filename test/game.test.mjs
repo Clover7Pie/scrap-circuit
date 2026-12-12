@@ -899,6 +899,37 @@ test('連線：路線圖畫很多線、畫面資料很大時，隊員照樣收�
   assert.equal(session.players.find(player => player.id === 'p-1').connected, true);
 }));
 
+test('可破壞障礙物：隊員收到與房主相同的位置、血量和毀壞後火堆', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(51));
+  const host = track(await HostRoom.open('OBJ001', session));
+  const views = [];
+  track(await GuestRoom.open('OBJ001', profile, { ...quiet, state: view => views.push(view) }));
+  for (const player of session.players) session.dispatch(player.id, { type: 'ready' });
+  session.step(3.1);
+  for (const player of session.players) session.dispatch(player.id, { type: 'gift', key: player.options[0] });
+  const battle = fight(session);
+  const shooter = battle.cars.find(car => car.id === 'host');
+  const receive = async () => {
+    host.sendViews();
+    await settle();
+    const { obstacles, hazards } = views.at(-1).battle;
+    const hostView = JSON.parse(JSON.stringify(session.view('host').battle));
+    assert.deepEqual(obstacles, hostView.obstacles);
+    assert.deepEqual(hazards, hostView.hazards);
+    return { obstacles, hazards };
+  };
+  const [torch] = (await receive()).obstacles;
+  assert.equal(torch.hp, 7168);
+  probe(battle, shooter, torch, 6144);
+  frames(session, 1);
+  assert.equal((await receive()).obstacles[0].damaged, true);
+  probe(battle, shooter, torch, 1024);
+  frames(session, 1);
+  const destroyed = await receive();
+  assert.deepEqual(destroyed.obstacles, []);
+  assert.ok(destroyed.hazards.some(item => item.form === 'fire' && item.x === torch.x && item.y === torch.y));
+}));
+
 test('連線：還有很多資料沒送出去時先跳過這次畫面，送完再繼續', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
   const session = new Session(profile, 2, seeded(7));
   const host = track(await HostRoom.open('SLOW01', session));
@@ -2619,7 +2650,9 @@ const retiredGifts = [1, 2, 3, 4, 5, 6];
 
 // 把整個人從第 1 層玩到 BOSS，沿途記下每個節點給的選項；選不到選項或卡住就讓測試失敗。
 function playRun(seed, size, branch, realBoss = false, bossKind = null) {
-  const session = new Session(profile, size, seeded(seed));
+  // 機場飛彈另測。這裡的直線駕駛只用來驗證配裝、路線、BOSS 和戰鬥結算。
+  const tuning = realBoss ? { obstacles: { missile: { radius: 0 } } } : undefined;
+  const session = new Session(profile, size, seeded(seed), tuning);
   for (let i = 1; i < size; i++) session.join('guest-' + i, { ...profile, name: '車手-' + i });
   session.players.forEach(player => session.dispatch(player.id, { type: 'ready' }));
   if (size > 1) session.step(3.1);
@@ -2950,15 +2983,15 @@ test('場地碰撞：圓形碰到擋車格或離開世界就被擋，貼著地�
 
 // 開車能到哪裡（測試自己算，不借用遊戲的判斷）：從場地出生點起每次上下左右移半格，
 // 車身（半徑 radius 的圓）全程不能碰到擋車格。
-function drivableFrom(arena, radius) {
+function drivableFrom(arena, radius, blocked = (x, y, pad) => arenaBlocked(arena, x, y, pad)) {
   const node = CELL / 2;
   const side = GRID * CELL / node + 1;
   const free = new Uint8Array(side * side);
   for (let row = 0; row < side; row++) {
-    for (let col = 0; col < side; col++) free[row * side + col] = arenaBlocked(arena, col * node, row * node, radius) ? 0 : 1;
+    for (let col = 0; col < side; col++) free[row * side + col] = blocked(col * node, row * node, radius) ? 0 : 1;
   }
   const seen = new Uint8Array(side * side);
-  const queue = [arena.spawn.y / node * side + arena.spawn.x / node];
+  const queue = [Math.round(arena.spawn.y / node) * side + Math.round(arena.spawn.x / node)];
   seen[queue[0]] = free[queue[0]];
   // 世界邊緣的點一定被擋，所以左右相鄰不會繞到另一列。
   for (let head = 0; head < queue.length; head++) {
@@ -2987,6 +3020,158 @@ function assertParked(battle, label) {
 
 // 最大的車身半徑是主力戰車的碰撞圓：原始半徑 4864 × (size 450 × scale 208 ÷ 256) ÷ 65536。
 const LARGEST = 4864 * (450 * 208 / 256) / 65536;
+
+test('可破壞障礙物：九張場地數量正確，同種子可重現，各出生點與通道保持連通', () => {
+  const counts = {
+    wasteland: { torch: 1 }, city: { tree: 3, silverBarrel: 2, orangeBarrel: 1 }, atoll: { palm: 6 },
+    spaceport: { tank: 1, orangeBarrel: 2, silverBarrel: 2 }, construction: { tank: 2, torch: 1, silverBarrel: 2 },
+    snowfield: { orangeBarrel: 3, deadTree: 3 }, fortress: { silverBarrel: 4 }, stadium: {}, airport: { missile: 2 },
+  };
+  for (const [id, expected] of Object.entries(counts)) {
+    const locations = new Set();
+    const make = seed => new Battle(players4(), 5, 'normal', 0, seeded(seed), undefined, id);
+    for (const seed of [51, 777, 104729]) {
+      const battle = make(seed);
+      const { obstacles } = battle.view();
+      const groups = Object.groupBy(obstacles, item => item.kind);
+      assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([kind, items]) => [kind, items.length])), expected, id);
+      assert.deepEqual(obstacles, make(seed).view().obstacles, id);
+      locations.add(JSON.stringify(obstacles.map(({ x, y }) => [x, y])));
+      assertParked(battle, id);
+      assertBodiesClear(battle, id);
+      const drive = drivableFrom(battle.arena, LARGEST, (...args) => battle.blocked(...args));
+      assert.equal(drive.reached, drive.free, `${id} 種子 ${seed}`);
+      for (const car of battle.cars) {
+        if (drive.canReach(car.x, car.y)) continue;
+        const own = drivableFrom(battle.arena, car.radius, (...args) => battle.blocked(...args));
+        assert.ok(own.canReach(car.x, car.y), `${id} 種子 ${seed} ${car.id}`);
+      }
+    }
+    if (Object.keys(expected).length) assert.ok(locations.size > 1, id);
+  }
+});
+
+function obstacleBattle(id) {
+  const battle = new Battle(players4().slice(0, 2), 5, 'normal', 0, seeded(104729), { battle: { startDelay: 0 } }, id);
+  for (const enemy of battle.cars.filter(car => car.team === 1)) enemy.attack = Infinity;
+  for (const player of battle.cars.filter(car => car.team === 0)) {
+    for (const gun of player.guns) if (gun) gun.auto = false;
+  }
+  return battle;
+}
+
+test('可破壞障礙物：實彈照原始血量扣，破損時換外觀，各種樹承受兩發', () => {
+  const cases = [
+    ['city', 'silverBarrel', 2048, 768], ['city', 'orangeBarrel', 2048, 768], ['construction', 'tank', 6144, 1024],
+    ['wasteland', 'torch', 7168, 1024], ['airport', 'missile', 12288, 1024],
+    ['city', 'tree'], ['atoll', 'palm'], ['snowfield', 'deadTree'],
+  ];
+  for (const [id, kind, hp, threshold] of cases) {
+    const battle = obstacleBattle(id);
+    const obstacle = battle.view().obstacles.find(item => item.kind === kind);
+    const current = () => battle.view().obstacles.find(item => item.id === obstacle.id);
+    assert.equal(obstacle.hp, hp, kind);
+    probe(battle, battle.cars[0], obstacle, hp === undefined ? 896 : hp - threshold);
+    battle.step();
+    assert.equal(current().hp, threshold, kind);
+    assert.equal(current().damaged, true, kind);
+    assert.ok(battle.blocked(obstacle.x, obstacle.y), kind);
+    probe(battle, battle.cars[0], obstacle, threshold ?? 896);
+    battle.step();
+    assert.equal(current(), undefined, kind);
+    assert.equal(battle.blocked(obstacle.x, obstacle.y), false, kind);
+    const blasts = battle.view().effects.filter(effect => effect.x === obstacle.x && effect.y === obstacle.y && effect.kind === 'blast');
+    if (hp === undefined) assert.deepEqual(blasts.map(blast => blast.level), ['small'], kind);
+    if (kind === 'silverBarrel') assert.equal(blasts.length, 0);
+    if (kind === 'orangeBarrel' || kind === 'torch') assert.equal(blasts[0]?.level, 'medium');
+    if (kind === 'tank') assert.equal(blasts[0]?.level, 'large');
+    if (kind === 'torch') assert.ok(battle.view().hazards.some(item => item.form === 'fire'));
+  }
+});
+
+test('可破壞障礙物：機場飛彈依序引爆中心和三圈各四處', () => {
+  const battle = obstacleBattle('airport');
+  const missile = battle.view().obstacles[0];
+  probe(battle, battle.cars[0], missile, 12288);
+  battle.step();
+  const radii = [];
+  const seen = new Set();
+  for (let step = 1; step <= 54; step++) {
+    battle.step();
+    for (const effect of battle.view().effects.filter(effect => effect.kind === 'blast' && effect.level === 'huge')) {
+      const key = [effect.x, effect.y].join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      radii.push([step, Math.round(Math.hypot(effect.x - missile.x, effect.y - missile.y))]);
+    }
+  }
+  assert.deepEqual(radii, Array.from({ length: 13 }, (_, i) => [6 + i * 4, i ? 90 + 30 * Math.floor((i - 1) / 4) : 0]));
+});
+
+test('可破壞障礙物：近距離開火也會打到砲口前的桶，低傷害爆風能直接引爆滿血油桶', () => {
+  const battle = obstacleBattle('city');
+  const shooter = battle.cars[0];
+  const barrel = battle.view().obstacles.find(item => item.kind === 'silverBarrel');
+  const slot = shooter.guns.findIndex(gun => gun?.key === 'vulcan' && gun.mount === 'front');
+  assert.ok(slot >= 0);
+  place(shooter, barrel.x - 30, barrel.y, 0);
+  battle.setInput(shooter.id, { ...neutralInput, fire: 1 << slot, press: 1 << slot });
+  battle.step();
+  assert.equal(battle.view().obstacles.find(item => item.id === barrel.id).hp, 2048 - 896);
+  battle.setInput(shooter.id, neutralInput);
+  const orange = battle.view().obstacles.find(item => item.kind === 'orangeBarrel');
+  battle.shots.push({ ...battle.tuning.weapons.he88, id: ++battle.sequence, owner: shooter.id, team: shooter.team, key: 'he88',
+    x: orange.x + 8, y: orange.y, angle: Math.PI, damage: 1, pitch: 12.5, flown: 0 });
+  battle.step();
+  assert.ok(!battle.view().obstacles.some(item => item.id === orange.id));
+  assert.ok(battle.view().effects.some(effect => effect.level === 'medium' && effect.x === orange.x && effect.y === orange.y));
+});
+
+test('可破壞障礙物：橘色油桶的爆風會傷到引爆它的車', () => {
+  const battle = obstacleBattle('city');
+  const own = battle.cars[0];
+  const barrel = battle.view().obstacles.find(item => item.kind === 'orangeBarrel');
+  place(own, barrel.x + barrel.radius + own.radius + 2, barrel.y, 0);
+  const hp = own.hp;
+  probe(battle, own, barrel, 2048);
+  battle.step();
+  assert.equal(hp - own.hp, 1600 - 101);
+});
+
+test('可破壞障礙物：火炬塔的火堆持續存在，車輛碰到時開始燃燒四秒', () => {
+  const battle = obstacleBattle('wasteland');
+  const own = battle.cars[0];
+  const [torch] = battle.view().obstacles;
+  probe(battle, own, torch, 7168);
+  run(battle, 300);
+  assert.ok(battle.view().hazards.some(item => item.form === 'fire' && item.x === torch.x && item.y === torch.y));
+  place(own, torch.x, torch.y, 0);
+  battle.step();
+  assert.equal(own.burn, 240);
+});
+
+test('可破壞障礙物：主力戰車殘骸挨一發火神砲縮小，再挨一發以小爆炸清除', () => {
+  const battle = obstacleBattle('stadium');
+  const shooter = battle.cars[0];
+  const enemy = battle.cars.find(car => car.team === 1);
+  enemy.kind = 'mbt';
+  battle.applyCarStats(enemy);
+  const { x, y } = battle.arena.spawn;
+  place(enemy, x + 175, y, 0);
+  const current = () => battle.view().cars.find(car => car.id === enemy.id);
+  probe(battle, shooter, enemy, 200000);
+  battle.step();
+  assert.deepEqual([current().hp, current().wreckScale], [0, 1]);
+  assert.ok(battle.view().drivers.some(driver => driver.owner === enemy.id));
+  probe(battle, shooter, enemy);
+  battle.step();
+  assert.equal(current().wreckScale, (450 - 896 / 4) / 450);
+  probe(battle, shooter, enemy);
+  battle.step();
+  assert.equal(current(), undefined);
+  assert.equal(battle.blocked(enemy.x, enemy.y), false);
+  assert.ok(battle.view().effects.some(effect => effect.kind === 'blast' && effect.level === 'small' && effect.x === enemy.x && effect.y === enemy.y));
+});
 // 一台車實際佔的圓（半徑與位置照原作資料換算；位置的原始值扣掉轉動中心，負值表示在車頭方向；半徑 0 的沒有）。
 function bodyOf(car) {
   const { hit } = defaultTuning().cars[car.kind];
@@ -3159,7 +3344,7 @@ test('場地碰撞：牆隔著的目標不會被電弧或爆炸傷到（沿線�
 
 test('敵人遇到前方的牆會繞開，不會一直頂著牆', () => {
   const arena = ARENAS.wasteland;
-  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(2), undefined, 'wasteland');
+  const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(2), { obstacles: { torch: { radius: 0 } } }, 'wasteland');
   battle.started = 0;
   const [enemy] = battle.cars.filter(car => car.team === 1);
   const car = battle.cars.find(entry => entry.team === 0);
@@ -3172,7 +3357,7 @@ test('敵人遇到前方的牆會繞開，不會一直頂著牆', () => {
   enemy.attack = 99;
   for (let frame = 0; frame < 60 * 6; frame++) {
     battle.step(1 / 60);
-    assert.ok(!battle.blocked(enemy.x, enemy.y, enemy.radius), '敵人進到牆裡');
+    assert.ok(!arenaBlocked(arena, enemy.x, enemy.y, enemy.radius), '敵人進到牆裡');
   }
 });
 
@@ -3613,7 +3798,7 @@ test('金手指分類：每台車、每把能用的武器各一顆按鈕，其�
   const { tuningCategories, tuningFormHtml, tuningTabsHtml } = await tuningData();
   const defaults = defaultTuning();
   // 裝備全部做出行為後沒有「尚未可用」這一類。
-  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'blasts', 'enemy', 'battle', 'economy'];
+  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'blasts', 'obstacles', 'enemy', 'battle', 'economy'];
   assert.deepEqual(tuningCategories(defaults).map(category => category.id), ids);
   assert.deepEqual(tuningCategories(defaults)[0], { id: 'cars.buggy', title: '越野車', subtitle: '輪胎車' });
   for (const { title, subtitle } of tuningCategories(defaults)) assert.match(title + subtitle, /[一-鿿]/);
@@ -4046,11 +4231,13 @@ test('按鍵設定畫面與操作提示：全方向車說明畫面方向移動�
 });
 
 test('電腦敵人：9 種車當敵人都開得到站著不動的玩家旁邊並打到他，不會原地打轉或卡住', () => {
-  // 輪胎車只量荒野；4 台新車多量幾張開闊的地圖（有些場地的敵人本來就會被牆擋住，不在這裡測）。
+  // 用固定地形比較各種車的接敵方式，隨機障礙物的通行另有測試。
+  const obstacles = Object.fromEntries(Object.entries(defaultTuning().obstacles)
+    .filter(([, spec]) => Object.hasOwn(spec, 'radius')).map(([kind]) => [kind, { radius: 0 }]));
   const arenas = kind => CARS[kind].move ? ['wasteland', 'city', 'atoll', 'construction', 'stadium', 'airport'] : ['wasteland'];
   for (const kind of ALL_CARS) {
     for (const [arena, seed] of arenas(kind).flatMap(arena => [1, 2, 3].map(seed => [arena, seed]))) {
-      const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(seed), undefined, arena);
+      const battle = new Battle(players4().slice(0, 1), 1, 'battle', 0, seeded(seed), { obstacles }, arena);
       battle.started = 0;
       const own = battle.cars.find(car => car.team === 0);
       for (const gun of own.guns) if (gun) gun.auto = false;

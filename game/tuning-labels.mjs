@@ -1,6 +1,6 @@
 // 金手指網頁用的中文名稱：數值表的鍵名 → 畫面上顯示的文字。沒登記到的鍵照樣顯示英文代號。
 // 在數值表加新欄位時，在這裡補一行（測試會檢查目前的欄位都有中文名稱）。
-import { CARS, WEAPONS } from './catalog.mjs';
+import { CARS, WEAPONS, defaultTuning } from './catalog.mjs';
 
 // cars.<車>.<這裡的鍵>：每台車共用。
 const CAR_FIELDS = {
@@ -86,15 +86,23 @@ const OTHER_FIELDS = {
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  blasts: '爆炸', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
+  blasts: '爆炸', obstacles: '障礙物', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
   front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池',
 };
-const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES };
+const OBSTACLE_RULES = defaultTuning().obstacles;
+const OBSTACLE_FIELDS = {
+  name: '名稱', radius: '碰撞半徑', hp: '血量', damagedHp: '切換破損外觀的血量', blast: '爆炸等級',
+  fireRadius: '火堆半徑', burn: '燃燒步數', hitStop: '受擊停頓步數', invuln: '無敵步數', knockSteps: '擊退步數', knockForce: '擊退力',
+  delay: '首次爆炸前的步數', ringGap: '連鎖爆炸間隔步數', rings: '各圈的爆炸距離', centerScale: '中央爆風半徑倍率',
+  hits: '擊倒所需次數', shakeSteps: '搖晃步數', blinkSteps: '閃爍步數', fireSteps: '著火外觀步數',
+  minSize: '引爆的殘骸大小', hitDivisor: '傷害換算縮小量的除數', burnLoss: '燃燒時每步縮小量',
+};
+const NAMED = { cars: CARS, weapons: WEAPONS, blasts: BLAST_NAMES, obstacles: OBSTACLE_RULES };
 const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
 
 export function fieldLabel(path) {
   const [section] = path;
-  const shared = { cars: CAR_FIELDS, weapons: WEAPON_FIELDS, blasts: BLAST_FIELDS }[section] ?? null;
+  const shared = { cars: CAR_FIELDS, weapons: WEAPON_FIELDS, blasts: BLAST_FIELDS, obstacles: OBSTACLE_FIELDS }[section] ?? null;
   // cars.<車>.upgrades.<項目>.<欄位>：各級數值，名稱沿用車的欄位。
   if (section === 'cars' && path[2] === 'upgrades') {
     const field = path.slice(4).join('.');

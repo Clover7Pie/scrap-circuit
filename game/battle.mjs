@@ -1,7 +1,8 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
 import { oilSpin } from './battle-hazards.mjs';
-import { CPU_CARS, cpuLevel, driveCpu } from './cpu.mjs';
+import { BattleObstacles } from './battle-obstacles.mjs';
+import { CPU_CARS, cpuLevel, driveCpu, recoverCpu } from './cpu.mjs';
 import { fleeInput, footGeometry, footSpot, makeDriver, walk } from './driver.mjs';
 import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
@@ -30,6 +31,8 @@ function carGeometry(hit) {
 
 export class Battle {
   #equipment;
+  #obstacles;
+  #obstacleSeed;
 
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
   constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type, random)) {
@@ -47,7 +50,10 @@ export class Battle {
     // 下車的駕駛（步行中的，含倒地的）；坐在車上的駕駛只記在車的 driverHp。
     this.drivers = [];
     this.#equipment = new BattleEquipment({
-      blocked: (x, y) => this.blocked(x, y, 0),
+      blocked: (x, y) => this.blocked(x, y, 0, true),
+      obstacleAt: (x, y, pad) => this.#obstacles.blocked(x, y, pad) ||
+        this.cars.some(car => car.wreck && !car.removed && this.touchSide(car, x, y, pad) !== null),
+      hitObstacles: (x, y, radius, attack, source) => this.hitObstacles(x, y, radius, attack, source),
       hit: (car, attack, radius) => {
         const side = this.touchSide(car, attack.x, attack.y, radius);
         return side !== null && this.strike(car, attack, side, attack);
@@ -66,6 +72,12 @@ export class Battle {
       nextId: () => ++this.sequence,
       random: () => this.random(),
       addEffect: effect => this.effects.push(effect),
+    });
+    this.#obstacles = new BattleObstacles({
+      blast: (point, level) => this.#equipment.blastAt(point, level),
+      barrage: (point, spec) => this.#equipment.arenaBarrage(point, spec),
+      fire: (point, spec) => this.#equipment.fireAt(point, spec),
+      tree: point => this.#equipment.blastEffect(point, 'small'),
     });
     this.contacts = new Set();
     // 換位雷射打中、還在停頓中的對調。
@@ -89,6 +101,10 @@ export class Battle {
       // 每台敵車各自從現有的車裡挑一種。
       for (let index = 0; index < count; index++) this.cars.push(this.enemy(pick(Object.keys(CARS), this.random), undefined, undefined, 'floor'));
     }
+    this.#obstacles.place(this.arena, this.tuning.obstacles, this.largestRadius(), this.cars.flatMap(car => [
+      { x: car.x, y: car.y, radius: car.radius },
+      ...this.circlesOf(car).map(({ x, y, r }) => ({ x, y, radius: r })),
+    ]).concat(this.drivers), this.#obstacleSeed);
   }
 
   // 單場受擊測試可直接擺放彈體。畫面資料由 view 組裝。
@@ -117,7 +133,7 @@ export class Battle {
 
   // 車身變大後原地可能卡在牆裡（卡住就開不動），挪到最近的空位；沒碰到牆的車不動。
   unstick(car) {
-    if (!this.blocked(car.x, car.y, car.radius)) return;
+    if (car.wreck || car.removed || !this.blocked(car.x, car.y, car.radius)) return;
     const others = this.cars.filter(entry => entry !== car);
     [car.x, car.y] = this.openSpot(car.x, car.y, car.radius, car, () => true, others);
   }
@@ -243,7 +259,10 @@ export class Battle {
       }),
       hpScale: rule === 'boss' ? this.bossScale() : 1,
     });
-    Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + this.random(),
+    const jitter = this.random();
+    // 用首台敵車已抽到的亂數開出障礙物序列，擺放次數不會改變戰鬥和路線的抽籤。
+    this.#obstacleSeed ??= Math.floor(jitter * 2 ** 32);
+    Object.assign(car, { role, home: { x, y }, attack: this.tuning.enemy.firstShot + jitter,
       cpuLevel: cpuLevel(this.floor, this.tuning.battle.cpuLevelFloors) });
     return car;
   }
@@ -389,7 +408,9 @@ export class Battle {
       this.started -= STEP;
       return;
     }
-    this.#equipment.begin();
+    this.#equipment.begin(this.tuning);
+    this.#obstacles.advance();
+    this.tickWrecks();
     this.finishSwaps();
     this.rideKeys();
     const alive = this.cars.filter(car => car.hp > 0 && !car.removed);
@@ -415,6 +436,11 @@ export class Battle {
     this.#equipment.advance(units, this.tuning);
     for (const unit of units) if (unit.invuln > 0) unit.invuln--;
     this.eject();
+    for (const car of this.cars) {
+      if (car.team === 1 && car.hp <= 0 && !car.removed && !car.wreck) {
+        car.wreck = { size: car.spec.hit.size, burn: car.burn, seen: new WeakSet() };
+      }
+    }
     this.rescue();
     // 練習場倒下的駕駛回到車上，敵人倒下的駕駛不用留在場上。
     this.drivers = this.drivers.filter(driver => !driver.removed && (driver.team === 0 || driver.hp > 0));
@@ -489,8 +515,10 @@ export class Battle {
   restore(car) {
     Object.assign(car, { speed: 0, moveAngle: car.angle, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, slow: 0, burn: 0, oil: null, shield: 0, flash: 0, boost: 0 });
     if (car.team === 0) return;
+    delete car.wreck;
     Object.assign(car, { team: 0, role: null, captured: true });
     delete car.cpu;
+    delete car.cpuRecovery;
     // 裝備換成負的編號，才不會和玩家身上裝備的編號撞在一起。
     for (const gun of car.guns.filter(Boolean)) Object.assign(gun, { id: -(++this.sequence), ammo: this.tuning.weapons[gun.key].ammo ?? null, cd: 0 });
   }
@@ -869,8 +897,10 @@ export class Battle {
       const y = car.y + Math.sin(car.moveAngle) * step;
       const safeX = !this.blocked(x, car.y, car.radius);
       if (safeX) car.x = x;
+      else this.#obstacles.bump(x, car.y, car.radius, this.tuning.obstacles.trees);
       const safeY = !this.blocked(car.x, y, car.radius);
       if (safeY) car.y = y;
+      else this.#obstacles.bump(car.x, y, car.radius, this.tuning.obstacles.trees);
       bumped ||= !safeX || !safeY;
     }
     if (bumped) {
@@ -915,12 +945,16 @@ export class Battle {
     }
     const approach = aligned && range >= rules.chargeDistance || range > rules.keepDistance;
     const desired = approach ? toTarget : toTarget + Math.PI;
-    const obstacle = this.blocked(car.x + Math.cos(desired) * 58, car.y + Math.sin(desired) * 58, car.radius + 8);
+    const ux = Math.cos(desired);
+    const uy = Math.sin(desired);
+    const obstacle = this.blocked(car.x + ux * 58, car.y + uy * 58, car.radius + 8) ||
+      [8, 24, 40].some(at => this.obstacleAt(car.x + ux * at, car.y + uy * at, car.radius + 4));
     input.aim = desired + (obstacle ? this.detour(car, desired) : 0);
     const sharp = Math.abs(angleDelta(input.aim, car.angle)) >= rules.turnSlowAngle * DEG;
     // 輪胎車要有速度才轉得動：還沒到最低可轉向速度時踩滿，否則貼著牆的重車（壓路機）會永遠轉不出來。
     const rolling = Math.abs(car.speed) >= (this.tuning.cars[car.kind].steer.minSpeed ?? 0);
     input.throttle = sharp && rolling ? rules.turnSlowThrottle : 1;
+    recoverCpu(car, input, (x, y, pad) => this.blocked(x, y, pad));
   }
 
   // 輪胎車的電腦打法看得到的場面。
@@ -940,9 +974,10 @@ export class Battle {
     const { front, rear } = car.geometry;
     const ux = Math.cos(car.angle);
     const uy = Math.sin(car.angle);
+    const scale = this.wreckScale(car) ?? 1;
     const circles = [];
-    if (front.radius > 0) circles.push({ side: 'front', x: car.x + ux * front.offset, y: car.y + uy * front.offset, r: front.radius });
-    if (rear.radius > 0) circles.push({ side: 'rear', x: car.x + ux * rear.offset, y: car.y + uy * rear.offset, r: rear.radius });
+    if (front.radius > 0) circles.push({ side: 'front', x: car.x + ux * front.offset * scale, y: car.y + uy * front.offset * scale, r: front.radius * scale });
+    if (rear.radius > 0) circles.push({ side: 'rear', x: car.x + ux * rear.offset * scale, y: car.y + uy * rear.offset * scale, r: rear.radius * scale });
     return circles;
   }
 
@@ -1106,7 +1141,7 @@ export class Battle {
   clearSegment(from, to, spacing = 12) {
     const count = Math.ceil(distance(from, to) / spacing);
     for (let i = 1; i < count; i++) {
-      if (this.blocked(from.x + (to.x - from.x) * i / count, from.y + (to.y - from.y) * i / count, 0)) return false;
+      if (this.blocked(from.x + (to.x - from.x) * i / count, from.y + (to.y - from.y) * i / count, 0, true)) return false;
     }
     return true;
   }
@@ -1124,16 +1159,58 @@ export class Battle {
     return (left === right ? (Number(car.id.slice(1)) % 2 ? 1 : -1) : left > right ? -1 : 1) * 1.47;
   }
 
-  blocked(x, y, pad) {
-    return arenaBlocked(this.arena, x, y, pad);
+  wreckScale(car) {
+    return car.wreck ? car.wreck.size / car.spec.hit.size : undefined;
+  }
+
+  hitObstacles(x, y, radius, attack, source) {
+    let touched = this.#obstacles.hit(x, y, radius, attack, source, this.tuning.obstacles);
+    for (const car of this.cars) {
+      if (!car.wreck || car.removed || this.touchSide(car, x, y, radius) === null) continue;
+      touched = true;
+      if (attack.burn) {
+        car.wreck.burn = Math.max(car.wreck.burn, attack.burn);
+      } else if (!car.wreck.seen.has(source)) {
+        car.wreck.seen.add(source);
+        this.shrinkWreck(car, attack.damage / this.tuning.obstacles.wreck.hitDivisor);
+      }
+    }
+    return touched;
+  }
+
+  tickWrecks() {
+    for (const car of this.cars) {
+      if (!car.wreck || car.removed || car.wreck.burn <= 0) continue;
+      car.wreck.burn--;
+      this.shrinkWreck(car, this.tuning.obstacles.wreck.burnLoss);
+    }
+  }
+
+  shrinkWreck(car, amount) {
+    const { minSize, blast } = this.tuning.obstacles.wreck;
+    car.wreck.size -= amount;
+    if (car.wreck.size > minSize) return;
+    car.removed = true;
+    this.#equipment.blastAt(car, blast);
+  }
+
+  blocked(x, y, pad = 0, terrainOnly = false) {
+    return arenaBlocked(this.arena, x, y, pad) || !terrainOnly && this.obstacleAt(x, y, pad);
+  }
+
+  obstacleAt(x, y, pad) {
+    return this.#obstacles.blocked(x, y, pad) ||
+      this.cars.some(car => car.wreck && !car.removed && Math.hypot(x - car.x, y - car.y) < pad + car.radius * this.wreckScale(car));
   }
 
   view() {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
-      // 敵人的廢車也留著：可以修起來開。車上寫的名字是現在開它的人。
-      cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns }) =>
-        ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: burn > 0, oil: Boolean(oil), flash: flash > 0, boost, guns })),
+      obstacles: this.#obstacles.view(this.tuning.obstacles),
+      // 敵人的廢車可修復或破壞。車上寫的名字是現在開它的人。
+      cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns, wreck, spec }) =>
+        ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: (wreck?.burn ?? burn) > 0, oil: Boolean(oil), flash: flash > 0, boost, guns,
+          wreckScale: wreck && wreck.size / spec.hit.size })),
       drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing }) =>
         ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing })),
       shots: this.#equipment.viewShots(),
