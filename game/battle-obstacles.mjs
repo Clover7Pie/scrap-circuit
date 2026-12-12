@@ -1,16 +1,17 @@
 import { arenaBlocked, CELL, GRID } from './arena.mjs';
-import { attackKindOf } from './catalog.mjs';
+import { attackKindOf, seededRandom } from './catalog.mjs';
 
+// 每個障礙物一個掉落代號：0 不掉、1 一半機率、2 必掉。取自原作各場地的物件清單。
 const CONTENTS = {
-  wasteland: { torch: 1 },
-  city: { tree: 3, silverBarrel: 2, orangeBarrel: 1 },
-  atoll: { palm: 6 },
-  spaceport: { tank: 1, orangeBarrel: 2, silverBarrel: 2 },
-  construction: { tank: 2, torch: 1, silverBarrel: 2 },
-  snowfield: { orangeBarrel: 3, deadTree: 3 },
-  fortress: { silverBarrel: 4 },
+  wasteland: { torch: [0] },
+  city: { tree: [1, 1, 1], silverBarrel: [1, 1], orangeBarrel: [0] },
+  atoll: { palm: [1, 1, 0, 1, 0, 1] },
+  spaceport: { tank: [2], orangeBarrel: [0, 0], silverBarrel: [1, 1] },
+  construction: { tank: [2, 2], torch: [0], silverBarrel: [1, 1] },
+  snowfield: { orangeBarrel: [0, 0, 0], deadTree: [1, 1, 1] },
+  fortress: { silverBarrel: [1, 1, 2, 0] },
   stadium: {},
-  airport: { missile: 2 },
+  airport: { missile: [2, 0] },
 };
 const ARENA_SCALE = { wasteland: .75, city: .75, snowfield: .75 };
 
@@ -83,16 +84,13 @@ export class BattleObstacles {
     const kinds = Object.entries(CONTENTS[arena.id]).sort(([a], [b]) => specs[b].radius - specs[a].radius);
     if (!kinds.length) return;
     // 擺放使用戰鬥種子的一條獨立亂數序列，抽位重試不影響出手時機與其他戰鬥結果。
-    const random = () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 2 ** 32;
-    };
+    const random = seededRandom(seed);
     const open = driveGrid(arena, clearance);
-    for (const [kind, count] of kinds) {
+    for (const [kind, dropCodes] of kinds) {
       const { hp } = specs[kind];
       const radius = specs[kind].radius * (ARENA_SCALE[arena.id] ?? 1);
       if (radius <= 0) continue;
-      for (let i = 0; i < count; i++) {
+      for (const [i, dropCode] of dropCodes.entries()) {
         const start = Math.floor(random() * open.length);
         const stride = 2 * Math.floor(random() * (open.length / 2)) + 1;
         for (let offset = 0; offset < open.length; offset++) {
@@ -106,7 +104,7 @@ export class BattleObstacles {
             this.#items.some(item => distance(site, item) < radius + item.radius + clearance + CELL) ||
             arenaBlocked(arena, site.x, site.y, radius + clearance + CELL) ||
             !keepPassages(open, col, row, radius + clearance)) continue;
-          this.#items.push({ id: kind + '-' + i, kind, ...site, radius, hp, hits: 0, seen: new WeakSet(), shake: 0, blink: 0, burning: 0 });
+          this.#items.push({ id: kind + '-' + i, kind, ...site, radius, hp, dropCode, hits: 0, seen: new WeakSet(), shake: 0, blink: 0, burning: 0 });
           break;
         }
       }
@@ -157,6 +155,7 @@ export class BattleObstacles {
         else if (spec.blast) this.#effects.blast(item, spec.blast);
         if (spec.burn) this.#effects.fire(item, spec);
       }
+      if (item.gone) this.#effects.destroyed(item);
     }
     if (touched) this.#items = this.#items.filter(item => !item.gone);
     return touched;

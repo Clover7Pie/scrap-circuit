@@ -137,7 +137,7 @@ function fieldRow(field, defaultValue, changed) {
 const PENDING = 'weapons.pending';
 export const categoryOf = path => path[0] === 'weapons' && WEAPONS[path[1]] && !WEAPONS[path[1]].ready ? PENDING :
   path.slice(0, path[0] === 'cars' || path[0] === 'weapons' ? 2 : 1).join('.');
-const SECTION_SUBTITLES = { blasts: '四個等級', obstacles: '耐久與毀壞效果', enemy: '對手行為', battle: '救援與 BOSS', economy: '收入、賣回與修車' };
+const SECTION_SUBTITLES = { blasts: '四個等級', obstacles: '耐久與毀壞效果', drops: '電池與彈藥', enemy: '對手行為', battle: '救援與 BOSS', economy: '收入、賣回與修車' };
 
 export function tuningCategories(defaults = defaultTuning()) {
   const ids = [...new Set(tuningFields(defaults).map(field => categoryOf(field.path)))];

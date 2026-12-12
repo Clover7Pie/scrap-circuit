@@ -406,6 +406,33 @@ function drawObstacle(context, obstacle, time) {
   context.restore();
 }
 
+const dropColor = kind => kind === 'battery' ? '#9df2ae' : '#ffce80';
+
+function drawDrop(context, item, time) {
+  if (item.blink && Math.floor(time * 10) % 2) return;
+  const { x, y, radius, height, kind, tier } = item;
+  circle(context, x + 2, y + 3, radius * .88, '#10171099');
+  context.save();
+  context.translate(x, y - height / 2);
+  context.scale(radius, radius);
+  const color = dropColor(kind);
+  rectangle(context, -.9, -.69, 1.8, 1.38, color);
+  rectangle(context, -.76, -.55, 1.52, 1.1, '#28342c');
+  if (kind === 'battery') {
+    rectangle(context, -.45, -.26, .82, .52, color);
+    rectangle(context, .37, -.13, .14, .26, color);
+    rectangle(context, -.16, -.17, .1, .34, '#28342c');
+    rectangle(context, -.28, -.05, .34, .1, '#28342c');
+  } else {
+    for (let round = 0; round <= tier; round++) {
+      const left = (round - tier / 2) * .42 - .12;
+      rectangle(context, left, -.28, .24, .65, color);
+      circle(context, left + .12, -.26, .12, color);
+    }
+  }
+  context.restore();
+}
+
 export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) {
   if (!canvas || !battle) return;
   const context = canvas.getContext('2d');
@@ -416,6 +443,15 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
   context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
   drawBackground(context, arenaById(battle.arena));
   for (const obstacle of battle.obstacles ?? []) drawObstacle(context, obstacle, battle.time);
+  const drops = battle.drops ?? [];
+  for (const drop of drops) if (drop.height <= 0) drawDrop(context, drop, battle.time);
+  for (const incoming of battle.incomingDrops ?? []) {
+    context.save();
+    context.lineWidth = 2;
+    const pulse = 3 * Math.sin(battle.time * 18);
+    circle(context, incoming.x, incoming.y, incoming.radius + 10 + pulse, dropColor(incoming.kind), true);
+    context.restore();
+  }
   // 畫在車的下面，看起來是從車身伸出去的。
   for (const beam of battle.beams ?? []) drawReach(context, beam.kind, beam);
   const hazards = battle.hazards ?? [];
@@ -493,6 +529,7 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     }
   }
   for (const shot of battle.shots) drawShot(context, shot);
+  for (const drop of drops) if (drop.height > 0) drawDrop(context, drop, battle.time);
   for (const item of hazards) if (ABOVE_CARS.includes(item.form)) drawHazard(context, item, battle.time);
   for (const effect of battle.effects) {
     context.save();

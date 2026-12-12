@@ -930,6 +930,32 @@ test('可破壞障礙物：隊員收到與房主相同的位置、血量和毀�
   assert.ok(destroyed.hazards.some(item => item.form === 'fire' && item.x === torch.x && item.y === torch.y));
 }));
 
+test('掉落道具：隊員收到房主的空投預告、落點與拾取結果', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
+  const session = new Session(profile, 2, seeded(51), { drops: { chance: 1, intervalSteps: 1, deliverySteps: 2, fallSteps: 3 } });
+  const host = track(await HostRoom.open('SUP001', session));
+  const views = [];
+  track(await GuestRoom.open('SUP001', profile, { ...quiet, state: view => views.push(view) }));
+  for (const player of session.players) session.dispatch(player.id, { type: 'ready' });
+  session.step(3.1);
+  for (const player of session.players) session.dispatch(player.id, { type: 'gift', key: player.options[0] });
+  fight(session);
+  const receive = async () => {
+    host.sendViews();
+    await settle();
+    const battle = views.at(-1).battle;
+    const own = session.view('host').battle;
+    assert.deepEqual([battle.incomingDrops, battle.drops], [own.incomingDrops, own.drops]);
+    return battle;
+  };
+  frames(session, 1);
+  assert.deepEqual((await receive()).incomingDrops.map(drop => drop.player), ['host']);
+  frames(session, 2);
+  const [supply] = (await receive()).drops;
+  assert.ok(supply.height > 0);
+  frames(session, 3);
+  assert.ok(!(await receive()).drops.some(drop => drop.id === supply.id));
+}));
+
 test('連線：還有很多資料沒送出去時先跳過這次畫面，送完再繼續', () => withFakeNetwork(async ({ GuestRoom, HostRoom, track }) => {
   const session = new Session(profile, 2, seeded(7));
   const host = track(await HostRoom.open('SLOW01', session));
@@ -3060,6 +3086,158 @@ function obstacleBattle(id) {
   return battle;
 }
 
+function supplyBattle(drops = {}, count = 1, arena = 'stadium') {
+  const battle = new Battle(players4().slice(0, count), 1, 'normal', 0, seeded(19), {
+    battle: { startDelay: 0 }, cars: { buggy: { charge: 0 } }, drops: { chance: 1, ...drops },
+  }, arena);
+  for (const car of battle.cars) {
+    if (car.team === 1) car.role = 'dummy';
+    for (const gun of car.guns) if (gun) gun.auto = false;
+  }
+  return battle;
+}
+
+test('掉落道具：每 240 步輪到一個玩家，45 步後掉在車當下的位置，空位仍占一輪', () => {
+  const battle = supplyBattle({}, 2);
+  const [first, second] = battle.cars;
+  run(battle, 239);
+  assert.deepEqual(battle.view().incomingDrops, []);
+  battle.step();
+  assert.deepEqual(battle.view().incomingDrops.map(drop => drop.player), [first.id]);
+  place(first, first.x + 60, first.y, 0);
+  run(battle, 44);
+  assert.deepEqual(battle.view().drops, []);
+  battle.step();
+  const [drop] = battle.view().drops;
+  assert.deepEqual([drop.x, drop.y, drop.height], [first.x, first.y, 140]);
+  run(battle, 240 - 45);
+  assert.deepEqual(battle.view().incomingDrops.map(drop => drop.player), [second.id]);
+  run(battle, 4 * 240);
+  assert.deepEqual(battle.view().incomingDrops, []);
+  run(battle, 240);
+  assert.deepEqual(battle.view().incomingDrops.map(drop => drop.player), [first.id]);
+});
+
+test('掉落道具：障礙物受擊倒下時，依光碟的必掉與不掉設定產生電池', () => {
+  const battle = supplyBattle({ intervalSteps: 0 }, 1, 'fortress');
+  const [own] = battle.cars;
+  const guaranteed = battle.view().obstacles.find(item => item.id === 'silverBarrel-2');
+  const noDrop = battle.view().obstacles.find(item => item.id === 'silverBarrel-3');
+  probe(battle, own, noDrop, 2048);
+  battle.step();
+  assert.deepEqual(battle.view().drops, []);
+  probe(battle, own, guaranteed, 2048);
+  battle.step();
+  const [drop] = battle.view().drops;
+  assert.deepEqual([drop.kind, drop.x, drop.y], ['battery', guaranteed.x, guaranteed.y]);
+  assert.equal(battle.view().drops.length, 1);
+});
+
+test('掉落道具：落地才拾取，電池補 8192 且不超過上限', () => {
+  const battle = supplyBattle({ intervalSteps: 1, deliverySteps: 0, fallSteps: 4, scoreJitter: 0 });
+  const [own] = battle.cars;
+  own.battery = 26000;
+  battle.step();
+  assert.equal(battle.view().drops[0].kind, 'battery');
+  run(battle, 3);
+  assert.equal(own.battery, 26000);
+  assert.ok(battle.view().drops[0].height > 0);
+  battle.step();
+  assert.equal(own.battery, 32768);
+  assert.deepEqual(battle.view().drops, []);
+
+  const empty = supplyBattle({ intervalSteps: 1, deliverySteps: 0, fallSteps: 1 });
+  empty.cars[0].battery = 1000;
+  run(empty, 2);
+  assert.equal(empty.cars[0].battery, 9192);
+});
+
+test('掉落道具：三種彈藥按各槽容量補四分之一、一半或補滿', () => {
+  const tiers = [
+    { thresholds: [1, 1], expected: [100, 2, 7] },
+    { thresholds: [0, 1], expected: [100, 4, 15] },
+    { thresholds: [0, 0], expected: [100, 8, 30] },
+  ];
+  for (const [tier, { thresholds, expected }] of tiers.entries()) {
+    const battle = supplyBattle({ intervalSteps: 1, deliverySteps: 0, fallSteps: 1, ammoThresholds: thresholds });
+    const [own] = battle.cars;
+    Object.assign(own, { hp: 1000, battery: 30000 });
+    const guns = ['vulcan', 'clusterB', 'smoke'].map(key => own.guns.find(gun => gun?.key === key));
+    guns.forEach((gun, index) => { gun.ammo = index === 0 ? 97 : 0; });
+    battle.step();
+    const [item] = battle.view().drops;
+    assert.deepEqual([item.kind, item.tier], ['ammo', tier]);
+    battle.step();
+    assert.deepEqual(guns.map(gun => gun.ammo), expected);
+    assert.equal(own.guns.find(gun => gun?.key === 'shield').ammo, null);
+    assert.deepEqual(battle.view().drops, []);
+  }
+});
+
+test('掉落道具：下了隊友的車後步行拾取，仍補給自己的車', () => {
+  const battle = supplyBattle({ intervalSteps: 1, deliverySteps: 0, fallSteps: 8 }, 2);
+  const [home, borrowed] = battle.cars;
+  home.battery = borrowed.battery = 0;
+  battle.step();
+  const [item] = battle.view().drops;
+  const board = { ...neutralInput, aim: null, board: true };
+  battle.setInput(home.id, board);
+  battle.setInput(borrowed.id, board);
+  battle.step();
+  place(battle.driverOf(home.id), borrowed.x, borrowed.y, 0);
+  battle.setInput(home.id, board);
+  battle.step();
+  assert.equal(borrowed.pilot, home.id);
+  battle.setInput(home.id, board);
+  battle.step();
+  place(home, item.x - 76, item.y, 0);
+  place(battle.driverOf(home.id), item.x, item.y, 0);
+  run(battle, 5);
+  assert.equal(home.battery, 8192);
+  assert.equal(borrowed.battery, 0);
+  assert.ok(!battle.view().drops.some(drop => drop.id === item.id));
+});
+
+test('掉落道具：電池及全部彈藥合計各上限 3 個，8 秒消失且最後 2 秒閃爍', () => {
+  const battle = supplyBattle({ intervalSteps: 1, playerSlots: 1, deliverySteps: 0, fallSteps: 1, scoreJitter: 0 });
+  const [own] = battle.cars;
+  const { x, y } = own;
+  for (let i = 0; i < 4; i++) {
+    place(own, x + 56 * i, y, 0);
+    battle.step();
+  }
+  assert.deepEqual(battle.view().drops.map(drop => drop.kind), ['battery', 'battery', 'battery']);
+  const [oldest] = battle.view().drops;
+  const current = () => battle.view().drops.find(drop => drop.id === oldest.id);
+  Object.assign(own, { hp: 1000, battery: 30000 });
+  for (let tier = 0; tier < 4; tier++) {
+    battle.tuning.drops.ammoThresholds = [[1, 1], [0, 1], [0, 0], [1, 1]][tier];
+    place(own, x + 56 * tier, y + 72, 0);
+    battle.step();
+  }
+  assert.deepEqual(battle.view().drops.filter(drop => drop.kind === 'ammo').map(drop => drop.tier), [0, 1, 2]);
+  run(battle, 352);
+  assert.equal(current().blink, false);
+  battle.step();
+  assert.equal(current().blink, true);
+  run(battle, 119);
+  assert.ok(current());
+  battle.step();
+  assert.equal(current(), undefined);
+});
+
+test('掉落道具：落空的空投機率及離開座位都不產生補給', () => {
+  const unlucky = supplyBattle({ chance: 0, intervalSteps: 1 });
+  run(unlucky, 300);
+  assert.deepEqual([unlucky.view().incomingDrops, unlucky.view().drops], [[], []]);
+  const walking = supplyBattle({ intervalSteps: 1 });
+  walking.step();
+  assert.equal(walking.view().incomingDrops.length, 1);
+  walking.setInput(walking.cars[0].id, { ...neutralInput, board: true });
+  run(walking, 46);
+  assert.deepEqual([walking.view().incomingDrops, walking.view().drops], [[], []]);
+});
+
 test('可破壞障礙物：實彈照原始血量扣，破損時換外觀，各種樹承受兩發', () => {
   const cases = [
     ['city', 'silverBarrel', 2048, 768], ['city', 'orangeBarrel', 2048, 768], ['construction', 'tank', 6144, 1024],
@@ -3798,7 +3976,7 @@ test('金手指分類：每台車、每把能用的武器各一顆按鈕，其�
   const { tuningCategories, tuningFormHtml, tuningTabsHtml } = await tuningData();
   const defaults = defaultTuning();
   // 裝備全部做出行為後沒有「尚未可用」這一類。
-  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'blasts', 'obstacles', 'enemy', 'battle', 'economy'];
+  const ids = [...Object.keys(CARS).map(key => 'cars.' + key), ...Object.keys(WEAPONS).map(key => 'weapons.' + key), 'blasts', 'obstacles', 'drops', 'enemy', 'battle', 'economy'];
   assert.deepEqual(tuningCategories(defaults).map(category => category.id), ids);
   assert.deepEqual(tuningCategories(defaults)[0], { id: 'cars.buggy', title: '越野車', subtitle: '輪胎車' });
   for (const { title, subtitle } of tuningCategories(defaults)) assert.match(title + subtitle, /[一-鿿]/);

@@ -76,6 +76,13 @@ const OTHER_FIELDS = {
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
   'battle.enemyCountPerExtraPlayer': '每多一位玩家多幾台敵車', 'battle.cpuLevelFloors': '電腦每幾層升一級（最高 8 級）', 'battle.bossHpMultiplier': 'BOSS 血量倍數',
   'battle.bossHpPerExtraPlayer': '每多一位玩家 BOSS 血量再加幾倍', 'battle.practiceRefillSeconds': '練習場補彈時間（秒）',
+  'drops.intervalSteps': '輪替間隔（步）', 'drops.playerSlots': '輪替席位數', 'drops.deliverySteps': '預告後投放延遲（步）', 'drops.chance': '不限時發放機率',
+  'drops.lifeSteps': '投放到消失的步數', 'drops.blinkSteps': '消失前閃爍步數', 'drops.maxPerKind': '電池及彈藥各自的場上上限',
+  'drops.height': '空投初始高度', 'drops.fallSteps': '空投落地步數', 'drops.obstacleHeight': '障礙物掉落高度', 'drops.obstacleFallSteps': '障礙物掉落到地面的步數',
+  'drops.batteryAmount': '電池補充量', 'drops.batteryRadius': '電池拾取半徑', 'drops.ammoRadii': '小、中、大彈藥的拾取半徑',
+  'drops.ammoFractions': '小、中、大彈藥的補充比例', 'drops.ammoThresholds': '小、中彈藥的累計機率', 'drops.obstacleChances': '障礙物三種掉落代號的機率',
+  'drops.scoreUnit': '補給判定的血量與電量單位', 'drops.scoreJitter': '補給判定的亂數幅度',
+  ...Object.fromEntries(Object.entries(CARS).map(([id, car]) => ['drops.vehicleBias.' + id, car.name + '的補給修正'])),
   'economy.normalReward': '普通戰每人拿的錢', 'economy.eliteReward': '菁英戰每人拿的錢', 'economy.treasureMoney': '寶箱每人拿的錢',
   'economy.sellFraction': '裝備賣回拿原價幾成（0.5＝半價）',
   'economy.upgradePrices.front': '前裝甲 1～5 級價位（換級收差額）', 'economy.upgradePrices.rear': '後裝甲 1～5 級價位',
@@ -86,7 +93,8 @@ const OTHER_FIELDS = {
 
 const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊',
-  blasts: '爆炸', obstacles: '障礙物', enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
+  blasts: '爆炸', obstacles: '障礙物', drops: '掉落道具', vehicleBias: '車種的電池傾向',
+  enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
   front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池',
 };
 const OBSTACLE_RULES = defaultTuning().obstacles;

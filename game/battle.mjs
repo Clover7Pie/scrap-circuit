@@ -1,10 +1,11 @@
 ﻿import { arenaBlocked, arenaById, chooseArena } from './arena.mjs';
 import { BattleEquipment, SHOT_PITCH } from './battle-equipment.mjs';
+import { BattleDrops } from './battle-drops.mjs';
 import { oilSpin } from './battle-hazards.mjs';
 import { BattleObstacles } from './battle-obstacles.mjs';
 import { CPU_CARS, cpuLevel, driveCpu, recoverCpu } from './cpu.mjs';
 import { fleeInput, footGeometry, footSpot, makeDriver, walk } from './driver.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, seededRandom, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -33,6 +34,7 @@ export class Battle {
   #equipment;
   #obstacles;
   #obstacleSeed;
+  #drops;
 
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
   constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type, random)) {
@@ -78,6 +80,7 @@ export class Battle {
       barrage: (point, spec) => this.#equipment.arenaBarrage(point, spec),
       fire: (point, spec) => this.#equipment.fireAt(point, spec),
       tree: point => this.#equipment.blastEffect(point, 'small'),
+      destroyed: obstacle => this.#drops?.fromObstacle(obstacle, this.tuning.drops),
     });
     this.contacts = new Set();
     // 換位雷射打中、還在停頓中的對調。
@@ -105,6 +108,7 @@ export class Battle {
       { x: car.x, y: car.y, radius: car.radius },
       ...this.circlesOf(car).map(({ x, y, r }) => ({ x, y, radius: r })),
     ]).concat(this.drivers), this.#obstacleSeed);
+    if (type !== 'test') this.#drops = new BattleDrops(players.map(player => player.id), seededRandom(this.#obstacleSeed ^ 0x9E3779B9));
   }
 
   // 單場受擊測試可直接擺放彈體。畫面資料由 view 組裝。
@@ -409,6 +413,7 @@ export class Battle {
       return;
     }
     this.#equipment.begin(this.tuning);
+    this.#drops?.begin();
     this.#obstacles.advance();
     this.tickWrecks();
     this.finishSwaps();
@@ -444,6 +449,7 @@ export class Battle {
     this.rescue();
     // 練習場倒下的駕駛回到車上，敵人倒下的駕駛不用留在場上。
     this.drivers = this.drivers.filter(driver => !driver.removed && (driver.team === 0 || driver.hp > 0));
+    this.#drops?.advance(this.cars, this.drivers, this.tuning, (unit, x, y, radius) => this.touchSide(unit, x, y, radius) !== null);
     for (const effect of this.effects) effect.life -= STEP;
     this.effects = this.effects.filter(effect => effect.life > 0);
     if (this.type !== 'test') {
@@ -1207,6 +1213,8 @@ export class Battle {
     return {
       arena: this.arena.id, type: this.type, floor: this.floor, time: this.time, started: this.started,
       obstacles: this.#obstacles.view(this.tuning.obstacles),
+      drops: this.#drops?.view(this.tuning.drops) ?? [],
+      incomingDrops: this.#drops?.incoming(this.cars) ?? [],
       // 敵人的廢車可修復或破壞。車上寫的名字是現在開它的人。
       cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns, wreck, spec }) =>
         ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: (wreck?.burn ?? burn) > 0, oil: Boolean(oil), flash: flash > 0, boost, guns,

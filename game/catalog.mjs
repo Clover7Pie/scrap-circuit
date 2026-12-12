@@ -431,6 +431,16 @@ const TUNING = {
     trees: { name: '樹木受擊', hits: 2, shakeSteps: 40, blinkSteps: 60, fireSteps: 120 },
     wreck: { name: '敵車殘骸', minSize: 128, hitDivisor: 4, burnLoss: 2, blast: 'small' },
   },
+  drops: {
+    // 正式戰鬥不限時，沿用原作無限時間的發放機率。
+    intervalSteps: 240, playerSlots: 6, deliverySteps: 45, chance: 29 / 128,
+    lifeSteps: 480, blinkSteps: 120, maxPerKind: 3,
+    height: 140, fallSteps: 40, obstacleHeight: 18, obstacleFallSteps: 16,
+    batteryAmount: 8192, batteryRadius: 10, ammoRadii: [8, 10, 12], ammoFractions: [.25, .5, 1],
+    ammoThresholds: [.5, .875], obstacleChances: [0, .5, 1],
+    scoreUnit: 256, scoreJitter: 32,
+    vehicleBias: { buggy: -8, rally: 0, roller: -1, trike: -1, bus: -3, mbt: -12, hover: 7, mcannon: 9, tkreis: 4 },
+  },
   // 電腦對手。輪胎車照原作各車的打法（數字在 cpu.mjs），這裡只有共用的 firstShot（開場多久才出手）與 turnSlow（急轉時收油門）。
   // 其他車與發射靶用簡化版：正前方 fireAngle 度內才開火、距離 chargeDistance 以上衝過去、keepDistance 以內往反方向開；
   // fireRange 是本作補的開火距離上限（比子彈射程多一點）。戰車砲塔不看車頭，砲塔和目標差 turretFireAngle 度內就開火。
@@ -919,6 +929,13 @@ export function repairOptions(hp, maxHp, prices) {
 
 export const pick = (items, random = Math.random) => items[Math.floor(random() * items.length)];
 export const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
+
+export function seededRandom(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+}
 export function sample(items, count, random = Math.random) {
   const available = [...items];
   return Array.from({ length: Math.min(count, available.length) }, () => available.splice(Math.floor(random() * available.length), 1)[0]);
