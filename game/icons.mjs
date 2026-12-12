@@ -6,6 +6,7 @@ const SHOT_OF = { vulcan: 'vulcan', chaingun: 'vulcan', shotgun: 'vulcan' };
 
 // 背包格用的圖示。有原作圖的用圖；還沒帶入圖像的裝備放名稱開頭兩個字。
 export function icon(key, name = key) {
+  if (key === 'pistol') return '<span class="pistol-icon" aria-hidden="true"></span>';
   const shot = SPRITES[`${key}Shot`] ? `${key}Shot` : SPRITES[key]?.cell ? 'shell' : SHOT_OF[key];
   if (shot) {
     const { image, width, height } = SPRITES[shot];

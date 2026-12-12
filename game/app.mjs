@@ -599,6 +599,8 @@ function actions(button) {
     case 'node': if (performance.now() > suppressedClick) return send({ type: 'chooseNode', id: button.dataset.id }); return;
     case 'gift': return send(button.dataset.key ? { type: 'gift', key: button.dataset.key } : { type: 'gift', id: Number(button.dataset.index) });
     case 'buy': return send({ type: 'buy', id: Number(button.dataset.index) });
+    case 'buy-pistol': return send({ type: 'buyPistol' });
+    case 'equip-pistol': return send({ type: 'equipPistol', equipped: button.dataset.equipped === 'true' });
     case 'leave-shop': return send({ type: 'leaveShop' });
     case 'upgrade': return send({ type: 'upgrade', slot: button.dataset.slot, level: Number(button.dataset.level) });
     case 'sell':

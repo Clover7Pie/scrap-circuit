@@ -1,7 +1,7 @@
 ﻿import { Battle } from './battle.mjs';
 import {
   BLESSINGS, BOSSES, CARS, COLORS, CURSES, GEAR, GIFT_POOL, LEGACY_GROWTH,
-  MAX_WEAPON_LEVEL, SHOP_SIZE, WEAPONS, canAutoFire, canSell, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor,
+  MAX_WEAPON_LEVEL, PISTOL, SHOP_SIZE, WEAPONS, canAutoFire, canSell, clamp, defaultLoadout, defaultTuning, disarms, makeRoute, mergeTuning, mountFor,
   mountProblem, mountsFor, pick, profileFrom, repairOptions, healCost, sample, sellPrice, usableWeapon, defaultUpgrades, upgradeCost, upgradeSlots,
   canCarry,
 } from './catalog.mjs';
@@ -21,7 +21,7 @@ const rewardKeys = (cars, tuning) => {
   return fitting.length ? fitting : readyKeys();
 };
 const treasureKeys = (cars, tuning) => [...(LEGACY_GROWTH ? ['plate', 'springs', 'coil', 'pulse', 'shell', 'drive'] : []), ...rewardKeys(cars, tuning)];
-const rewardLabel = key => (GEAR[key] || WEAPONS[key]).name;
+const rewardLabel = key => key === PISTOL.key ? PISTOL.name : (GEAR[key] || WEAPONS[key]).name;
 
 export class Session {
   // tuning 是數值表（可只給要改的部分）；整局與每場戰鬥的數值都從這裡讀，執行中可用 setTuning 替換。
@@ -109,7 +109,7 @@ export class Session {
       id, car, name: shortText(profile.name, 16) || '無名車手',
       color: COLORS.find(([, color]) => !this.players.some(entry => entry.color === color))[1],
       connected: true, ready: false, hp: this.tuning.cars[car].hp, driverHp: this.tuning.battle.driverHp, money: 0, bonusHp: 0, gear: [], curses: [],
-      slots: [], bag: [], options: [], shop: [], done: false, upgrades: defaultUpgrades(),
+      slots: [], pistol: null, bag: [], options: [], shop: [], done: false, upgrades: defaultUpgrades(),
       intel: false, blessing: null, auto: profile.auto !== false,
     };
     if (validColor(profile.color) && !this.players.some(entry => entry.color === profile.color)) player.color = profile.color;
@@ -212,7 +212,7 @@ export class Session {
     for (const player of this.players) {
       Object.assign(player, {
         ready: false, hp: this.tuning.cars[player.car].hp, driverHp: this.tuning.battle.driverHp, money: 0, bonusHp: 0, gear: [], curses: [],
-        bag: [], options: [], shop: [], done: false, intel: false, blessing: null, upgrades: defaultUpgrades(),
+        pistol: null, bag: [], options: [], shop: [], done: false, intel: false, blessing: null, upgrades: defaultUpgrades(),
         giftGroups: null, pendingGift: null,
       });
       this.equipDefaults(player);
@@ -256,8 +256,9 @@ export class Session {
       for (const player of this.active) player.money += this.tuning.economy.treasureMoney;
       this.notice = `開了寶箱，每人拿到 ${this.tuning.economy.treasureMoney.toLocaleString('zh-TW')} 元。`;
       // 寶箱件數 ＝ 人數 ＋ 2；可選的東西不夠多樣時重複出現。
-      const keys = [];
       const pool = treasureKeys(this.active.map(player => player.car), this.tuning);
+      const choices = this.active.some(player => !player.pistol) ? [...pool, PISTOL.key] : pool;
+      const keys = sample(choices, this.active.length + 2, this.random);
       while (keys.length < this.active.length + 2) keys.push(...sample(pool, this.active.length + 2 - keys.length, this.random));
       this.treasures = keys.map((key, index) => ({ id: index, key, claimant: null }));
     } else {
@@ -338,7 +339,9 @@ export class Session {
   }
 
   grant(player, key) {
-    if (Object.hasOwn(WEAPONS, key)) {
+    if (key === PISTOL.key) {
+      player.pistol ??= 'equipped';
+    } else if (Object.hasOwn(WEAPONS, key)) {
       player.bag.push(this.item(key, player.auto));
     } else if (LEGACY_GROWTH && Object.hasOwn(GEAR, key)) {
       player.gear.push(key);
@@ -393,7 +396,7 @@ export class Session {
   reserveTreasure(player, id) {
     if (player.done) return;
     const reward = this.treasures.find(item => item.id === id && !item.claimant);
-    if (!reward) return;
+    if (!reward || reward.key === PISTOL.key && player.pistol) return;
     reward.claimant = player.id;
     this.grant(player, reward.key);
     this.log(player, '取得 ' + rewardLabel(reward.key), true);
@@ -409,6 +412,14 @@ export class Session {
     player.money -= price;
     offer.sold = true;
     player.bag.push(this.item(offer.key, player.auto));
+    this.touch();
+  }
+
+  buyPistol(player) {
+    const price = Math.max(0, this.tuning.economy.pistolPrice);
+    if (player.pistol || player.money < price) return;
+    player.money -= price;
+    this.grant(player, PISTOL.key);
     this.touch();
   }
 
@@ -650,6 +661,10 @@ export class Session {
         else this.touch();
       }
       if (message.type === 'equip') this.equip(player, message.id, message.slot);
+      if (message.type === 'equipPistol' && player.pistol && typeof message.equipped === 'boolean') {
+        player.pistol = message.equipped ? 'equipped' : 'stored';
+        this.touch();
+      }
       // 收進背包後至少要留一把能開火的武器。
       if (message.type === 'unequip' && isSlot(message.slot) && player.slots[message.slot] &&
         (!usableWeapon(player.slots[message.slot]) || player.slots.filter(usableWeapon).length > 1)) {
@@ -679,6 +694,7 @@ export class Session {
     if (this.phase === 'treasure' && message.type === 'treasure') this.reserveTreasure(player, message.id);
     if (this.phase === 'shop' && !player.done) {
       if (message.type === 'buy') this.buy(player, message.id);
+      if (message.type === 'buyPistol') this.buyPistol(player);
       if (message.type === 'sell') this.sell(player, message.id);
       if (message.type === 'upgrade') this.upgrade(player, message.slot, message.level);
       if (message.type === 'leaveShop') this.complete(player);

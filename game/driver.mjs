@@ -1,4 +1,4 @@
-// 步行駕駛：獨立的場上單位。欄位和車一樣（沒有裝甲、沒有武器、一個小碰撞圓），
+// 步行駕駛：獨立的場上單位，沒有裝甲、只有一個小碰撞圓。手槍沿用人物裝備。
 // 彈體、爆風、火焰與電腦瞄準才能照打車的同一套處理；foot 用來分辨。
 const FLEE_TURNS = [0, .8, -.8, 1.6, -1.6, 2.4, -2.4];
 const FLEE_PROBE = 24;
@@ -10,7 +10,7 @@ export function footGeometry(radius) {
 // car 是駕駛自己的車：隊伍、車種（決定畫哪一位駕駛）與顏色照車。
 export function makeDriver(car, hp, rules, { x, y }) {
   return {
-    id: 'd-' + car.id, owner: car.id, foot: true, name: car.name, team: car.team, kind: car.kind, color: car.color,
+    id: 'd-' + car.id, owner: car.id, foot: true, name: car.name, team: car.team, kind: car.kind, color: car.color, pistol: car.pistol === true,
     x, y, angle: car.angle, hp, maxHp: rules.driverHp, radius: rules.driverRadius, geometry: footGeometry(rules.driverRadius),
     armor: { front: 0, rear: 0 }, guns: [], weight: 64, speed: 0, refSpeed: rules.driverSpeed,
     shield: 0, flash: 0, boost: 0, battery: 0, revive: 0, removed: false, stride: 0,

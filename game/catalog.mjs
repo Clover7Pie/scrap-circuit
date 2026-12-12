@@ -460,6 +460,7 @@ const TUNING = {
     // 步行駕駛：血量（約挨 5 發 30mm 火神砲，沒有裝甲）、走路速度（原作 512 ＝ 每秒 120 點）、碰撞圓半徑、
     // 離車身多近按得到上車、車爆跳出來後在空中幾步。
     driverHp: 4480, driverSpeed: 512, driverRadius: 8, boardReach: 12, ejectSteps: 54,
+    pistol: { damage: 500, cooldown: 20, speed: 540, range: 144, shotRadius: 2 },
     // 比走路快的車撞到步行的駕駛扣這麼多（本作補的：撞 4 次倒下）。
     runOverDamage: 1120,
     // 戰鬥中按住維修鍵，把一台車從 0 修到滿要幾秒。
@@ -491,6 +492,7 @@ const TUNING = {
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
     // 在大地圖把駕駛治滿的價錢；只缺一部分就按比例收。
     healPrice: 2000,
+    pistolPrice: 2000,
     // 戰鬥中修車：每 10% 血量的價錢，修多少扣多少。
     fieldRepairPrice: 700,
   },
@@ -846,6 +848,8 @@ export const canSell = (slots, item) => !item.starter &&
 
 // 6 個槽任意放，朝前朝後由每件裝備自己決定；名稱只用來對應按鍵。
 export const SLOTS = ['槽 1', '槽 2', '槽 3', '槽 4', '槽 5', '槽 6'];
+export const PISTOL = { key: 'pistol', name: '手槍', desc: '人物裝備。步行時使用，彈藥無限。' };
+export const PISTOL_BUTTON = 1; // 步行時沿用武器槽 1 的按鍵。
 // rotateLeft／rotateRight 只有全方向車在鍵盤模式用（轉車頭）。
 export const DEFAULT_KEYS = {
   keys: {

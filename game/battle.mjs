@@ -6,7 +6,7 @@ import { BattleObstacles } from './battle-obstacles.mjs';
 import { CPU_CARS, cpuLevel, driveCpu, recoverCpu } from './cpu.mjs';
 import { TYPE_B_CARS, driveTypeB } from './cpu-type-b.mjs';
 import { fleeInput, footGeometry, footSpot, makeDriver, walk } from './driver.mjs';
-import { BOSSES, CARS, LEGACY_GROWTH, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, seededRandom, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
+import { BOSSES, CARS, LEGACY_GROWTH, PISTOL_BUTTON, WEAPONS, attackKindOf, canAutoFire, carSpec, clamp, defaultLoadout, defaultTuning, deviceOn, mergeTuning, pick, seededRandom, targetable, usableWeapon, weaponModifiers } from './catalog.mjs';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -200,6 +200,8 @@ export class Battle {
     car.hp = this.type === 'test' ? car.maxHp : Math.max(0, Math.min(player.hp, car.maxHp));
     car.wallet = player.money ?? 0;
     car.auto = player.auto !== false;
+    car.pistol = player.pistol === 'equipped';
+    car.pistolCd = 0;
     // 駕駛受的傷跨場延續；試車場一律是滿的。
     if (this.type !== 'test') car.driverHp = Math.min(player.driverHp ?? car.driverHp, car.driverHp);
     if (this.type === 'boss') {
@@ -242,6 +244,9 @@ export class Battle {
       }
       current.color = player.color;
       current.name = player.name;
+      current.pistol = player.pistol === 'equipped';
+      const driver = this.driverOf(player.id);
+      if (driver) driver.pistol = current.pistol;
       current.guns.forEach((gun, index) => { if (gun) Object.assign(gun, { auto: player.slots[index].auto, mount: player.slots[index].mount }); });
     }
   }
@@ -425,6 +430,7 @@ export class Battle {
     const targets = this.units();
     for (const car of this.cars) {
       this.fade(car);
+      if (car.pistolCd > 0) car.pistolCd--;
       if (car.hp <= 0) {
         this.switchOff(car);
         if (this.type === 'test' && !car.removed) this.resetDummy(car);
@@ -548,12 +554,21 @@ export class Battle {
 
   // 步行的駕駛這一步要做的事：和車一樣先停頓、擊退、燒傷，然後才能走。玩家的照自己車上收到的輸入，敵人的只會逃。
   tickDriver(driver, players) {
+    const shooting = (driver.input?.fire | driver.input?.press) & PISTOL_BUTTON;
+    if (driver.input) driver.input.press = 0;
     if (driver.hp <= 0 || driver.removed || !this.endure(driver)) return;
     if (driver.knock) return this.knockback(driver);
     if (driver.air > 0) return void driver.air--;
     const blocked = (x, y, pad) => this.blocked(x, y, pad);
     const input = driver.team === 0 ? driver.input : fleeInput(driver, players, blocked);
     walk(driver, input, this.tuning.battle.driverSpeed, blocked);
+    if (!driver.pistol || !shooting) return;
+    // 冷卻記在原車紀錄，殘骸消失或暫換別台車時，手槍仍可使用。
+    const home = this.cars.find(car => car.id === driver.owner);
+    if (!home || home.pistolCd > 0) return;
+    const spec = this.tuning.battle.pistol;
+    home.pistolCd = Math.max(1, Math.round(spec.cooldown));
+    this.#equipment.firePistol(driver, spec);
   }
 
   // 車壓到步行的駕駛：車身當武器的（高速的壓路機）照車身攻擊打他；一般的車比走路快、又是朝著他開過去時撞傷他並撞飛。
@@ -1227,8 +1242,8 @@ export class Battle {
       cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns, wreck, spec }) =>
         ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: (wreck?.burn ?? burn) > 0, oil: Boolean(oil), flash: flash > 0, boost, guns,
           wreckScale: wreck && wreck.size / spec.hit.size })),
-      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing }) =>
-        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing })),
+      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing, pistol }) =>
+        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing, pistol })),
       shots: this.#equipment.viewShots(),
       hazards: this.#equipment.viewHazards(),
       beams: this.#equipment.viewBeams(),

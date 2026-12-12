@@ -1,5 +1,5 @@
 import { Hazards, LOW_HEIGHT } from './battle-hazards.mjs';
-import { WEAPONS, attackKindOf, canAutoFire, clamp, deviceOn, targetable, usableWeapon, weaponStats } from './catalog.mjs';
+import { PISTOL, WEAPONS, attackKindOf, canAutoFire, clamp, deviceOn, targetable, usableWeapon, weaponStats } from './catalog.mjs';
 
 export const SHOT_PITCH = 2; // 子彈最多前進這麼遠就檢查一次碰撞，避免穿過碰撞區。
 // 不照射程消失、各有自己飛法的武器形式。
@@ -42,6 +42,18 @@ export class BattleEquipment {
     this.#beams = [];
     this.#tuning = tuning;
     this.#step++;
+  }
+
+  firePistol(driver, { damage, speed, range, shotRadius }) {
+    if (speed <= 0 || range <= 0) return;
+    const { x, y, angle, team } = driver;
+    const color = '#ffe2a8';
+    this.shots.push({
+      id: this.#world.nextId(), key: PISTOL.key, owner: driver.id, team, x, y, angle, color,
+      attackKind: 'shell', damage, pitch: speed / 60, range, shotRadius, flight: range, flown: 0,
+      hitStop: 1, invuln: 0, knockSteps: 0, knockForce: 0,
+    });
+    this.#world.addEffect({ kind: 'flash', x: x + 8 * Math.cos(angle), y: y + 8 * Math.sin(angle), angle, color, size: 8, life: .10 });
   }
 
   aimAndFire(car, cars, tuning) {

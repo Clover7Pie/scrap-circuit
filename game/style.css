@@ -101,6 +101,7 @@ h3 { font-size: .94rem; }
 .load-counts { display: flex; flex-wrap: wrap; gap: .2rem .7rem; margin-bottom: .3rem; color: var(--mute); font-size: .72rem; }
 .slot-cell { position: relative; display: grid; grid-template-rows: 1fr auto; min-width: 0; }
 .slot-cell > .slot { min-width: 0; }
+.pistol-icon { display: inline-block; width: 1.25em; height: .9em; margin-inline-end: .35em; vertical-align: -.08em; background: #ccdc9f; clip-path: polygon(0 8%, 92% 8%, 92% 35%, 58% 35%, 57% 55%, 35% 55%, 27% 95%, 2% 95%, 11% 36%, 0 36%); }
 :where(div.slot) { border: 1px solid var(--line); border-radius: 3px; background: #202621; }
 .slot.slot-unready { border-style: dashed; }
 .slot.slot-on { border-color: #9cf2c4; background: #25342b; }

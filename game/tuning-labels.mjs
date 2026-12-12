@@ -74,6 +74,8 @@ const OTHER_FIELDS = {
   'battle.startDelay': '開戰前等待（秒）', 'battle.shieldDamageFactor': '護罩中受傷倍率', 'battle.reviveRadius': '救援距離',
   'battle.reviveSeconds': '救援所需時間（秒）', 'battle.reviveHpFraction': '救起後血量比例', 'battle.reviveShield': '救起後護罩時間（秒）',
   'battle.driverHp': '駕駛血量', 'battle.driverSpeed': '步行速度（÷256 ＝ 每步幾點）', 'battle.driverRadius': '駕駛碰撞圓半徑',
+  'battle.pistol.damage': '手槍攻擊力', 'battle.pistol.cooldown': '手槍冷卻（步）', 'battle.pistol.speed': '手槍彈速（每秒距離）',
+  'battle.pistol.range': '手槍射程', 'battle.pistol.shotRadius': '手槍子彈半徑', 'economy.pistolPrice': '手槍售價',
   'battle.boardReach': '離車身多近可以上車', 'battle.ejectSteps': '跳車後在空中幾步', 'battle.runOverDamage': '車撞到步行駕駛扣的血', 'battle.fieldRepairSeconds': '戰鬥中把車從 0 修滿要幾秒',
   'battle.wallSlowdown': '撞牆後保留的速度比例', 'battle.ramStopDivisor': '撞車停頓除數（越大停越短）',
   'battle.enemyCountFloors': '敵車多一台的樓層', 'battle.enemyCountElite': '菁英戰多幾台敵車',
@@ -98,7 +100,7 @@ const GROUPS = {
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊', terrain: '地形',
   blasts: '爆炸', obstacles: '障礙物', drops: '掉落道具', vehicleBias: '車種的電池傾向',
   enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',
-  front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池',
+  front: '前裝甲', rear: '後裝甲', engine: '引擎', tires: '輪胎', suspension: '懸吊', battery: '電池', pistol: '手槍',
 };
 const OBSTACLE_RULES = defaultTuning().obstacles;
 const OBSTACLE_FIELDS = {

@@ -180,6 +180,12 @@ function drawDriver(context, driver, time) {
     context.drawImage(image, column * cell.width, paletteOf(driver.color) * cell.height, cell.width, cell.height,
       -origin[0] * zoom, -origin[1] * zoom, cell.width * zoom, cell.height * zoom);
   }
+  if (driver.pistol && !down && !flying && !driver.thrown) {
+    context.rotate(driver.angle);
+    rectangle(context, 4, -2, 11, 4, '#232b23');
+    rectangle(context, 6, -2, 9, 2, '#c1d09b');
+    rectangle(context, 5, 1, 3, 4, '#837253');
+  }
   context.restore();
 }
 
@@ -240,6 +246,14 @@ const SHOT_SCALE = { waveMid: 1.75, waveLarge: 3, waveT: 3 };
 
 // 光束用自己的圖，主砲打出砲彈（圖都朝上，轉到飛行方向），機槍與霰彈打出子彈。
 function drawShot(context, shot) {
+  if (shot.key === 'pistol') {
+    context.save();
+    context.translate(shot.x, shot.y);
+    context.rotate(shot.angle);
+    rectangle(context, -3, -1, 5, 2, '#ffe2a8');
+    context.restore();
+    return;
+  }
   // 空中放出的降落傘炸彈與子彈頭有自己的圖。
   const own = `${shot.key}${shot.form === 'chute' || shot.form === 'bird' ? 'Drop' : 'Shot'}`;
   const name = SPRITES[own] ? own : SPRITES[shot.key]?.cell ? 'shell' : 'vulcan';

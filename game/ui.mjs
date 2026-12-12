@@ -1,6 +1,6 @@
 ﻿import {
   BLESSINGS, CARS, COLORS, DEFAULT_MESSAGES, GEAR, GIFTS, LEGACY_GROWTH,
-  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, SLOTS, WEAPONS, canAutoFire, canCarry, canSell, defaultTuning, healCost, loadTotals, repairOptions, sellPrice,
+  MAIN_SIZES, MAX_WEAPON_LEVEL, MOUNT_LABELS, NODES, PISTOL, SLOTS, WEAPONS, canAutoFire, canCarry, canSell, defaultTuning, healCost, loadTotals, repairOptions, sellPrice,
   usableWeapon, weaponModifiers, weaponStats, carSpec, upgradeCost, upgradeSlots,
 } from './catalog.mjs';
 import { arenaById } from './arena.mjs';
@@ -92,7 +92,14 @@ function slotButtons(p, keys, phase, selected, tuning = DEFAULTS) {
       btn('run-slot', body, classes, `data-index="${index}" ${tip} ${phase === 'map' ? 'draggable="true"' : ''}${disabled(phase !== 'map')}`);
     // 路線圖以外（大廳已準備、戰鬥中）不能改配裝；自動開火在戰鬥中仍可切換（由 HUD 提供）。
     return `<div class="slot-cell">${cell}<div class="slot-tools">${mountTag(item, locked)}${autoToggle(item, locked)}</div></div>`;
-  }).join('')}</div>`;
+  }).join('')}${personalSlot(p, phase)}</div>`;
+}
+
+function personalSlot(player, phase) {
+  const equipped = player.pistol === 'equipped';
+  const label = equipped ? icon(PISTOL.key) + PISTOL.name : '空位';
+  const action = phase === 'map' && player.pistol ? btn('equip-pistol', equipped ? '卸下手槍' : '裝上手槍', 'ghost', `data-equipped="${!equipped}"`) : '';
+  return `<div class="slot-cell"><div class="slot${equipped ? '' : ' slot-empty'}"><small>人物裝備</small><strong>${label}</strong></div>${action}</div>`;
 }
 
 function loadSection(p, keys, tuning) {
@@ -243,11 +250,14 @@ function shopContent(state, tuning) {
     return choice('buy', item.name, item.desc, `data-index="${id}" data-tooltip="weapon-offer" data-weapon="${key}" aria-describedby="item-tooltip"`,
       sold ? '已買走' : `${money(price)} · ${item.grade}`, sold || price > p.money || state.paused);
   }).join('');
+  const pistolPrice = Math.max(0, tuning.economy.pistolPrice);
+  const pistol = choice('buy-pistol', icon(PISTOL.key) + PISTOL.name, PISTOL.desc, '',
+    p.pistol ? '已取得' : money(pistolPrice), Boolean(p.pistol || p.money < pistolPrice || state.paused));
   const sellable = [...p.slots.filter(Boolean).map(item => [item, '裝備中']), ...p.bag.map(item => [item, '背包'])]
     .filter(([item]) => !item.starter)
     .map(([item, where]) => `<div class="sell-row"><span>${WEAPONS[item.key].name}<small>${where}</small></span>
       ${btn('sell', '賣 ' + money(sellPrice(item.key, tuning)), 'ghost', `data-id="${item.id}"${disabled(state.paused || !canSell(p.slots, item))}`)}</div>`).join('');
-  return `<p>你有 ${money(p.money)}。買到的裝備放進背包，離開商店後在路線圖裝上。</p><div class="choice-grid">${goods}</div>
+  return `<p>你有 ${money(p.money)}。買到的車用裝備放進背包，手槍直接裝到人物裝備槽。</p><div class="choice-grid">${goods}${pistol}</div>
     ${upgradeRows(state, tuning)}
     <h3 class="shop-title">賣掉裝備</h3>${sellable || '<p class="hint">沒有可以賣的裝備（開局裝備不能賣）。</p>'}
     ${btn('leave-shop', '離開商店　→', 'primary shop-leave', disabled(state.paused))}`;
@@ -376,6 +386,7 @@ function choice(action, name, text, attribute, label = '', unavailable = false) 
   return btn(action, `${label ? '<span class="choice-tag">' + label + '</span>' : ''}<strong>${name}</strong><small>${text}</small>`, 'choice', attribute + disabled(unavailable));
 }
 function rewardChoice(key, action, attribute, label, lock) {
+  if (key === PISTOL.key) return choice(action, icon(key) + PISTOL.name, PISTOL.desc, attribute, label || '人物裝備', lock);
   const item = WEAPONS[key] || GEAR[key];
   const tooltip = Object.hasOwn(WEAPONS, key) ? ` data-tooltip="weapon-offer" data-weapon="${key}" aria-describedby="item-tooltip"` :
     Object.hasOwn(GEAR, key) ? ` data-tooltip="gear" data-key="${key}" aria-describedby="item-tooltip"` : '';
@@ -412,10 +423,11 @@ function selection(state, tuning) {
     title = '共用寶箱';
     content = `<p>每人拿到 ${money(tuning.economy.treasureMoney)}，再各選一件，先選先得。</p><div class="choice-grid">${state.treasures.map(treasure => {
       const taken = state.players.find(player => player.id === treasure.claimant);
+      const hasPistol = treasure.key === PISTOL.key && Boolean(p.pistol);
       // 寶箱是大家共用的，可能開出別人的車才裝得上的東西。
       const label = treasure.claimant ? (taken ? '已由 ' + escape(taken.name) + ' 取得' : '已領取') :
-        Object.hasOwn(WEAPONS, treasure.key) && !canCarry(p.car, treasure.key, tuning) ? '你的車裝不上' : '';
-      return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, !!treasure.claimant);
+        hasPistol ? '已有手槍' : Object.hasOwn(WEAPONS, treasure.key) && !canCarry(p.car, treasure.key, tuning) ? '你的車裝不上' : '';
+      return rewardChoice(treasure.key, 'treasure', `data-index="${treasure.id}"`, label, Boolean(treasure.claimant || hasPistol || state.paused));
     }).join('')}</div>`;
   }
   if (state.phase === 'reward') {
@@ -443,7 +455,8 @@ export function battleHUD(state, keys, tuning = DEFAULTS, boardKey = 'KeyR', rep
   if (driver) {
     if (driver.hp <= 0) return '<p class="hint">駕駛倒地了，等隊友下車走過來救援。</p>';
     const fixing = driver.repairing && state.battle.cars.find(car => car.id === driver.repairing);
-    const doing = fixing ? `維修中：車身 ${Math.floor(fixing.hp / fixing.maxHp * 100)}%` : '步行中，武器要上車才能用';
+    const walking = driver.pistol ? `步行中　按住 <kbd>${keyLabel(keys[0])}</kbd> 射擊（手槍 · 無限彈藥）` : '步行中';
+    const doing = fixing ? `維修中：車身 ${Math.floor(fixing.hp / fixing.maxHp * 100)}%　${walking}` : walking;
     return `<p class="hint">${doing}。貼著沒人的車按 <kbd>${keyLabel(boardKey)}</kbd> 上車；貼著車按住 <kbd>${keyLabel(repairKey)}</kbd> 修車（每 10% ${money(tuning.economy.fieldRepairPrice)}）。錢包 ${money(state.self.money)}</p>`;
   }
   const own = state.battle?.cars.find(car => pilotOf(car) === state.self.id);

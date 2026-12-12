@@ -2703,7 +2703,7 @@ function playRun(seed, size, branch, realBoss = false, bossKind = null) {
       assert.equal(session.treasures.length, size + 2);
       seen.treasure.push(...session.treasures.map(item => item.key));
       for (const player of session.players) {
-        const free = session.treasures.filter(item => !item.claimant);
+        const free = session.treasures.filter(item => !item.claimant && (item.key !== 'pistol' || !player.pistol));
         session.dispatch(player.id, { type: 'treasure', id: free[branch % free.length].id });
         assert.equal(player.done, true);
       }
@@ -2755,7 +2755,7 @@ test('停用舊成長系統：單人整局從第 1 層到 BOSS，不出現設備
     const seen = playRun(seed, 1, seed % 4);
     assert.ok(seen.traveler.every(key => weapons.has(key)), '神秘人出現武器以外的東西');
     assert.ok(seen.shop.every(key => weapons.has(key)), '商店出現武器以外的東西');
-    assert.ok(seen.treasure.every(key => weapons.has(key)), '寶箱出現武器以外的東西');
+    assert.ok(seen.treasure.every(key => key === 'pistol' || weapons.has(key)), '寶箱出現武器以外的東西');
     seen.shop.forEach(key => every.shop.add(key));
     seen.phases.forEach(phase => every.phases.add(phase));
   }
@@ -2770,7 +2770,7 @@ test('停用舊成長系統：多人整局也一樣，寶箱每人一件仍有 �
     for (const seed of [3, 8]) {
       const seen = playRun(seed, size, seed);
       assert.ok(seen.treasure.length >= size + 2);
-      assert.ok(seen.treasure.every(key => Object.hasOwn(WEAPONS, key)));
+      assert.ok(seen.treasure.every(key => key === 'pistol' || Object.hasOwn(WEAPONS, key)));
       assert.ok(seen.shop.every(key => Object.hasOwn(WEAPONS, key)));
     }
   }
@@ -2801,7 +2801,7 @@ test('寶箱只開出至少一位在場玩家裝得上的東西', () => {
     const session = new Session(profile, 1, seeded(seed));
     session.start();
     session.enter(session.route.flat().find(node => node.type === 'treasure'));
-    for (const { key } of session.treasures) assert.ok(canCarry('buggy', key), key);
+    for (const { key } of session.treasures) assert.ok(key === 'pistol' || canCarry('buggy', key), key);
   }
 });
 
@@ -2823,7 +2823,7 @@ test('停用舊成長系統：寶箱最多 4 人也湊得出 人數＋2 件，�
       session.enter(session.route.flat().find(node => node.type === 'treasure'));
       const keys = session.view('host').treasures.map(item => item.key);
       assert.equal(keys.length, size + 2);
-      assert.ok(keys.every(key => Object.hasOwn(WEAPONS, key)));
+      assert.ok(keys.every(key => key === 'pistol' || Object.hasOwn(WEAPONS, key)));
     }
   }
 });
@@ -4704,7 +4704,7 @@ test('商店、寶箱和神秘人只出現已做出行為的裝備，沒有彈�
   session.enter(session.route[3][0]);
   assert.ok(session.players[0].shop.every(offer => WEAPONS[offer.key].ready));
   session.enter(session.route.flat().find(node => node.type === 'treasure'));
-  assert.ok(session.treasures.every(item => WEAPONS[item.key].ready));
+  assert.ok(session.treasures.every(item => item.key === 'pistol' || WEAPONS[item.key].ready));
   session.enter(session.route[0][0]);
   assert.ok(session.players[0].options.every(key => WEAPONS[key].ready));
 });
@@ -7233,6 +7233,111 @@ test('商店：每人 8 件，買到的放背包、扣原價，同一件只能�
   for (const id of [8, -1, '1', undefined]) session.dispatch('host', { type: 'buy', id });
   assert.deepEqual([player.money, player.bag.length], [price * 2, 1]);
   assert.equal(goodsButtons(session).find(([id]) => id === offer.id)[1], false, '買走的不能再按');
+});
+
+test('手槍：商店花 2000 元，人物裝備槽獨立於六個車用槽，可在路線圖卸下再裝上', () => {
+  const session = shopping();
+  const [player] = session.players;
+  const original = structuredClone(player.slots);
+  const buy = () => session.dispatch('host', { type: 'buyPistol' });
+  player.money = 1999;
+  assert.match(campaign(session.view('host'), '', uiFor()), /data-act="buy-pistol"[^>]*disabled[^>]*>[\s\S]*?2,000 元/);
+  buy();
+  assert.equal(session.view('host').self.pistol, null);
+  player.money = 4000;
+  buy();
+  buy();
+  assert.deepEqual([player.money, player.pistol, player.slots, player.bag], [2000, 'equipped', original, []]);
+  session.dispatch('host', { type: 'leaveShop' });
+  const equip = equipped => session.dispatch('host', { type: 'equipPistol', equipped });
+  assert.match(campaign(session.view('host'), '', uiFor()), /人物裝備[\s\S]*卸下手槍/);
+  equip(false);
+  assert.equal(session.view('host').self.pistol, 'stored');
+  equip(true);
+  assert.equal(session.view('host').self.pistol, 'equipped');
+  session.resetLobby();
+  assert.equal(session.view('host').self.pistol, null);
+});
+
+test('手槍：寶箱有機會開出人物裝備，已有手槍的玩家不能搶走另一把', () => {
+  const session = start(2);
+  session.players[0].money = 2000;
+  session.enter(session.route[3][0]);
+  session.dispatch('host', { type: 'buyPistol' });
+  session.random = () => .99999;
+  session.enter(session.route.flat().find(node => node.type === 'treasure'));
+  const [offer] = session.view('guest-1').treasures;
+  assert.equal(offer.key, 'pistol');
+  assert.match(campaign(session.view('host'), '', uiFor()), /已有手槍/);
+  session.dispatch('host', { type: 'treasure', id: offer.id });
+  assert.equal(offer.claimant, null);
+  session.dispatch('guest-1', { type: 'treasure', id: offer.id });
+  assert.equal(offer.claimant, 'guest-1');
+  assert.equal(session.view('guest-1').self.pistol, 'equipped');
+});
+
+function pistolBattle(equipment = 'equipped') {
+  const session = start(1, { battle: { driverSpeed: 0 } });
+  const [player] = session.players;
+  player.pistol = equipment;
+  const battle = fight(session);
+  const [car] = battle.cars;
+  const enemy = asBuggy(battle, battle.cars.find(unit => unit.team === 1));
+  enemy.role = 'dummy';
+  for (const gun of car.guns) if (gun) gun.auto = false;
+  const input = fields => session.dispatch('host', { ...neutralInput, ...fields });
+  const down = () => { input({ board: true }); frames(session, 1); return battle.driverOf('host'); };
+  const shots = () => session.view('host').battle.shots.filter(shot => shot.key === 'pistol');
+  return { session, battle, car, enemy, input, down, shots };
+}
+
+test('手槍：持有且裝上才能步行開火，按住每 20 步射一發', () => {
+  for (const equipment of [null, 'stored', 'equipped']) {
+    const trial = pistolBattle(equipment);
+    const { session, car, enemy, input, down, shots } = trial;
+    input({ fire: 1, press: 1 });
+    frames(session, 1);
+    assert.equal(shots().length, 0, '車上用車用按鍵');
+    input({});
+    const driver = down();
+    place(driver, car.x + 80, car.y, 0);
+    if (equipment === 'equipped') {
+      car.hp = 0;
+      car.removed = true;
+      assert.match(battleHUD(session.view('host'), ['KeyZ']), /按住 <kbd>Z<\/kbd> 射擊/);
+    }
+    place(enemy, driver.x + 180, driver.y, 0);
+    input({ fire: 1, press: 1, aim: 0 });
+    const seen = new Set();
+    const steps = [];
+    for (let frame = 0; frame <= 40; frame++) {
+      frames(session, 1);
+      for (const shot of shots()) {
+        if (seen.has(shot.id)) continue;
+        seen.add(shot.id);
+        steps.push(frame);
+      }
+    }
+    assert.deepEqual(steps, equipment === 'equipped' ? [0, 20, 40] : []);
+  }
+});
+
+test('手槍：打車依受擊面扣裝甲，打步行駕駛扣全額 500', () => {
+  for (const [target, amount] of [['front', 356], ['rear', 399], ['driver', 500]]) {
+    const { session, battle, car, enemy, input, down } = pistolBattle();
+    const driver = down();
+    place(driver, car.x + 70, car.y, 0);
+    let victim = enemy;
+    if (target === 'driver') {
+      place(enemy, driver.x + 65, driver.y + 70, 0);
+      victim = battle.disembark(enemy);
+    }
+    place(victim, driver.x + 68, driver.y, target === 'front' ? Math.PI : 0);
+    const hp = victim.hp;
+    input({ press: 1, aim: 0 });
+    frames(session, 12);
+    assert.equal(hp - victim.hp, amount, target);
+  }
 });
 
 test('商店：錢不夠的按不下去、硬送也沒用', () => {
