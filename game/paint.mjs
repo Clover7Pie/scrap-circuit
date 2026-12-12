@@ -165,6 +165,14 @@ function drawDriver(context, driver, time) {
   context.translate(driver.x, driver.y - lift);
   if (flying) context.rotate(time * 14);
   else if (down) context.rotate(Math.PI / 2);
+  else if (driver.gesturing && !driver.thrown) {
+    // 聽見喇叭時原地左右搖擺。
+    context.fillStyle = '#ffe27a';
+    context.font = 'bold 16px system-ui';
+    context.textAlign = 'center';
+    context.fillText('!', 0, -15);
+    context.rotate(Math.sin(time * 26) * .45);
+  }
   if (down) context.globalAlpha = .75;
   const name = `driver_${driver.kind}`;
   const image = sprite(name);
@@ -174,13 +182,13 @@ function drawDriver(context, driver, time) {
   } else {
     const { cell, origin, scale } = SPRITES[name];
     const direction = (Math.round((driver.angle + Math.PI / 2) / TAU * 4) % 4 + 4) % 4;
-    const hurt = down || flying || driver.thrown;
+    const hurt = down || flying || driver.thrown || driver.gesturing;
     const column = (hurt ? 4 : Math.floor(driver.stride / STRIDE_STEPS) % 4) * 4 + direction;
     const zoom = OBJECT_ZOOM * scale;
     context.drawImage(image, column * cell.width, paletteOf(driver.color) * cell.height, cell.width, cell.height,
       -origin[0] * zoom, -origin[1] * zoom, cell.width * zoom, cell.height * zoom);
   }
-  if (driver.pistol && !down && !flying && !driver.thrown) {
+  if (driver.pistol && !down && !flying && !driver.thrown && !driver.gesturing) {
     context.rotate(driver.angle);
     rectangle(context, 4, -2, 11, 4, '#232b23');
     rectangle(context, 6, -2, 9, 2, '#c1d09b');

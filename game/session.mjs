@@ -133,6 +133,8 @@ export class Session {
     player.name = shortText(profile.name, 16) || '無名車手';
     const car = this.battle?.cars.find(entry => entry.id === player.id);
     if (car) car.name = player.name;
+    const driver = this.battle?.driverOf(player.id);
+    if (driver) driver.name = player.name;
     this.votes = {};
     this.exitVotes = {};
     this.touch();

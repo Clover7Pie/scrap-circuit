@@ -72,6 +72,11 @@ export class Battle {
       swap: (ownerId, victim, steps) => !victim.foot && this.startSwap(ownerId, victim, steps),
       gravity: (car, hole, radius) => this.gravity(car, hole, radius),
       oil: (car, puddle) => this.oil(car, puddle),
+      honk: steps => {
+        for (const driver of this.drivers) {
+          if (this.canAct(driver)) driver.gesture = Math.max(0, Math.round(steps));
+        }
+      },
       burnPerStep: () => this.tuning.battle.burnDamage,
       nextId: () => ++this.sequence,
       random: () => this.random(),
@@ -431,6 +436,7 @@ export class Battle {
     this.#obstacles.advance();
     this.tickWrecks();
     this.finishSwaps();
+    for (const driver of this.drivers) if (driver.gesture > 0) driver.gesture--;
     this.rideKeys();
     const alive = this.cars.filter(car => car.hp > 0 && !car.removed);
     const players = this.standing(0);
@@ -507,7 +513,7 @@ export class Battle {
   }
 
   canAct(driver) {
-    return driver.hp > 0 && !driver.removed && !driver.air && !driver.knock && !driver.frozen && driver.hitStop <= 0;
+    return driver.hp > 0 && !driver.removed && !driver.air && !driver.gesture && !driver.knock && !driver.frozen && driver.hitStop <= 0;
   }
 
   // 步行時按住維修鍵：修身邊的車（自己的、隊友的、沒人的敵方廢車），錢隨量扣，錢用完就停。試車場不收錢。
@@ -566,6 +572,7 @@ export class Battle {
     if (driver.hp <= 0 || driver.removed || !this.endure(driver)) return;
     if (driver.knock) return this.knockback(driver);
     if (driver.air > 0) return void driver.air--;
+    if (driver.gesture) return;
     const blocked = (x, y, pad) => this.blocked(x, y, pad);
     const input = driver.team === 0 ? driver.input : fleeInput(driver, players, blocked);
     walk(driver, input, this.tuning.battle.driverSpeed, blocked);
@@ -772,7 +779,7 @@ export class Battle {
   rescue() {
     if (this.type === 'test') return;
     const players = this.drivers.filter(driver => driver.team === 0);
-    const rescuers = players.filter(driver => driver.hp > 0 && !driver.removed && !driver.air);
+    const rescuers = players.filter(driver => driver.hp > 0 && !driver.removed && !driver.air && !driver.gesture);
     for (const driver of players) if (driver.hp <= 0) this.tryRevive(driver, rescuers);
   }
 
@@ -1282,8 +1289,8 @@ export class Battle {
       cars: this.cars.filter(car => !car.removed).map(({ id, name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, hitStop, frozen, battery, slow, burn, oil, flash, boost, guns, wreck, spec }) =>
         ({ id, name: pilot && pilot !== id ? this.cars.find(entry => entry.id === pilot)?.name ?? name : name, kind, team, color, x, y, angle, turret, speed, radius, hp, maxHp, pilot, empty, driverHp, shield, stun: hitStop > 0 || frozen ? 1 : 0, battery, slow: slow > 0, burn: (wreck?.burn ?? burn) > 0, oil: Boolean(oil), flash: flash > 0, boost, guns,
           wreckScale: wreck && wreck.size / spec.hit.size })),
-      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing, pistol }) =>
-        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing, pistol })),
+      drivers: this.drivers.filter(driver => !driver.removed).map(({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, stride, knock, burn, repairing, pistol, gesture }) =>
+        ({ owner, name, kind, team, color, x, y, angle, radius, hp, maxHp, revive, shield, air, airSteps: this.tuning.battle.ejectSteps, stride, thrown: Boolean(knock), burn: burn > 0, repairing, pistol, gesturing: gesture > 0 })),
       shots: this.#equipment.viewShots(),
       hazards: this.#equipment.viewHazards(),
       beams: this.#equipment.viewBeams(),

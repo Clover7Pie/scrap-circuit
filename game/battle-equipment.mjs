@@ -92,7 +92,10 @@ export class BattleEquipment {
     const held = Boolean(car.input.fire & bit);
     const pressed = Boolean(car.input.press & bit);
     if (spec.form === 'horn') {
-      if (pressed) this.#world.addEffect({ kind: 'horn', id: this.#world.nextId(), x: car.x, y: car.y, size: car.radius, life: .3, color: car.color });
+      if (pressed) {
+        this.#world.honk(spec.gestureSteps);
+        this.#world.addEffect({ kind: 'horn', id: this.#world.nextId(), x: car.x, y: car.y, size: car.radius, life: .3, color: car.color });
+      }
       return;
     }
     if (spec.form === 'dash') return this.#dash(car, gun, spec, pressed);

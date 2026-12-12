@@ -459,6 +459,7 @@ export function battleHUD(state, keys, tuning = DEFAULTS, boardKey = 'KeyR', rep
   const driver = state.battle?.drivers?.find(entry => entry.owner === state.self.id);
   if (driver) {
     if (driver.hp <= 0) return '<p class="hint">駕駛倒地了，等隊友下車走過來救援。</p>';
+    if (driver.gesturing) return '<p class="hint">駕駛聽到喇叭聲，暫時停下腳步。</p>';
     const fixing = driver.repairing && state.battle.cars.find(car => car.id === driver.repairing);
     const walking = driver.pistol ? `步行中　按住 <kbd>${keyLabel(keys[0])}</kbd> 射擊（手槍 · 無限彈藥）` : '步行中';
     const doing = fixing ? `維修中：車身 ${Math.floor(fixing.hp / fixing.maxHp * 100)}%　${walking}` : walking;

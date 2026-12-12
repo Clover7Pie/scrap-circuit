@@ -30,6 +30,7 @@ const CAR_FIELDS = {
 
 // weapons.<武器>.<這裡的鍵>：每把武器共用。
 const WEAPON_FIELDS = {
+  gestureSteps: '聽到喇叭後駕駛停下做動作的步數',
   size: '佔用格數／主砲尺寸', weight: '重量', price: '商店價格', damage: '攻擊力', cooldown: '冷卻時間（步，60 步＝1 秒）', ammo: '彈藥量',
   speed: '彈速（每秒距離）', flight: '直飛距離（之後畫成落下）', range: '射程', shotRadius: '子彈半徑', color: '子彈顏色',
   mode: '射擊方式（auto＝按住連發）', hitStop: '命中停頓（步）', invuln: '命中後無敵（步）', knockSteps: '擊退持續（步）', knockForce: '擊退力',

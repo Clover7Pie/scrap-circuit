@@ -13,7 +13,7 @@ export function makeDriver(car, hp, rules, { x, y }) {
     id: 'd-' + car.id, owner: car.id, foot: true, name: car.name, team: car.team, kind: car.kind, color: car.color, pistol: car.pistol === true,
     x, y, angle: car.angle, hp, maxHp: rules.driverHp, radius: rules.driverRadius, geometry: footGeometry(rules.driverRadius),
     armor: { front: 0, rear: 0 }, guns: [], weight: 64, speed: 0, refSpeed: rules.driverSpeed,
-    shield: 0, flash: 0, boost: 0, battery: 0, revive: 0, removed: false, stride: 0,
+    shield: 0, flash: 0, boost: 0, battery: 0, revive: 0, removed: false, stride: 0, gesture: 0,
     // air 是跳車後還在空中幾步（不能走、打不到）。
     air: 0, hitStop: 0, frozen: false, recover: false, pending: null, invuln: 0, knock: null, burn: 0, slow: 0, oil: null,
   };

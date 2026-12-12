@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ARENAS, CELL, GRID, arenaBlocked, arenaById, chooseArena, terrainAt } from '../game/arena.mjs';
 import { Battle } from '../game/battle.mjs';
 import { CAMERA_MODES, battleCamera, cameraFocus, cameraView, canvasFit, canvasToClient, canvasToWorld, clientToCanvas, controlled, worldToCanvas } from '../game/camera.mjs';
-import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom, targetable } from '../game/catalog.mjs';
+import { BOSSES, CARS, COLORS, DEFAULT_KEYS, DEFAULT_MESSAGES, GEAR, GIFT_POOL, GIFTS, LEGACY_GROWTH, WEAPONS, carSpec, upgradeSlots, attackKindOf, canAutoFire, canCarry, configFrom, defaultTuning, disarms, loadProblem, makeRoute, mergeTuning, mountFor, profileFrom, repairOptions, targetable } from '../game/catalog.mjs';
 import { Session } from '../game/session.mjs';
 import { versionMismatch } from '../game/network.mjs';
 import { battleCursorPoint, battleHUD, campaign, cheatPanel, healthPanel, inviteCode, itemTooltip, lobby, projectRouteCursor, quickDirection, quickWheel, settings, tapCounter } from '../game/ui.mjs';
@@ -238,6 +238,27 @@ test('開放席位：仍在線的玩家全員同意後，新玩家可接手離�
   assert.deepEqual(session.players[2].slots.map(item => item?.id), gear);
   assert.equal(session.battle.cars.find(car => car.id === ids[2]).name, '路人');
   assert.equal(session.claim({ name: '另一人' }), null);
+});
+
+test('開放席位：步行時換人接手，戰場與快捷訊息都顯示接手者的名字', () => {
+  const session = start(2);
+  const guest = 'guest-1';
+  const view = () => session.view('host');
+  session.dispatch(guest, { type: 'chat', text: '準備出發' });
+  const next = view().current.links[0];
+  for (const id of ['host', guest]) session.dispatch(id, { type: 'chooseNode', id: next });
+  frames(session, 90);
+  session.dispatch(guest, { ...neutralInput, board: true });
+  frames(session, 1);
+  const walker = () => view().battle.drivers.find(driver => driver.owner === guest);
+  assert.equal(walker().name, '車手-1');
+  session.disconnect(guest);
+  session.dispatch('host', { type: 'exitWait', open: true });
+  assert.equal(session.claim({ name: '接班人' }), guest);
+  session.dispatch(guest, { type: 'quick', text: DEFAULT_MESSAGES[0] });
+  assert.deepEqual(view().messages.filter(message => !message.system).map(({ from, text }) => [from, text]),
+    [['車手-1', '準備出發'], ['接班人', DEFAULT_MESSAGES[0]]]);
+  assert.equal(walker().name, '接班人');
 });
 
 test('開放席位：有人選擇結束等待或繼續等待時不會開放', () => {
@@ -1818,6 +1839,66 @@ test('單人與 2 人各能打到 BOSS 並結束一局：中間用快速通關�
     }
   }
 });
+
+// 只用玩家看到的畫面和正常操作。氣墊車按住隱形裝置，與最近的敵車保持距離。
+function driveHoverTeam(session, ids) {
+  const { cars } = session.view('host').battle;
+  const foes = cars.filter(car => car.team === 1 && car.hp > 0);
+  if (!foes.length) return;
+  for (const id of ids) {
+    const own = cars.find(car => car.id === id);
+    if (!own?.hp) continue;
+    const gap = car => Math.hypot(car.x - own.x, car.y - own.y);
+    const target = foes.reduce((best, car) => gap(car) < gap(best) ? car : best);
+    const aim = Math.atan2(target.y - own.y, target.x - own.x);
+    const throttle = gap(target) > 250 ? 1 : gap(target) < 170 ? -1 : 0;
+    session.dispatch(id, { ...neutralInput, throttle, aim, fire: 1 << 3 });
+  }
+}
+
+for (const [size, seed] of [[1, 19], [2, 8]]) {
+  test(`整局實戰：${size} 人用預設數值從第 1 層通關，每場都用一般操作打贏`, () => {
+    const driver = { name: '車手', car: 'hover' };
+    const session = new Session(driver, size, seeded(seed));
+    const ids = size === 1 ? ['host'] : ['host', 'guest'];
+    if (size === 2) assert.ok(session.join('guest', driver));
+    for (const id of ids) session.dispatch(id, { type: 'ready' });
+    session.step(3.1);
+    const won = [];
+    for (let floor = 1; floor <= 15; floor++) {
+      const { phase, layer, current, route } = session.view('host');
+      assert.equal(layer, floor);
+      if (phase === 'battle') {
+        for (let step = 0; step < 7200 && session.phase === 'battle'; step++) {
+          if (step % 6 === 0) driveHoverTeam(session, ids);
+          session.step(1 / 60);
+        }
+        assert.equal(session.phase, floor === 15 ? 'end' : 'map', `第 ${floor} 層`);
+        won.push(floor);
+      } else {
+        for (const id of ids) {
+          const view = session.view(id);
+          if (phase === 'traveler') session.dispatch(id, { type: 'gift', key: view.self.options[0] });
+          if (phase === 'shop') session.dispatch(id, { type: 'leaveShop' });
+          if (phase === 'treasure') session.dispatch(id, { type: 'treasure', id: view.treasures.find(item => !item.claimant).id });
+        }
+      }
+      if (floor === 15) break;
+      const next = current.links.find(id => route[floor].some(node => node.id === id && node.type === 'normal')) ?? current.links[0];
+      for (const id of ids) {
+        const { self, players } = session.view(id);
+        const { maxHp, brokenCannons } = players.find(player => player.id === id);
+        const repairs = repairOptions(self.hp, maxHp, session.tuning.economy.repairPrices);
+        const repair = repairs.filter(option => option.cost <= self.money).at(-1);
+        if (repair) session.dispatch(id, { type: 'repair', target: id, steps: repair.steps });
+        for (const cannon of brokenCannons) session.dispatch(id, { type: 'repairCannon', target: id, id: cannon.id });
+        session.dispatch(id, { type: 'chooseNode', id: next });
+      }
+    }
+    assert.deepEqual(won, [2, 3, 5, 6, 9, 11, 12, 14, 15]);
+    for (const id of ids) assert.equal(session.view(id).outcome, 'win');
+  });
+}
 
 test('單人一場普通戰：用真的子彈打倒 1 台敵車贏下來，拿錢回到路線圖', () => {
   const session = start();
@@ -6512,6 +6593,31 @@ test('喇叭：新按下出一聲，不耗電', () => {
   assert.equal(new Set(horns().map(effect => effect.id)).size, 2);
 });
 
+test('喇叭：站著的雙方駕駛停下做動作，按住不延長，動作結束才能走路與開火', () => {
+  const session = start(2, { weapons: { horn: { gestureSteps: 6 } } });
+  const battle = fight(session);
+  const [car, mate, enemy] = battle.cars;
+  for (const unit of battle.cars) unit.guns.fill(null);
+  car.guns[0] = device('horn');
+  mate.pistol = true;
+  const walker = battle.disembark(mate);
+  const foe = battle.disembark(enemy);
+  const position = driver => [driver.x, driver.y];
+  const startPositions = [walker, foe].map(position);
+  session.dispatch('guest-1', { ...neutralInput, throttle: 1, aim: 0, fire: 1 });
+  session.dispatch('host', { ...neutralInput, fire: 1, press: 1 });
+  frames(session, 6);
+  const view = () => session.view('guest-1');
+  assert.deepEqual([walker, foe].map(position), startPositions);
+  assert.ok(view().battle.drivers.every(driver => driver.gesturing));
+  assert.match(battleHUD(view(), DEFAULT_KEYS.keys.slots), /喇叭/);
+  assert.equal(ownShots(view()).length, 0);
+  frames(session, 1);
+  assert.ok(walker.x > startPositions[0][0]);
+  assert.ok(view().battle.drivers.every(driver => !driver.gesturing));
+  assert.ok(ownShots(view()).some(shot => shot.key === 'pistol'));
+});
+
 test('隱形車不被追蹤飛彈與砲塔找到', () => {
   for (const cloaked of [false, true]) {
     const missile = duel('firebird', 220, { side: 80 });
@@ -7297,12 +7403,71 @@ test('全隊都是廢車、有人付得起時要先修才能進戰鬥；連 10% 
 
 // ---- 商店、寶箱、神秘人 ----
 
-// 原作零件編號 1～60 的售價。
-const ORIGINAL_PRICES = [
-  1000, 1000, 2000, 2500, 1000, 500, 1000, 2000, 2000, 1500, 3000, 2000, 4000, 2000, 3000, 4500, 3000, 5000, 2500, 3500,
-  3000, 4000, 3000, 7500, 6000, 3500, 4500, 5500, 5500, 5000, 6000, 5500, 7000, 7200, 6500, 7800, 9000, 8000, 8800, 8500,
-  9500, 7500, 10000, 9800, 5000, 8000, 7000, 11000, 10000, 12000, 11500, 100, 4500, 5000, 5500, 2000, 8000, 3000, 3000, 3000,
-];
+// 原作零件 1～60，依 parts_table、weapons 與 attack_table 抽取，測試時可離線使用。
+// 尺寸、重量、售價、彈數、耗電、冷卻（null 表原表未列，連發記每組發數、組內間隔、組間間隔）。
+// 有直接命中的再列攻擊力（火焰為燃燒步數）、停頓、擊退步數、無敵步數、擊退力。
+const ORIGINAL_PARTS = {
+  pilebunker: [1, 10, 1000, 100, 0, null, 976, 8, 16, 6, 1952],
+  vulcan: [1, 5, 1000, 100, 0, 14, 896, 1, 3, 0, 160],
+  chaingun: [1, 8, 2000, 150, 0, [3, 4, 20], 896, 1, 3, 0, 160], // 原始倒數器 34，實際間隔見票券 10。
+  bomb1lb: [1, 5, 2500, 30, 0, 30, 256, 1, 4, 0, 160],
+  flameBomb: [1, 8, 1000, 20, 0, 30, 240, 6, 8, 20, 848],
+  timeBomb: [1, 4, 500, 15, 0, 60],
+  mine: [1, 5, 1000, 20, 0, null],
+  moveMine: [1, 5, 2000, 15, 0, null],
+  reactionBomb: [1, 12, 2000, 1, 0, 90],
+  oil: [1, 4, 1500, 40, 0, 30],
+  smoke: [1, 3, 3000, 30, 0, 120],
+  laserSpear: [1, 1, 2000, 0, 35, null, 640, 5, 10, 4, 992],
+  buzzsaw: [1, 8, 4000, 0, 40, 6, 976, 6, 10, 4, 1040],
+  laserVulcan: [1, 1, 2000, 0, 256, [4, 16, 40], 1024, 1, 4, 0, 128], // 原始倒數器 36，按住時分組連發。
+  triLaser: [1, 3, 3000, 0, 512, 30, 1024, 1, 4, 0, 128],
+  particleGun: [1, 3, 4500, 0, 512, 18, 1792, 3, 4, 0, 160],
+  fireGun: [1, 6, 3000, 20, 0, 0, 150, 4, 12, 14, 1008],
+  napalm: [2, 9, 5000, 30, 0, 80, 180, 5, 7, 18, 256],
+  shotgun: [2, 8, 2500, 150, 0, 25, 896, 1, 3, 0, 160],
+  firebird: [2, 10, 3500, 16, 0, 60, 768, 2, 6, 0, 32],
+  seagull: [2, 9, 3000, 12, 0, 100, 768, 2, 6, 0, 32],
+  remoteBomb: [2, 4, 4000, 15, 0, 60],
+  homingMine: [2, 5, 3000, 10, 0, null],
+  waveSmall: [2, 8, 7500, 0, 16384, 60, 6912, 4, 13, 0, 992],
+  plasma: [2, 6, 6000, 0, 2048, null, 2560, 4, 9, 0, 480],
+  tractor: [2, 8, 3500, 0, 90, 4],
+  changeLaser: [2, 6, 4500, 0, 4096, null],
+  laserBlade: [2, 3, 5500, 0, 60, null, 960, 5, 14, 6, 1024],
+  albatross: [3, 13, 5500, 24, 0, 60, 768, 2, 6, 0, 32],
+  ap88: [1, 8, 5000, 20, 0, 30, 2304, 2, 6, 0, 160],
+  he88: [1, 9, 6000, 15, 0, 50, 1024, 1, 6, 0, 160],
+  albatrossEx: [1, 13, 5500, 16, 0, 60, 768, 2, 6, 0, 32],
+  clusterA: [1, 14, 7000, 4, 0, 30, 768, 2, 6, 0, 32],
+  neutron: [1, 6, 7200, 0, 4096, 30, 4608, 7, 11, 0, 896],
+  ap105: [2, 10, 6500, 20, 0, 40, 2816, 2, 7, 0, 208],
+  he105: [2, 13, 7800, 15, 0, 60, 1024, 1, 6, 0, 160],
+  clusterB: [2, 26, 9000, 8, 0, 30, 768, 2, 6, 0, 32],
+  blackhole: [2, 14, 8000, 2, 0, 90, 768, 2, 6, 0, 32],
+  waveMid: [2, 10, 8800, 0, 24576, 90, 8448, 4, 16, 0, 1088],
+  ap125: [3, 17, 8500, 30, 0, 50, 3584, 4, 10, 0, 256],
+  he125: [3, 20, 9500, 20, 0, 70, 1024, 1, 6, 0, 160],
+  parachute: [3, 23, 7500, 10, 0, 10],
+  gorgon: [3, 22, 10000, 1, 0, 90, 768, 2, 6, 0, 32],
+  waveLarge: [3, 20, 9800, 0, 32768, 120, 10752, 4, 19, 0, 1168],
+  apt120: [4, 15, 5000, 40, 0, 40, 2816, 2, 7, 0, 208],
+  het120: [4, 19, 8000, 30, 0, 60, 1024, 1, 6, 0, 160],
+  apt140: [4, 22, 7000, 40, 0, 50, 3584, 4, 10, 0, 256],
+  het155: [4, 26, 11000, 30, 0, 70, 1024, 1, 6, 0, 160],
+  clusterT: [4, 31, 10000, 8, 0, 30, 768, 2, 6, 0, 32],
+  godbird: [4, 33, 12000, 10, 0, 90, 3584, 4, 10, 0, 256],
+  waveT: [4, 20, 11500, 0, 32768, 120, 10752, 4, 19, 0, 1168],
+  horn: [0, 0, 100, 0, 0, null],
+  shield: [0, 5, 4500, 0, 32, null],
+  energyShield: [0, 10, 5000, 0, 24, null],
+  reflectShield: [0, 15, 5500, 0, 48, null],
+  dash: [0, 13, 2000, 0, 6144, null],
+  stealth: [0, 31, 8000, 0, 16, null],
+  heat: [0, 38, 3000, 0, 80, null],
+  spinLeft: [0, 17, 3000, 0, 48, null],
+  spinRight: [0, 17, 3000, 0, 48, null],
+};
 
 // 走進一層商店；背包先清掉（開局神秘人給的那件）。
 function shopping(size = 1, tuning) {
@@ -7319,8 +7484,45 @@ const sumWeight = player => player.slots.reduce((total, item) => total + (item ?
 const goodsButtons = (session, id = 'host') => [...campaign(session.view(id), '', uiFor())
   .matchAll(/<button[^>]*data-act="buy" data-index="(\d+)"[^>]*?( disabled)?>/g)].map(match => [Number(match[1]), !match[2]]);
 
-test('商店：裝備價格照原作，數值表可調；賣回半價', () => {
-  assert.deepEqual(Object.values(defaultTuning().weapons).map(weapon => weapon.price), ORIGINAL_PRICES);
+test('數值對照：60 件裝備的尺寸、重量、價格、消耗、冷卻與命中數值逐項比對抽取資料', () => {
+  const { weapons } = defaultTuning();
+  assert.deepEqual(Object.keys(weapons), Object.keys(ORIGINAL_PARTS));
+  for (const [index, [key, row]] of Object.entries(ORIGINAL_PARTS).entries()) {
+    const w = weapons[key];
+    assert.equal(WEAPONS[key].type, index < 29 ? 'small' : index < 51 ? 'main' : 'special', key);
+    assert.deepEqual([w.size, w.weight, w.price, w.ammo ?? 0, w.cost ?? w.drain ?? 0], row.slice(0, 5), key);
+    if (Array.isArray(row[5])) {
+      assert.deepEqual([w.burst, w.burstInterval, w.cooldown], row[5], key);
+    } else if (row[5] !== null) assert.equal(w.cooldown, row[5], key);
+    if (row.length > 6) {
+      assert.deepEqual([w.burn ?? w.damage, w.hitStop, w.knockSteps, w.invuln, w.knockForce], row.slice(6), key);
+    }
+  }
+});
+
+test('數值對照：各車主砲脫落機率、障礙物與空投補給符合攻略', () => {
+  const { battle, drops, obstacles, blasts } = defaultTuning();
+  const { cannon } = battle;
+  assert.deepEqual([cannon.threshold, cannon.delay, cannon.hpStep, cannon.bonusUnit, cannon.maxBonus, cannon.rolls], [1152, 120, 64, 1024, 5, 32]);
+  assert.deepEqual(cannon.chances, {
+    buggy: [6, 5], mbt: [10, 1], rally: [3, 3], mcannon: [4, 7], hover: [1, 10],
+    roller: [8, 2], tkreis: [4, 6], trike: [5, 8], bus: [10, 2],
+  });
+  const destructible = ['silverBarrel', 'orangeBarrel', 'tank', 'torch', 'missile'];
+  assert.deepEqual(destructible.map(key => {
+    const { hp, damagedHp, blast } = obstacles[key];
+    return [hp, damagedHp, blasts[blast]?.damage ?? 0];
+  }), [[2048, 768, 0], [2048, 768, 1600], [6144, 1024, 2080], [7168, 1024, 1600], [12288, 1024, 5376]]);
+  assert.deepEqual(obstacles.missile.rings, [90, 120, 150]);
+  assert.deepEqual([obstacles.trees.hits, obstacles.wreck.minSize, obstacles.wreck.hitDivisor, obstacles.torch.burn], [2, 128, 4, 240]);
+  assert.deepEqual([drops.intervalSteps, drops.playerSlots, drops.chance, drops.deliverySteps, drops.lifeSteps, drops.blinkSteps, drops.maxPerKind],
+    [240, 6, 29 / 128, 45, 480, 120, 3]);
+  assert.deepEqual([drops.batteryAmount, drops.ammoFractions, drops.ammoThresholds, drops.obstacleChances],
+    [8192, [.25, .5, 1], [.5, .875], [0, .5, 1]]);
+  assert.deepEqual(drops.vehicleBias, { buggy: -8, mbt: -12, rally: 0, mcannon: 9, hover: 7, roller: -1, tkreis: 4, trike: -1, bus: -3 });
+});
+
+test('商店：賣回半價，寶箱每人拿 3000 元', () => {
   assert.equal(defaultTuning().economy.sellFraction, .5);
   assert.equal(defaultTuning().economy.treasureMoney, 3000);
 });
