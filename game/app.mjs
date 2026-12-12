@@ -610,6 +610,7 @@ function actions(button) {
     case 'treasure': return send({ type: 'treasure', id: Number(button.dataset.index) });
     case 'reward': return send({ type: 'reward', key: button.dataset.key });
     case 'repair': return send({ type: 'repair', target: button.dataset.id, steps: Number(button.dataset.steps) });
+    case 'repair-cannon': return send({ type: 'repairCannon', target: button.dataset.id, id: Number(button.dataset.cannon) });
     case 'heal': return send({ type: 'heal', target: button.dataset.id });
     case 'bag-item':
       ui.selected = ui.selected === Number(button.dataset.item) ? null : Number(button.dataset.item);

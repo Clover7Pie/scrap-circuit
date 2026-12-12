@@ -36,6 +36,7 @@ export class Battle {
   #obstacles;
   #obstacleSeed;
   #drops;
+  #cannonRandom;
 
   // tuning 是數值表（可只給要改的部分）；戰鬥邏輯所有數值只從這裡讀。
   constructor(players, floor, type, boss, random = Math.random, tuning = undefined, arena = chooseArena(type, random)) {
@@ -109,7 +110,11 @@ export class Battle {
       { x: car.x, y: car.y, radius: car.radius },
       ...this.circlesOf(car).map(({ x, y, r }) => ({ x, y, radius: r })),
     ]).concat(this.drivers), this.#obstacleSeed);
-    if (type !== 'test') this.#drops = new BattleDrops(players.map(player => player.id), seededRandom(this.#obstacleSeed ^ 0x9E3779B9));
+    if (type !== 'test') {
+      this.#drops = new BattleDrops(players.map(player => player.id), seededRandom(this.#obstacleSeed ^ 0x9E3779B9));
+      // 脫落與補給各用獨立序列，重擊次數不影響電腦選招或下一場抽籤。
+      this.#cannonRandom = seededRandom(this.#obstacleSeed ^ 0x85EBCA6B);
+    }
   }
 
   // 單場受擊測試可直接擺放彈體。畫面資料由 view 組裝。
@@ -171,6 +176,7 @@ export class Battle {
       // pilot 是現在開這台車的人（玩家編號；電腦車是自己的編號），沒人時是 null、empty 是 true。
       // driverHp 是坐在車上的那位駕駛的血量。wallet 是這台車的主人身上的錢，修車從這裡扣。
       pilot: id, empty: false, driverHp: this.tuning.battle.driverHp, wallet: 0,
+      cannonTimer: 0, hpLag: 0, lostCannon: null,
       mods: { bonusHp: 0, drive: 1, drag: 1, springs: 1, ...mods },
     };
     this.applyCarStats(car);
@@ -186,7 +192,7 @@ export class Battle {
     const { gear, curses, blessing, bonusHp } = LEGACY_GROWTH ? player : { gear: [], curses: [], blessing: null, bonusHp: 0 };
     const count = kind => gear.filter(item => item === kind).length;
     // 彈藥每場補滿。
-    const guns = player.slots.map(item => item ? { ...item, ammo: this.tuning.weapons[item.key].ammo ?? null, cd: 0 } : null);
+    const guns = player.slots.map(item => item && !item.broken ? { ...item, ammo: this.tuning.weapons[item.key].ammo ?? null, cd: 0 } : null);
     const geometry = carGeometry(profile.hit);
     const car = this.buildCar({
       id: player.id, name: player.name, team: 0, kind: player.car, color: player.color,
@@ -221,7 +227,7 @@ export class Battle {
     for (const player of players) {
       const car = this.cars.find(entry => entry.id === player.id);
       const changed = car && (car.kind !== player.car || car.build !== (LEGACY_GROWTH ? player.gear : []).join() ||
-        player.slots.some((item, i) => item?.id !== car.guns[i]?.id));
+        player.slots.some((item, i) => (item?.broken ? undefined : item?.id) !== car.guns[i]?.id));
       const rider = changed ? car.pilot : null;
       if (changed) {
         // 換車一律回到車上；他正開著別人的車就讓出來，別人正開著他的舊車就回自己的車。
@@ -420,6 +426,7 @@ export class Battle {
       return;
     }
     this.#equipment.begin(this.tuning);
+    for (const car of this.cars) this.tickCannon(car);
     this.#drops?.begin();
     this.#obstacles.advance();
     this.tickWrecks();
@@ -1037,11 +1044,44 @@ export class Battle {
     return car.hitStop > 0 || car.frozen || car.invuln > 0;
   }
 
+  // 血條比實際血量慢追上；連續挨重擊會提高第二次抽選的機率。
+  checkCannon(car, loss) {
+    if (!this.#cannonRandom || car.foot || !car.guns.some(gun => gun?.mount === 'main')) return;
+    const rules = this.tuning.battle.cannon;
+    car.hpLag += loss;
+    if (loss < rules.threshold) return;
+    const [first, second] = rules.chances[car.kind];
+    const bonus = clamp(Math.floor(car.hpLag / Math.max(1, rules.bonusUnit)) - 1, 0, rules.maxBonus);
+    const roll = () => Math.floor(this.#cannonRandom() * Math.max(1, rules.rolls));
+    if (roll() < first && roll() < second + bonus) car.cannonTimer = Math.max(1, Math.round(rules.delay));
+  }
+
+  tickCannon(car) {
+    car.hpLag = Math.max(0, car.hpLag - this.tuning.battle.cannon.hpStep);
+    if (!car.cannonTimer || car.removed) return;
+    const left = --car.cannonTimer;
+    if (left > 0) {
+      if (left % 8) return;
+      const smoke = [96, 64, 32, 16].includes(left);
+      this.effects.push({ kind: smoke ? 'cannonSmoke' : 'debris', x: car.x, y: car.y,
+        size: smoke ? 18 : 7, life: smoke ? .45 : .15, color: smoke ? '#bbbeb9' : '#ffad56' });
+      return;
+    }
+    const slot = car.guns.findIndex(gun => gun?.mount === 'main');
+    if (slot < 0) return;
+    car.lostCannon = car.guns[slot].id;
+    car.guns[slot] = null;
+    this.applyCarStats(car);
+    this.#equipment.blastEffect(car, 'small');
+  }
+
   // 扣血（含舊成長系統的受傷加成與護罩減傷）；歸零時留下爆炸特效，練習場的靶則直接重置。
   // 回傳 true 表示這次扣血讓車倒下（練習場的靶倒下後已重置，呼叫的人不要再對它套用停頓與擊退）。
   // quiet 是持續扣血：沒倒下就不留命中特效。
   damage(car, amount, quiet = false) {
+    const before = car.hp;
     car.hp = Math.max(0, car.hp - amount * (car.incoming || 1) * (car.shield > 0 ? this.tuning.battle.shieldDamageFactor : 1));
+    if (car.hp > 0) this.checkCannon(car, before - car.hp);
     if (!quiet || !car.hp) this.effects.push({ kind: car.hp ? 'hit' : 'ring', x: car.x, y: car.y, size: car.hp ? 12 : 46, life: car.hp ? .18 : .49, color: car.color });
     if (car.hp > 0) return false;
     if (this.type === 'test') {

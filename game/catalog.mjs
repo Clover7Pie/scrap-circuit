@@ -461,6 +461,14 @@ const TUNING = {
     // 離車身多近按得到上車、車爆跳出來後在空中幾步。
     driverHp: 4480, driverSpeed: 512, driverRadius: 8, boardReach: 12, ejectSteps: 54,
     pistol: { damage: 500, cooldown: 20, speed: 540, range: 144, shotRadius: 2 },
+    // 載具篇第七節。每車兩次抽選各有幾份會中（分析報告 9.20），第二次另加血量差加成。
+    cannon: {
+      threshold: 1152, delay: 120, hpStep: 64, bonusUnit: 1024, maxBonus: 5, rolls: 32,
+      chances: {
+        buggy: [6, 5], mbt: [10, 1], rally: [3, 3], mcannon: [4, 7], hover: [1, 10],
+        roller: [8, 2], tkreis: [4, 6], trike: [5, 8], bus: [10, 2],
+      },
+    },
     // 比走路快的車撞到步行的駕駛扣這麼多（本作補的：撞 4 次倒下）。
     runOverDamage: 1120,
     // 戰鬥中按住維修鍵，把一台車從 0 修到滿要幾秒。
@@ -492,6 +500,7 @@ const TUNING = {
     repairPrices: [600, 1160, 1680, 2160, 2600, 3000, 3360, 3680, 3960, 4200],
     // 在大地圖把駕駛治滿的價錢；只缺一部分就按比例收。
     healPrice: 2000,
+    cannonRepairPrice: 3000,
     pistolPrice: 2000,
     // 戰鬥中修車：每 10% 血量的價錢，修多少扣多少。
     fieldRepairPrice: 700,
@@ -708,7 +717,7 @@ export const deviceOn = (car, key) => car.guns.some(gun => gun?.key === key && g
 export const targetable = car => car.hp > 0 && !car.removed && !car.empty && !(car.foot && car.team === 1) && !deviceOn(car, 'stealth');
 
 // 做出行為、能開火的武器。
-export const usableWeapon = item => item != null && WEAPONS[item.key]?.ready === true && WEAPONS[item.key].type !== 'special';
+export const usableWeapon = item => item != null && !item.broken && WEAPONS[item.key]?.ready === true && WEAPONS[item.key].type !== 'special';
 
 // 把背包裡的 item 換進 slot，身上會不會一件能用的武器都不剩（兩格對調不會）。作弊背包不受這條限制。
 export function disarms(slots, item, slot) {

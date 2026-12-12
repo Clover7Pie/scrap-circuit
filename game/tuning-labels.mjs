@@ -65,6 +65,11 @@ const BLAST_NAMES = { small: { name: '0 級爆炸' }, medium: { name: '1 級爆�
 
 // 其他欄位用完整路徑。
 const OTHER_FIELDS = {
+  'battle.cannon.threshold': '主砲受損的最低扣血量', 'battle.cannon.delay': '主砲脫落倒數（步）',
+  'battle.cannon.hpStep': '血量差每步減少量', 'battle.cannon.bonusUnit': '主砲受損加成的血量級距',
+  'battle.cannon.maxBonus': '第二次抽選的最高加成', 'battle.cannon.rolls': '每次抽選的總份數',
+  ...Object.fromEntries(Object.entries(CARS).map(([id, car]) => ['battle.cannon.chances.' + id, car.name + '兩次抽選的中選份數'])),
+  'economy.cannonRepairPrice': '修復一門主砲的費用',
   'enemy.color': '敵車顏色', 'enemy.fireAngle': '開火角度（度）', 'enemy.turretFireAngle': '戰車砲塔開火角度（度）', 'enemy.chargeDistance': '對準時超過這距離就衝過去',
   'battle.burnDamage': '燃燒每步扣血', 'battle.dropRange': '自動放置的距離', 'battle.dropAngle': '自動放置的角度（左右各幾度）',
   'battle.turretTurn': '戰車砲塔每步轉幾度', 'battle.turretReturn': '沒有敵人時砲塔每步轉回幾度',
@@ -97,6 +102,7 @@ const OTHER_FIELDS = {
 };
 
 const GROUPS = {
+  cannon: '主砲脫落', chances: '各車抽選機率',
   cars: '車', weapons: '武器', armor: '裝甲', hit: '碰撞區', steer: '轉向', grip: '抓地與甩尾', body: '車身攻擊', terrain: '地形',
   blasts: '爆炸', obstacles: '障礙物', drops: '掉落道具', vehicleBias: '車種的電池傾向',
   enemy: '電腦敵車', battle: '戰鬥規則', economy: '金錢、商店與修車', upgrades: '改造', upgradePrices: '改造價位',

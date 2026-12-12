@@ -323,6 +323,8 @@ export class Session {
           const regen = LEGACY_GROWTH && car.hp > 0 && player.gear.includes('coil') ? 8 : 0;
           player.hp = Math.min(car.maxHp, Math.max(0, car.hp) + regen);
           player.driverHp = this.battle.driverHpOf(player.id);
+          const lost = player.slots.find(item => item && item.id === car.lostCannon);
+          if (lost) lost.broken = true;
         }
         player.money += money;
         player.done = false;
@@ -458,6 +460,18 @@ export class Session {
     player.money -= option.cost;
     target.hp = option.hp;
     if (target !== player) this.log(player, `花 ${option.cost} 元幫 ${target.name} 修車`, true);
+    else this.touch();
+  }
+
+  repairCannon(player, targetId, id) {
+    const target = this.active.find(entry => entry.id === targetId);
+    if (!target) return;
+    const cannon = [...target.slots, ...target.bag].find(item => item?.broken && item.id === id);
+    const cost = Math.max(0, this.tuning.economy.cannonRepairPrice);
+    if (!cannon || cost > player.money) return;
+    player.money -= cost;
+    cannon.broken = false;
+    if (target !== player) this.log(player, `花 ${cost} 元幫 ${target.name} 修復主砲`, true);
     else this.touch();
   }
 
@@ -652,6 +666,7 @@ export class Session {
     }
     if (phase === 'map') {
       if (message.type === 'repair') this.repair(player, message.target, message.steps);
+      if (message.type === 'repairCannon') this.repairCannon(player, message.target, message.id);
       if (message.type === 'heal') this.heal(player, message.target);
       if (message.type === 'sell') this.sell(player, message.id);
       if (message.type === 'chooseNode' && this.current.links.includes(message.id) && !this.mustRepairFirst(this.nodes.get(message.id))) {
@@ -725,7 +740,8 @@ export class Session {
       layer: this.layer, capacity: this.capacity, countdown: this.countdown,
       players: this.players.map(player => {
         const { id, name, color, ready, connected, done, car, open, hp, driverHp, money } = player;
-        return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), driverHp, money };
+        const brokenCannons = [...player.slots, ...player.bag].filter(item => item?.broken).map(({ id, key }) => ({ id, key }));
+        return { id, name, color, ready, connected, done, car, open: open === true, hp, maxHp: this.maxHp(player), driverHp, money, brokenCannons };
       }),
       self, paused: this.paused, exitVotes: this.exitVotes, votes: this.votes, messages: this.messages,
       cursor: this.cursor, marks: this.marks, notice: this.notice,

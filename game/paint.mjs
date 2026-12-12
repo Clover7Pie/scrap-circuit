@@ -550,6 +550,11 @@ export function paintArena(canvas, battle, self, mode = DEFAULT_CAMERA, tuning) 
     context.globalAlpha = clamp(effect.life * 4, 0, 1);
     context.lineWidth = 2;
     if (effect.kind === 'blast') drawBlast(context, effect);
+    else if (effect.kind === 'cannonSmoke') {
+      const rise = (.45 - effect.life) * 65;
+      const size = effect.size + rise;
+      if (!drawPicture(context, 'smokeShot', effect.x, effect.y - rise, size)) circle(context, effect.x, effect.y - rise, size / 2, effect.color);
+    }
     else if (effect.kind === 'stab') drawReach(context, effect.key, effect, false);
     else if (effect.kind === 'horn') {
       for (const grow of [8, 18]) circle(context, effect.x, effect.y, effect.size + grow + (.3 - effect.life) * 60, effect.color, true);

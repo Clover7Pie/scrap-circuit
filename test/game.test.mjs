@@ -1801,7 +1801,9 @@ function pilot(session) {
     const foes = view.cars.filter(car => car.team === 1 && car.hp > 0);
     if (!own || own.hp <= 0 || !foes.length) { session.dispatch(player.id, neutralInput); continue; }
     const foe = foes.reduce((best, next) => Math.hypot(next.x - own.x, next.y - own.y) < Math.hypot(best.x - own.x, best.y - own.y) ? next : best);
-    session.dispatch(player.id, { ...neutralInput, throttle: 1, aim: Math.atan2(foe.y - own.y, foe.x - own.x) });
+    // 隊員按住越野車的護盾，減少兩車追同一個目標時互相炸傷。
+    const fire = player.id === 'host' ? 0 : 1;
+    session.dispatch(player.id, { ...neutralInput, throttle: 1, fire, aim: Math.atan2(foe.y - own.y, foe.x - own.x) });
   }
 }
 
@@ -6880,6 +6882,109 @@ test('電腦輪胎車找不到人時照車頭開，碰到牆就轉開', () => {
   enemy.angle = Math.PI;
   battle.think(enemy, []);
   assert.ok(Math.abs(Math.cos(enemy.input.aim - enemy.angle)) < .5, '沒有轉向');
+});
+
+function cannonFight(session, seed) {
+  session.random = seeded(seed);
+  const battle = fight(session);
+  const [car] = battle.cars;
+  const foe = battle.cars.find(unit => unit.team === 1);
+  for (const unit of battle.cars) {
+    if (unit.team === 1) unit.role = 'dummy';
+    for (const gun of unit.guns) if (gun) gun.auto = false;
+  }
+  const hit = damage => battle.strike(car, { attackKind: 'shell', damage, hitStop: 0, invuln: 0, knockSteps: 0, knockForce: 0 }, 'front', foe);
+  const view = () => session.view('host').battle.cars.find(unit => unit.id === 'host');
+  return { hit, view };
+}
+
+test('主砲脫落：扣甲達 1152 才抽選，再抽中重算兩秒，脫落後車身減重', () => {
+  const session = start();
+  // 越野車前甲 144，種子 20654 前兩組抽選為 (4, 4)、(0, 2)。
+  const { hit, view } = cannonFight(session, 20654);
+  hit(1295);
+  frames(session, 120);
+  assert.equal(view().guns[2].key, 'clusterB');
+  hit(1296);
+  frames(session, 24);
+  assert.ok(session.view('host').battle.effects.some(effect => effect.kind === 'cannonSmoke'));
+  hit(1296);
+  frames(session, 119);
+  assert.equal(view().guns[2].key, 'clusterB');
+  frames(session, 1);
+  assert.equal(view().guns[2], null);
+  assert.ok(session.view('host').battle.effects.some(effect => effect.kind === 'blast'));
+  session.dispatch('host', { ...neutralInput, throttle: 1, press: 4 });
+  frames(session, 1);
+  assert.ok(view().speed > 22, '減重後起步比原本的 21 點快');
+  assert.equal(ownShots(session.view('host')).length, 0);
+});
+
+test('主砲脫落：同一組抽選只有大量失血才中，血條追上後加成消退', () => {
+  for (const [gap, lost] of [[1, true], [100, false]]) {
+    const session = start();
+    const { hit, view } = cannonFight(session, 414);
+    // 先連續受六次小傷，最後一擊抽到 (4, 9)，需要滿額加成才能中。
+    for (let i = 0; i < 6; i++) {
+      hit(1144);
+      frames(session, 1);
+    }
+    frames(session, gap);
+    hit(1296);
+    frames(session, 120);
+    assert.equal(view().guns[2] === null, lost);
+  }
+});
+
+test('主砲脫落：跨場仍無法發射，背包換槽保留損壞，隊友可代付一次修復', () => {
+  const session = start(2);
+  const { hit } = cannonFight(session, 20654);
+  const host = () => session.view('host');
+  const weapon = host().self.slots[2];
+  hit(1296);
+  frames(session, 120);
+  winBattle(session);
+  assert.match(campaign(host(), '', uiFor()), /修復主砲[\s\S]*3,000 元/);
+  session.dispatch('host', { type: 'unequip', slot: 2 });
+  session.dispatch('host', { type: 'equip', id: weapon.id, slot: 1 });
+  const repair = { type: 'repairCannon', target: 'host', id: weapon.id };
+  const guestMain = session.view('guest-1').self.slots[2];
+  session.dispatch('guest-1', { type: 'autoFire', id: guestMain.id, on: false });
+  fight(session);
+  session.dispatch('guest-1', repair);
+  session.dispatch('host', { ...neutralInput, press: 2, fire: 2 });
+  frames(session, 1);
+  assert.equal(host().battle.cars[0].guns[1], null);
+  assert.ok(!ownShots(host()).some(shot => shot.key === 'clusterB'));
+  winBattle(session);
+  const guest = () => session.view('guest-1').self;
+  const cash = guest().money;
+  const ownCash = host().self.money;
+  session.dispatch('guest-1', repair);
+  session.dispatch('guest-1', repair);
+  assert.deepEqual([guest().money, host().self.money], [cash - 3000, ownCash]);
+  assert.doesNotMatch(campaign(host(), '', uiFor()), /data-act="repair-cannon"/);
+  fight(session);
+  assert.equal(host().battle.cars[0].guns[1].key, 'clusterB');
+});
+
+test('主砲脫落：修理費依數值表，錢不夠無法修理，修好立即回到試車場配裝', () => {
+  const session = start(1, { economy: { cannonRepairPrice: 3001 } });
+  const { hit } = cannonFight(session, 20654);
+  hit(1296);
+  frames(session, 120);
+  winBattle(session);
+  const view = () => session.view('host');
+  const repair = { type: 'repairCannon', target: 'host', id: view().self.slots[2].id };
+  const practice = () => view().battle.cars.find(car => car.id === 'host');
+  assert.match(campaign(view(), '', { ...uiFor(), tuning: session.tuning }), /data-act="repair-cannon"[^>]*disabled[^>]*>修復主砲[^<]*<small>3,001 元/);
+  session.dispatch('host', repair);
+  assert.equal(view().self.money, 3000);
+  assert.equal(practice().guns[2], null);
+  session.setTuning({ economy: { cannonRepairPrice: 3000 } });
+  session.dispatch('host', repair);
+  assert.equal(view().self.money, 0);
+  assert.equal(practice().guns[2].key, 'clusterB');
 });
 
 // ---- 錢包與修車 ----

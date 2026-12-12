@@ -65,7 +65,7 @@ function loadCounts(p, tuning) {
   return `<div class="load-counts"><span>朝前 ${totals.front}/${car.front}</span><span>朝後 ${totals.rear}/${car.rear}</span><span>主砲上限 ${MAIN_SIZES[car.main] ?? car.main}</span></div>`;
 }
 
-const weaponName = item => WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '');
+const weaponName = item => WEAPONS[item.key].name + (item.level > 1 ? ' ＋' + (item.level - 1) : '') + (item.broken ? '（已脫落）' : '');
 
 // 小型武器可以切換朝前朝後，其他裝備的掛載方式固定，只顯示標籤。
 function mountTag(item, locked) {
@@ -219,7 +219,7 @@ const trim = value => Math.round(value * 100) / 100;
 function upgradeRows(state, tuning) {
   const p = state.self;
   const now = carSpec(tuning, p.car, p.upgrades);
-  const weight = now.weight + p.slots.reduce((total, item) => total + (item ? tuning.weapons[item.key].weight : 0), 0);
+  const weight = now.weight + p.slots.reduce((total, item) => total + (item && !item.broken ? tuning.weapons[item.key].weight : 0), 0);
   const rows = upgradeSlots(p.car, tuning).map(({ id, name, range }) => {
     const level = p.upgrades[id];
     const paths = leafPaths(tuning.cars[p.car].upgrades[id]);
@@ -267,12 +267,16 @@ function shopContent(state, tuning) {
 function garage(state, tuning) {
   const self = state.self;
   const locked = state.phase !== 'map' || state.paused;
+  const cannonCost = Math.max(0, tuning.economy.cannonRepairPrice);
   const rows = state.players.filter(player => player.connected).map(player => {
+    const cannons = (player.brokenCannons ?? []).map(({ id, key }) =>
+      btn('repair-cannon', `修復主砲 · ${WEAPONS[key].name}　<small>${money(cannonCost)}</small>`, 'repair-option',
+        `data-id="${player.id}" data-cannon="${id}"${disabled(locked || cannonCost > self.money)}`)).join('');
     const options = repairOptions(player.hp, player.maxHp, tuning.economy.repairPrices).map(({ steps, full, cost }) =>
       btn('repair', `<b>${full ? '修滿' : '+' + steps * 10 + '%'}</b><small>${cost.toLocaleString('zh-TW')}</small>`, 'repair-option',
         `data-id="${player.id}" data-steps="${steps}" aria-label="幫 ${escape(player.name)} ${full ? '修滿' : '修 ' + steps * 10 + '%'}，${money(cost)}"${disabled(locked || cost > self.money)}`)).join('');
     return `<div class="repair-row">${hpCard(player.name, player.color, player.hp, player.maxHp, player.hp <= 0 ? '廢車' : '')}
-      ${options ? `<div class="repair-options">${options}</div>` : ''}${healRow(state, player, locked, tuning)}</div>`;
+      ${options ? `<div class="repair-options">${options}</div>` : ''}${cannons}${healRow(state, player, locked, tuning)}</div>`;
   }).join('');
   const wreck = self.hp <= 0 ? '<p class="hint">你的車是廢車，不修的話下一場只能從步行開始。</p>' : '';
   return panel('錢包與修車', `<div class="panel-body">${rows}<p class="hint">一次修越多越便宜。</p>${wreck}</div>`, 'garage-panel', `<span>${money(self.money)}</span>`);
@@ -293,7 +297,8 @@ function bagGrid(p, allowed, selected) {
   const lock = allowed ? '' : ' aria-disabled="true"';
   const cells = p.bag.map(item => {
     const name = weaponName(item);
-    return btn('bag-item', icon(item.key, WEAPONS[item.key].name) + (item.level > 1 ? `<small class="bag-badge">＋${item.level - 1}</small>` : ''),
+    const badge = item.broken ? '損壞' : item.level > 1 ? '＋' + (item.level - 1) : '';
+    return btn('bag-item', icon(item.key, WEAPONS[item.key].name) + (badge ? `<small class="bag-badge">${badge}</small>` : ''),
       'bag-cell' + (item.id === selected ? ' active' : ''), `aria-label="${name}" ${weaponTip('weapon', item.id)}${allowed ? ' draggable="true"' : lock}`);
   });
   while (cells.length < Math.max(3, Math.ceil(cells.length / 3) * 3)) cells.push('<span class="bag-cell bag-empty" aria-hidden="true"></span>');
